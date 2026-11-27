@@ -103,8 +103,12 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
     <header className="h-12 shrink-0 bg-slate-200 border-b-2 border-slate-400/70 px-2.5 flex items-center justify-between gap-2 z-20 shadow-xs">
       {/* Links: Projekt, Datei, Export & Undo/Redo */}
       <div className="flex items-center gap-1.5 min-w-0">
-        <div className="w-7 h-7 rounded-md bg-slate-800 text-amber-300 font-bold text-xs flex items-center justify-center shrink-0 border border-slate-900 shadow-xs">
-          2D
+        <div
+          className="h-7 px-2 rounded-md bg-slate-800 text-amber-300 font-bold text-xs flex items-center gap-1 shrink-0 border border-slate-900 shadow-xs"
+          title="2D-Betriebs-Layout-Planer Release 2.0"
+        >
+          <span>2D</span>
+          <span className="text-[10px] font-mono text-slate-300 font-normal">v2.0</span>
         </div>
         <input
           type="text"

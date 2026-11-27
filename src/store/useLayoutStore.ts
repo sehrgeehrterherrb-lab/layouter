@@ -55,7 +55,7 @@ const ZONE_PALETTE = [
 
 export function createEmptyProject(name = 'Neuer Stellplan'): Project {
   return {
-    version: '1.1.0',
+    version: '2.0.0',
     meta: {
       name,
       updatedAt: new Date().toISOString(),

@@ -1110,7 +1110,7 @@ export function renderCompleteSheetToCanvas(
     ctx.font = `700 ${mm(2.1)}px system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.fillText(
-      `MAẞSTAB  1 : ${Math.round(geometry.scaleDenom)}`,
+      `Maßstab  1 : ${Math.round(geometry.scaleDenom)}`,
       mm(tx + col1W + col2W / 2),
       mm(ty + 3.2),
     );
@@ -1384,7 +1384,7 @@ export async function exportPlanToPdf(
     pdf.setTextColor(71, 85, 105);
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(7);
-    pdf.text(`MASSSTAB  1 : ${Math.round(geometry.scaleDenom)}`, tx + col1W + col2W / 2, ty + 6, {
+    pdf.text(`Maßstab  1 : ${Math.round(geometry.scaleDenom)}`, tx + col1W + col2W / 2, ty + 6, {
       align: 'center',
     });
 

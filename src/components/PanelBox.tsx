@@ -209,7 +209,7 @@ export const PanelBox: React.FC<PanelBoxProps> = ({
             type="button"
             onMouseDown={(e) => e.stopPropagation()}
             onClick={() => togglePanelOpen(panelId)}
-            className="flex items-center gap-1 font-semibold text-xs tracking-wide uppercase min-w-0 flex-1 text-left"
+            className="flex items-center gap-1 font-semibold text-xs tracking-wide min-w-0 flex-1 text-left"
           >
             {open ? (
               <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-75" />

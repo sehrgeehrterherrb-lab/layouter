@@ -44,7 +44,7 @@ export const ToolsPanel: React.FC<ToolsPanelProps> = ({ onQuickAddAnnotation }) 
       <div className="p-2.5 space-y-2.5 max-h-80 overflow-y-auto">
         {/* Maßlinien-Werkzeug */}
         <div className="space-y-1">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-sky-900/70">
+          <div className="text-[11px] font-bold tracking-wide text-sky-900/80">
             Bemaßung (Handwerker)
           </div>
           <div className="grid grid-cols-[1fr_auto] gap-1">
@@ -144,7 +144,7 @@ export const ToolsPanel: React.FC<ToolsPanelProps> = ({ onQuickAddAnnotation }) 
         {/* Liste vorhandener Maßlinien */}
         {project.dimensions.length > 0 && (
           <div className="space-y-1 pt-1.5 border-t border-sky-200/80">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-sky-900/70">
+            <div className="text-[11px] font-bold tracking-wide text-sky-900/80">
               Maßlinien ({project.dimensions.length})
             </div>
             {project.dimensions.map((d) => {

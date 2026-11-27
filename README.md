@@ -1,4 +1,4 @@
-# 2D-Betriebs-Layout-Planer
+# 2D-Betriebs-Layout-Planer v2.0
 
 Moderner, 100 % lokal im Browser laufender 2D-Stellplan- und Layout-Editor für Betriebsflächen – ganz ohne Server, ohne Login und ohne Installation.
 

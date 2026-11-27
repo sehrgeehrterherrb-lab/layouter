@@ -336,7 +336,7 @@ export const ExportModal: React.FC = () => {
 
             {/* 2. Papierformat & Maßstab */}
             <div className="rounded-lg border border-indigo-200 bg-indigo-50/45 p-3 space-y-2.5">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-950">
+              <div className="text-[11px] font-bold tracking-wide text-indigo-950">
                 2. Blattformat &amp; Maßstab
               </div>
 

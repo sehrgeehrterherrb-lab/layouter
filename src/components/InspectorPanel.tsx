@@ -411,7 +411,7 @@ export const ObjectInspectorPanel: React.FC = () => {
         {selectedDimension && selectedItems.length === 0 && (
           <div className="space-y-3">
             <div className="rounded-md bg-white/90 border border-sky-300 p-2.5">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-sky-700">
+              <div className="text-[10px] font-bold tracking-wide text-sky-700">
                 Maßlinie
               </div>
               {(() => {
@@ -886,7 +886,7 @@ export const ObjectInspectorPanel: React.FC = () => {
 
             {project.dimensions.length > 0 && (
               <div className="space-y-1 pt-2 border-t border-emerald-200/80">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-sky-900/70">
+                <div className="text-[10px] font-bold tracking-wide text-sky-900/70">
                   Maßlinien ({project.dimensions.length})
                 </div>
                 {project.dimensions.map((d) => {
