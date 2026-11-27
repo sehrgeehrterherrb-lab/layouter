@@ -47,42 +47,28 @@ export async function loadProjectFromDb(): Promise<Project | null> {
   }
 }
 
-export async function saveLibraryToDb(templates: EquipmentTemplate[]): Promise<void> {
+export async function saveLocalLibraryToDb(templates: EquipmentTemplate[]): Promise<void> {
   try {
     const db = await getDb();
-    await db.put(STORE_NAME, templates, 'globalLibrary');
+    await db.put(STORE_NAME, templates, 'localLibrary');
   } catch (err) {
-    console.warn('IndexedDB Bibliothek-Speicherung fehlgeschlagen:', err);
+    console.warn('IndexedDB lokale Bibliothek-Speicherung fehlgeschlagen:', err);
   }
 }
 
-export async function loadLibraryFromDb(): Promise<EquipmentTemplate[] | null> {
+export async function loadLocalLibraryFromDb(): Promise<EquipmentTemplate[] | null> {
   try {
     const db = await getDb();
-    const data = await db.get(STORE_NAME, 'globalLibrary');
-    return (data as EquipmentTemplate[]) ?? null;
+    const localData = await db.get(STORE_NAME, 'localLibrary');
+    if (Array.isArray(localData)) {
+      return localData as EquipmentTemplate[];
+    }
+    // Fallback-Migration aus älterem 'globalLibrary'-Key
+    const legacy = await db.get(STORE_NAME, 'globalLibrary');
+    return Array.isArray(legacy) ? (legacy as EquipmentTemplate[]) : null;
   } catch (err) {
-    console.warn('IndexedDB Bibliothek-Laden fehlgeschlagen:', err);
+    console.warn('IndexedDB lokale Bibliothek-Laden fehlgeschlagen:', err);
     return null;
-  }
-}
-
-export async function loadLibraryDefaultsVersion(): Promise<number> {
-  try {
-    const db = await getDb();
-    const v = await db.get(STORE_NAME, 'libraryDefaultsVersion');
-    return typeof v === 'number' ? v : 1;
-  } catch {
-    return 1;
-  }
-}
-
-export async function saveLibraryDefaultsVersion(version: number): Promise<void> {
-  try {
-    const db = await getDb();
-    await db.put(STORE_NAME, version, 'libraryDefaultsVersion');
-  } catch (err) {
-    console.warn('IndexedDB Versions-Speicherung fehlgeschlagen:', err);
   }
 }
 

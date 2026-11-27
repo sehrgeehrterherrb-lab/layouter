@@ -1,0 +1,119 @@
+[
+  {
+    "id": "tpl-regal-30",
+    "name": "30er Regal",
+    "category": "Regale",
+    "widthMm": 300,
+    "depthMm": 350,
+    "clearanceDepthMm": 1200,
+    "fill": "#fde68a",
+    "stroke": "#92400e",
+    "clearanceFill": "#fbbf24",
+    "clearanceStroke": "#d97706"
+  },
+  {
+    "id": "tpl-regal-45",
+    "name": "45er Regal",
+    "category": "Regale",
+    "widthMm": 450,
+    "depthMm": 350,
+    "clearanceDepthMm": 1200,
+    "fill": "#fde68a",
+    "stroke": "#92400e",
+    "clearanceFill": "#fbbf24",
+    "clearanceStroke": "#d97706"
+  },
+  {
+    "id": "tpl-regal-60",
+    "name": "60er Regal",
+    "category": "Regale",
+    "widthMm": 600,
+    "depthMm": 350,
+    "clearanceDepthMm": 1200,
+    "fill": "#fde68a",
+    "stroke": "#92400e",
+    "clearanceFill": "#fbbf24",
+    "clearanceStroke": "#d97706"
+  },
+  {
+    "id": "tpl-regal-80",
+    "name": "80er Regal",
+    "category": "Regale",
+    "widthMm": 800,
+    "depthMm": 350,
+    "clearanceDepthMm": 1200,
+    "fill": "#fde68a",
+    "stroke": "#92400e",
+    "clearanceFill": "#fbbf24",
+    "clearanceStroke": "#d97706"
+  },
+  {
+    "id": "tpl-fos-regal-120",
+    "name": "FOS-Regal 120er",
+    "category": "Regale",
+    "widthMm": 1200,
+    "depthMm": 500,
+    "clearanceDepthMm": 1200,
+    "fill": "#fde68a",
+    "stroke": "#92400e",
+    "clearanceFill": "#fbbf24",
+    "clearanceStroke": "#d97706"
+  },
+  {
+    "id": "tpl-fos-regal-150",
+    "name": "FOS-Regal 150er",
+    "category": "Regale",
+    "widthMm": 1500,
+    "depthMm": 500,
+    "clearanceDepthMm": 1200,
+    "fill": "#fde68a",
+    "stroke": "#92400e",
+    "clearanceFill": "#fbbf24",
+    "clearanceStroke": "#d97706"
+  },
+  {
+    "id": "tpl-buegelwagen",
+    "name": "Bügelwagen",
+    "category": "Transportmittel",
+    "widthMm": 1220,
+    "depthMm": 530,
+    "fill": "#bbf7d0",
+    "stroke": "#166534"
+  },
+  {
+    "id": "tpl-rollbehaelter",
+    "name": "Rollbehälter",
+    "category": "Transportmittel",
+    "widthMm": 1200,
+    "depthMm": 800,
+    "fill": "#bbf7d0",
+    "stroke": "#166534"
+  },
+  {
+    "id": "tpl-tisch-80",
+    "name": "Tisch 80",
+    "category": "Tische",
+    "widthMm": 800,
+    "depthMm": 800,
+    "fill": "#cbd5e1",
+    "stroke": "#334155"
+  },
+  {
+    "id": "tpl-tisch-120",
+    "name": "Tisch 120",
+    "category": "Tische",
+    "widthMm": 1200,
+    "depthMm": 800,
+    "fill": "#cbd5e1",
+    "stroke": "#334155"
+  },
+  {
+    "id": "tpl-tisch-160",
+    "name": "Tisch 160",
+    "category": "Tische",
+    "widthMm": 1600,
+    "depthMm": 800,
+    "fill": "#cbd5e1",
+    "stroke": "#334155"
+  }
+]

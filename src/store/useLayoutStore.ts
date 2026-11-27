@@ -14,16 +14,14 @@ import type { DisplayUnit } from '../utils/units';
 import { normalizeAngleDeg } from '../utils/units';
 import { centerPartsOnBody } from '../utils/geometry';
 import {
-  DEFAULT_LIBRARY_VERSION,
-  DEFAULT_TEMPLATES,
   LEGACY_DEMO_TEMPLATE_IDS,
+  STANDARD_TEMPLATES,
+  STANDARD_TEMPLATE_IDS,
 } from '../data/defaultTemplates';
 import {
-  loadLibraryDefaultsVersion,
-  loadLibraryFromDb,
+  loadLocalLibraryFromDb,
   loadProjectFromDb,
-  saveLibraryDefaultsVersion,
-  saveLibraryToDb,
+  saveLocalLibraryToDb,
   saveProjectToDb,
 } from '../utils/storage';
 import {
@@ -311,7 +309,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
   return {
     hydrated: false,
     project: initialProject,
-    library: DEFAULT_TEMPLATES,
+    library: STANDARD_TEMPLATES,
 
     past: [],
     future: [],
@@ -335,28 +333,23 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     editorModal: { open: false },
 
     initFromStorage: async () => {
-      const [savedProject, savedLibrary, savedLibVersion] = await Promise.all([
+      const [savedProject, savedLocalRaw] = await Promise.all([
         loadProjectFromDb(),
-        loadLibraryFromDb(),
-        loadLibraryDefaultsVersion(),
+        loadLocalLibraryFromDb(),
       ]);
 
-      let resolvedLibrary: EquipmentTemplate[];
-      if (!savedLibrary || savedLibrary.length === 0) {
-        resolvedLibrary = DEFAULT_TEMPLATES;
-        void saveLibraryDefaultsVersion(DEFAULT_LIBRARY_VERSION);
-      } else if (savedLibVersion < DEFAULT_LIBRARY_VERSION) {
-        const customUserTemplates = savedLibrary.filter(
+      // Lokale Vorlagen ("Eigene") sauber von zentralen Standard- & Demo-IDs trennen
+      const localOnly: EquipmentTemplate[] = (savedLocalRaw ?? [])
+        .filter(
           (t) =>
+            t &&
+            t.id &&
             !LEGACY_DEMO_TEMPLATE_IDS.has(t.id) &&
-            !DEFAULT_TEMPLATES.some((d) => d.id === t.id),
-        );
-        resolvedLibrary = [...customUserTemplates, ...DEFAULT_TEMPLATES];
-        void saveLibraryToDb(resolvedLibrary);
-        void saveLibraryDefaultsVersion(DEFAULT_LIBRARY_VERSION);
-      } else {
-        resolvedLibrary = savedLibrary;
-      }
+            !STANDARD_TEMPLATE_IDS.has(t.id),
+        )
+        .map((t) => ({ ...t, scope: 'local' as const }));
+
+      const resolvedLibrary = [...STANDARD_TEMPLATES, ...localOnly];
 
       const rawProject = savedProject ?? createEmptyProject();
       const normalizedLayers = normalizeLayerTree(rawProject.layers);
@@ -844,27 +837,34 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       });
     },
 
-    // --- Bibliothek ---
+    // --- Bibliothek (Standard schreibgeschützt + Eigene lokal) ---
     addTemplateToLibrary: (data) => {
       const template: EquipmentTemplate = {
         id: makeId('tpl'),
         name: data.name.trim() || 'Unbenanntes Betriebsmittel',
         category: data.category.trim() || 'Allgemein',
+        scope: 'local',
         parts: centerPartsOnBody(data.parts),
         createdAt: new Date().toISOString(),
       };
       set((state) => {
-        const nextLib = [template, ...state.library];
-        void saveLibraryToDb(nextLib);
+        const nextLib = [...state.library, template];
+        const localOnly = nextLib.filter((t) => t.scope === 'local');
+        void saveLocalLibraryToDb(localOnly);
         return { library: nextLib };
       });
       return template;
     },
 
     deleteTemplateFromLibrary: (templateId) => {
+      // Zentrale Standard-Bibliothek ist schreibgeschützt
+      if (STANDARD_TEMPLATE_IDS.has(templateId)) return;
       set((state) => {
-        const nextLib = state.library.filter((t) => t.id !== templateId);
-        void saveLibraryToDb(nextLib);
+        const nextLib = state.library.filter(
+          (t) => t.id !== templateId || t.scope === 'global',
+        );
+        const localOnly = nextLib.filter((t) => t.scope === 'local');
+        void saveLocalLibraryToDb(localOnly);
         return { library: nextLib };
       });
     },
@@ -874,9 +874,10 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       const validNew: EquipmentTemplate[] = [];
       for (const tpl of incoming) {
         if (!tpl || !tpl.id || !Array.isArray(tpl.parts)) continue;
-        if (!existingIds.has(tpl.id)) {
+        if (!existingIds.has(tpl.id) && !STANDARD_TEMPLATE_IDS.has(tpl.id)) {
           validNew.push({
             ...tpl,
+            scope: 'local',
             parts: centerPartsOnBody(tpl.parts),
           });
           existingIds.add(tpl.id);
@@ -884,8 +885,9 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       }
       if (validNew.length > 0) {
         set((state) => {
-          const nextLib = [...validNew, ...state.library];
-          void saveLibraryToDb(nextLib);
+          const nextLib = [...state.library, ...validNew];
+          const localOnly = nextLib.filter((t) => t.scope === 'local');
+          void saveLocalLibraryToDb(localOnly);
           return { library: nextLib };
         });
       }

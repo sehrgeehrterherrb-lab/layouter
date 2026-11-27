@@ -28,13 +28,18 @@ export interface ShapePart {
   stroke: string;
 }
 
+export type TemplateScope = 'global' | 'local';
+
 /**
  * Unveränderliche Betriebsmittel-Vorlage (Immutable Library).
+ * - 'global': Zentrale Standard-Bibliothek (schreibgeschützt in der App)
+ * - 'local': Eigene Vorlagen des Nutzers (lokal im Browser gespeichert)
  */
 export interface EquipmentTemplate {
   id: string;
   name: string;
   category: string;
+  scope?: TemplateScope;
   parts: ShapePart[];
   createdAt: string;
 }
