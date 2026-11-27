@@ -44,12 +44,28 @@ export interface EquipmentTemplate {
   createdAt: string;
 }
 
+export interface FloorPlanShape {
+  id: string;
+  kind: 'rect' | 'circle';
+  label?: string;
+  /** Position in mm (obere linke Ecke) */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  wallThicknessMm: number;
+  fill: string;
+  stroke: string;
+}
+
 export interface FloorPlanData {
   mode: 'none' | 'import' | 'drawn' | 'hybrid';
   imageDataUrl?: string;
   imageWidthPx?: number;
   imageHeightPx?: number;
   pxPerMm?: number;
+  /** Rudimentäre selbst zusammengesetzte Raum-Grundformen (Rechtecke/Kreise in mm) */
+  shapes?: FloorPlanShape[];
   opacity: number;
   locked: boolean;
   offsetX: number;

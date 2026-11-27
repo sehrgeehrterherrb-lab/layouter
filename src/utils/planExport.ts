@@ -120,19 +120,22 @@ export function computeAutoContentBoundsMm(
     maxY = Math.max(maxY, y1, y2);
   };
 
-  // Grundriss
+  // Grundriss (Bild & skizzierte Räume)
   const fp = project.floorPlan;
   if (
     options.includeFloorPlan &&
-    isLayerEffectivelyVisible(ROOT_FLOORPLAN_LAYER_ID, project.layers) &&
-    fp.imageDataUrl &&
-    fp.imageWidthPx &&
-    fp.imageHeightPx &&
-    fp.pxPerMm
+    isLayerEffectivelyVisible(ROOT_FLOORPLAN_LAYER_ID, project.layers)
   ) {
-    const wMm = fp.imageWidthPx / fp.pxPerMm;
-    const hMm = fp.imageHeightPx / fp.pxPerMm;
-    expand(fp.offsetX, fp.offsetY, fp.offsetX + wMm, fp.offsetY + hMm);
+    if (fp.imageDataUrl && fp.imageWidthPx && fp.imageHeightPx && fp.pxPerMm) {
+      const wMm = fp.imageWidthPx / fp.pxPerMm;
+      const hMm = fp.imageHeightPx / fp.pxPerMm;
+      expand(fp.offsetX, fp.offsetY, fp.offsetX + wMm, fp.offsetY + hMm);
+    }
+    if (fp.shapes && fp.shapes.length > 0) {
+      for (const s of fp.shapes) {
+        expand(s.x, s.y, s.x + s.width, s.y + s.height);
+      }
+    }
   }
 
   // Sichtbare Objekte
@@ -464,11 +467,14 @@ export function renderPlanViewportToCanvas(
     ctx.restore();
   }
 
-  // 2. Grundrissbild
+  // 2. Grundriss (Bild & skizzierte Räume)
   const fp = project.floorPlan;
-  if (
+  const fpLayerVisible =
     options.includeFloorPlan &&
-    isLayerEffectivelyVisible(ROOT_FLOORPLAN_LAYER_ID, project.layers) &&
+    isLayerEffectivelyVisible(ROOT_FLOORPLAN_LAYER_ID, project.layers);
+
+  if (
+    fpLayerVisible &&
     floorPlanImg &&
     fp.imageWidthPx &&
     fp.imageHeightPx &&
@@ -485,6 +491,47 @@ export function renderPlanViewportToCanvas(
       fpWMm * pxPerMm,
       fpHMm * pxPerMm,
     );
+    ctx.restore();
+  }
+
+  if (fpLayerVisible && fp.shapes && fp.shapes.length > 0) {
+    ctx.save();
+    ctx.globalAlpha = fp.opacity;
+    for (const s of fp.shapes) {
+      const sx = toX(s.x);
+      const sy = toY(s.y);
+      const sw = s.width * pxPerMm;
+      const sh = s.height * pxPerMm;
+      const wallPx = Math.max(1.2, s.wallThicknessMm * pxPerMm);
+
+      ctx.fillStyle = s.fill;
+      ctx.strokeStyle = s.stroke;
+      ctx.lineWidth = wallPx;
+      ctx.beginPath();
+      if (s.kind === 'circle') {
+        ctx.ellipse(sx + sw / 2, sy + sh / 2, sw / 2, sh / 2, 0, 0, Math.PI * 2);
+      } else {
+        ctx.rect(sx, sy, sw, sh);
+      }
+      ctx.fill();
+      ctx.stroke();
+
+      if (s.label) {
+        const fontPx = Math.max(
+          9,
+          Math.min(480, Math.max(200, Math.min(s.width, s.height) * 0.065)) * pxPerMm,
+        );
+        ctx.save();
+        ctx.globalAlpha = fp.opacity * 0.7;
+        ctx.fillStyle = '#475569';
+        ctx.font = `700 ${fontPx}px "Segoe UI", Roboto, sans-serif`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        const padPx = Math.max(250, s.wallThicknessMm) * pxPerMm;
+        ctx.fillText(s.label, sx + padPx, sy + padPx * 0.85, Math.max(20, sw - padPx * 2));
+        ctx.restore();
+      }
+    }
     ctx.restore();
   }
 

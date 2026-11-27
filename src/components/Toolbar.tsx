@@ -105,10 +105,10 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
       <div className="flex items-center gap-1.5 min-w-0">
         <div
           className="h-7 px-2 rounded-md bg-slate-800 text-amber-300 font-bold text-xs flex items-center gap-1 shrink-0 border border-slate-900 shadow-xs"
-          title="2D-Betriebs-Layout-Planer Release 2.0"
+          title="2D-Betriebs-Layout-Planer Release 2.1"
         >
           <span>2D</span>
-          <span className="text-[10px] font-mono text-slate-300 font-normal">v2.0</span>
+          <span className="text-[10px] font-mono text-slate-300 font-normal">v2.1</span>
         </div>
         <input
           type="text"

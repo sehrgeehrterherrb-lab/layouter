@@ -8,6 +8,7 @@ import type {
   DimensionLine,
   EquipmentTemplate,
   FloorPlanData,
+  FloorPlanShape,
   Layer,
   PlacedItem,
   Project,
@@ -55,7 +56,7 @@ const ZONE_PALETTE = [
 
 export function createEmptyProject(name = 'Neuer Stellplan'): Project {
   return {
-    version: '2.0.0',
+    version: '2.1.0',
     meta: {
       name,
       updatedAt: new Date().toISOString(),
@@ -167,6 +168,7 @@ interface LayoutState {
   // Floorplan actions
   importFloorPlanImage: (imageDataUrl: string, widthPx: number, heightPx: number) => void;
   setFloorPlanCalibration: (pxPerMm: number) => void;
+  setFloorPlanShapes: (shapes: FloorPlanShape[]) => void;
   updateFloorPlanSettings: (patch: Partial<FloorPlanData>) => void;
   removeFloorPlan: () => void;
 
@@ -622,6 +624,29 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         },
       }));
       set({ activeTool: 'select', calibrationPoints: [] });
+    },
+
+    setFloorPlanShapes: (shapes) => {
+      commitProject((prev) => {
+        const hasImg = Boolean(prev.floorPlan.imageDataUrl);
+        const hasShapes = shapes.length > 0;
+        const mode: FloorPlanData['mode'] =
+          hasImg && hasShapes
+            ? 'hybrid'
+            : hasImg
+              ? 'import'
+              : hasShapes
+                ? 'drawn'
+                : 'none';
+        return {
+          ...prev,
+          floorPlan: {
+            ...prev.floorPlan,
+            mode,
+            shapes,
+          },
+        };
+      });
     },
 
     updateFloorPlanSettings: (patch) => {

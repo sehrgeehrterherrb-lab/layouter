@@ -274,6 +274,34 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         }
       }
 
+      // Auch an Ecken & Wandmitten skizzierter Grundriss-Räume einrasten
+      const fpShapes = project.floorPlan.shapes;
+      if (
+        fpShapes &&
+        fpShapes.length > 0 &&
+        isLayerEffectivelyVisible(ROOT_FLOORPLAN_LAYER_ID, project.layers)
+      ) {
+        for (const s of fpShapes) {
+          const pts: [number, number][] = [
+            [s.x, s.y],
+            [s.x + s.width, s.y],
+            [s.x + s.width, s.y + s.height],
+            [s.x, s.y + s.height],
+            [s.x + s.width / 2, s.y],
+            [s.x + s.width / 2, s.y + s.height],
+            [s.x, s.y + s.height / 2],
+            [s.x + s.width, s.y + s.height / 2],
+          ];
+          for (const [wx, wy] of pts) {
+            const d = Math.hypot(wx - x, wy - y);
+            if (d < bestDist) {
+              bestDist = d;
+              bestPt = { x: Math.round(wx), y: Math.round(wy) };
+            }
+          }
+        }
+      }
+
       if (bestPt) {
         return { x: bestPt.x, y: bestPt.y, snappedToObj: true };
       }
@@ -295,7 +323,17 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         snappedToObj: false,
       };
     },
-    [gridSizeMm, isAltDown, resolveTemplate, scale, showClearance, snapEnabled, visibleItems],
+    [
+      gridSizeMm,
+      isAltDown,
+      project.floorPlan.shapes,
+      project.layers,
+      resolveTemplate,
+      scale,
+      showClearance,
+      snapEnabled,
+      visibleItems,
+    ],
   );
 
   // Grundriss-Bild laden
@@ -375,6 +413,29 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       setStagePos({
         x: (stageSize.width - wMm * clamped) / 2 - fp.offsetX * clamped,
         y: (stageSize.height - hMm * clamped) / 2 - fp.offsetY * clamped,
+      });
+    } else if (fp.shapes && fp.shapes.length > 0) {
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const s of fp.shapes) {
+        minX = Math.min(minX, s.x);
+        minY = Math.min(minY, s.y);
+        maxX = Math.max(maxX, s.x + s.width);
+        maxY = Math.max(maxY, s.y + s.height);
+      }
+      const wMm = Math.max(1000, maxX - minX);
+      const hMm = Math.max(1000, maxY - minY);
+      const fitScale = Math.min(
+        (stageSize.width - 100) / wMm,
+        (stageSize.height - 100) / hMm,
+      );
+      const clamped = Math.max(MIN_SCALE, Math.min(MAX_SCALE, fitScale));
+      setScale(clamped);
+      setStagePos({
+        x: (stageSize.width - wMm * clamped) / 2 - minX * clamped,
+        y: (stageSize.height - hMm * clamped) / 2 - minY * clamped,
       });
     } else {
       setScale(DEFAULT_SCALE);
@@ -743,6 +804,18 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         }
       }
 
+      // Auch an Wänden skizzierter Grundriss-Räume ausrichten
+      if (
+        project.floorPlan.shapes &&
+        project.floorPlan.shapes.length > 0 &&
+        isLayerEffectivelyVisible(ROOT_FLOORPLAN_LAYER_ID, project.layers)
+      ) {
+        for (const s of project.floorPlan.shapes) {
+          targetXs.push(s.x, s.x + s.width);
+          targetYs.push(s.y, s.y + s.height);
+        }
+      }
+
       let bestDx: number | null = null;
       let guideX: number | null = null;
       for (const mx of [myBounds.minX, myBounds.maxX]) {
@@ -788,7 +861,18 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       setSnapGuides(guides);
       return { x: Math.round(finalX), y: Math.round(finalY) };
     },
-    [gridSizeMm, isAltDown, project.items, resolveTemplate, scale, showClearance, snapEnabled, visibleItems],
+    [
+      gridSizeMm,
+      isAltDown,
+      project.floorPlan.shapes,
+      project.items,
+      project.layers,
+      resolveTemplate,
+      scale,
+      showClearance,
+      snapEnabled,
+      visibleItems,
+    ],
   );
 
   // Geometrie aller sichtbaren Arbeitsplatz-Gruppen berechnen (ebenfalls nach Z-Reihenfolge sortiert)
@@ -1038,7 +1122,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         onMouseUp={handleStageMouseUp}
         onMouseLeave={handleStageMouseUp}
       >
-        {/* Ebene 1: Grundriss -> darüber Raster -> darüber Zonen-Overlay */}
+        {/* Ebene 1: Grundriss (Bild & skizzierte Räume) -> darüber Raster -> darüber Zonen-Overlay */}
         <KonvaLayer>
           {fpVisible && floorPlanImg && fpWidthMm > 0 && fpHeightMm > 0 && (
             <KonvaImage
@@ -1057,6 +1141,53 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                 });
               }}
             />
+          )}
+
+          {/* Skizzierte Grundriss-Räume (Rechtecke / Kreise aus dem Grundriss-Skizzierer) */}
+          {fpVisible && fp.shapes && fp.shapes.length > 0 && (
+            <Group opacity={fp.opacity} listening={false}>
+              {fp.shapes.map((s) => {
+                const wallStroke = Math.max(s.wallThicknessMm, 2 / scale);
+                const fontSizeMm = Math.min(480, Math.max(200, Math.min(s.width, s.height) * 0.065));
+                return (
+                  <Group key={s.id}>
+                    {s.kind === 'circle' ? (
+                      <Ellipse
+                        x={s.x + s.width / 2}
+                        y={s.y + s.height / 2}
+                        radiusX={s.width / 2}
+                        radiusY={s.height / 2}
+                        fill={s.fill}
+                        stroke={s.stroke}
+                        strokeWidth={wallStroke}
+                      />
+                    ) : (
+                      <Rect
+                        x={s.x}
+                        y={s.y}
+                        width={s.width}
+                        height={s.height}
+                        fill={s.fill}
+                        stroke={s.stroke}
+                        strokeWidth={wallStroke}
+                      />
+                    )}
+                    {s.label && (
+                      <Text
+                        x={s.x + Math.max(250, s.wallThicknessMm)}
+                        y={s.y + Math.max(200, s.wallThicknessMm)}
+                        width={Math.max(200, s.width - Math.max(500, s.wallThicknessMm * 2))}
+                        text={s.label}
+                        fontSize={fontSizeMm}
+                        fontStyle="bold"
+                        fill="#64748b"
+                        opacity={0.7}
+                      />
+                    )}
+                  </Group>
+                );
+              })}
+            </Group>
           )}
 
           {/* Raster liegt ÜBER dem Grundriss mit frei einstellbarer Deckkraft (0–100 %) */}

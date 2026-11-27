@@ -17,6 +17,7 @@ import {
   ArrowDown,
   ImagePlus,
   Ruler,
+  LayoutTemplate,
 } from 'lucide-react';
 import type { Layer } from '../types/layout';
 import { useLayoutStore } from '../store/useLayoutStore';
@@ -29,6 +30,7 @@ import { formatLengthMm } from '../utils/units';
 import { loadImageOrSvgFile, loadPdfFile, type LoadedPdfHandle } from '../utils/floorPlanImport';
 import { PanelBox } from './PanelBox';
 import { PdfPagePickerModal } from './PdfPagePickerModal';
+import { FloorPlanBuilderModal } from './FloorPlanBuilderModal';
 
 interface LayerTreePanelProps {
   onFloorPlanImported?: () => void;
@@ -54,6 +56,7 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
   const duplicateLayerSubtree = useLayoutStore((s) => s.duplicateLayerSubtree);
   const deleteLayerSubtree = useLayoutStore((s) => s.deleteLayerSubtree);
   const importFloorPlanImage = useLayoutStore((s) => s.importFloorPlanImage);
+  const setFloorPlanShapes = useLayoutStore((s) => s.setFloorPlanShapes);
   const updateFloorPlanSettings = useLayoutStore((s) => s.updateFloorPlanSettings);
   const removeFloorPlan = useLayoutStore((s) => s.removeFloorPlan);
   const setActiveTool = useLayoutStore((s) => s.setActiveTool);
@@ -62,10 +65,13 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
   const [editingName, setEditingName] = useState('');
   const [showFloorPlanBar, setShowFloorPlanBar] = useState(false);
   const [pendingPdf, setPendingPdf] = useState<LoadedPdfHandle | null>(null);
+  const [builderOpen, setBuilderOpen] = useState(false);
   const floorPlanInputRef = useRef<HTMLInputElement>(null);
 
   const floorPlan = project.floorPlan;
-  const hasFloorPlan = Boolean(floorPlan.imageDataUrl);
+  const hasFloorPlanImage = Boolean(floorPlan.imageDataUrl);
+  const hasDrawnShapes = (floorPlan.shapes?.length ?? 0) > 0;
+  const hasFloorPlan = hasFloorPlanImage || hasDrawnShapes;
   const fpWidthMm =
     floorPlan.imageWidthPx && floorPlan.pxPerMm
       ? floorPlan.imageWidthPx / floorPlan.pxPerMm
@@ -262,7 +268,7 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
             </span>
           )}
 
-          {/* Root-Ebene Grundriss: Grundriss laden + Kalibrieren direkt neben Auge & Schloss */}
+          {/* Root-Ebene Grundriss: Laden + Skizzieren + Kalibrieren direkt neben Auge & Schloss */}
           <div className="flex items-center gap-0.5 shrink-0">
             {isRoot && (
               <>
@@ -279,7 +285,22 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
                 </button>
                 <button
                   type="button"
-                  disabled={!hasFloorPlan}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setBuilderOpen(true);
+                  }}
+                  className={`p-0.5 rounded ${
+                    hasDrawnShapes
+                      ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+                      : 'hover:bg-indigo-200 text-emerald-700'
+                  }`}
+                  title="Grundriss skizzieren (Räume aneinanderreihen)"
+                >
+                  <LayoutTemplate className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={!hasFloorPlanImage}
                   onClick={(e) => {
                     e.stopPropagation();
                     setActiveTool(activeTool === 'calibrate' ? 'select' : 'calibrate');
@@ -382,6 +403,16 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
         }}
       />
 
+      <FloorPlanBuilderModal
+        open={builderOpen}
+        initialShapes={floorPlan.shapes ?? []}
+        onClose={() => setBuilderOpen(false)}
+        onSave={(shapes) => {
+          setFloorPlanShapes(shapes);
+          onFloorPlanImported?.();
+        }}
+      />
+
       {/* Kompakte Grundriss-Leiste (Deckkraft, Maße & Entfernen – ersetzt separate Grundriss-Toolbox!) */}
       {hasFloorPlan && showFloorPlanBar && (
         <div className="px-2.5 py-1.5 border-b border-indigo-200 bg-sky-50/90 flex items-center gap-2 text-[11px]">
@@ -398,24 +429,31 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
           <span className="font-mono text-sky-900 w-8 text-right shrink-0">
             {Math.round(floorPlan.opacity * 100)}%
           </span>
-          {fpWidthMm && fpHeightMm && (
+          {fpWidthMm && fpHeightMm ? (
             <span
               className="font-mono text-[10px] text-slate-600 hidden sm:inline shrink-0"
               title="Kalibrierte Grundriss-Größe"
             >
               {formatLengthMm(fpWidthMm, 'm')}×{formatLengthMm(fpHeightMm, 'm')}
             </span>
-          )}
+          ) : hasDrawnShapes ? (
+            <span
+              className="font-mono text-[10px] text-emerald-700 hidden sm:inline shrink-0"
+              title="Anzahl skizzierter Räume"
+            >
+              {floorPlan.shapes!.length} Raum/Räume
+            </span>
+          ) : null}
           <button
             type="button"
             onClick={() => {
-              if (confirm('Grundriss-Bild wirklich entfernen?')) {
+              if (confirm('Grundriss (Bild & skizzierte Räume) wirklich entfernen?')) {
                 removeFloorPlan();
                 setShowFloorPlanBar(false);
               }
             }}
             className="p-0.5 rounded text-red-700 hover:bg-red-100 shrink-0"
-            title="Grundriss-Bild entfernen"
+            title="Grundriss entfernen"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
