@@ -1,0 +1,1504 @@
+import { create } from 'zustand';
+import type {
+  ActiveTool,
+  CalibrationPoint,
+  EquipmentTemplate,
+  FloorPlanData,
+  Layer,
+  PlacedItem,
+  Project,
+  WorkstationGroup,
+  ZoneDef,
+} from '../types/layout';
+import type { DisplayUnit } from '../utils/units';
+import { normalizeAngleDeg } from '../utils/units';
+import { centerPartsOnBody } from '../utils/geometry';
+import {
+  DEFAULT_LIBRARY_VERSION,
+  DEFAULT_TEMPLATES,
+  LEGACY_DEMO_TEMPLATE_IDS,
+} from '../data/defaultTemplates';
+import {
+  loadLibraryDefaultsVersion,
+  loadLibraryFromDb,
+  loadProjectFromDb,
+  saveLibraryDefaultsVersion,
+  saveLibraryToDb,
+  saveProjectToDb,
+} from '../utils/storage';
+import {
+  ROOT_FLOORPLAN_LAYER_ID,
+  createDefaultLayerTree,
+  findDefaultActiveLayerId,
+  getSubtreeLayerIds,
+  isLayerEffectivelyLocked,
+  normalizeLayerTree,
+} from '../utils/layerTree';
+
+const MAX_HISTORY = 50;
+
+const ZONE_PALETTE = [
+  '#38bdf8', // Himmelblau
+  '#34d399', // Smaragd
+  '#fbbf24', // Bernstein
+  '#f472b6', // Rosa
+  '#a78bfa', // Violett
+  '#fb923c', // Orange
+  '#2dd4bf', // Türkis
+  '#f87171', // Koralle
+];
+
+export function createEmptyProject(name = 'Neuer Stellplan'): Project {
+  return {
+    version: '1.1.0',
+    meta: {
+      name,
+      updatedAt: new Date().toISOString(),
+    },
+    floorPlan: {
+      mode: 'none',
+      opacity: 0.85,
+      locked: true,
+      offsetX: 0,
+      offsetY: 0,
+    },
+    layers: createDefaultLayerTree(),
+    embeddedTemplates: {},
+    items: [],
+    workstations: [],
+    zones: {
+      cellSizeMm: 200,
+      opacity: 0.35,
+      visible: true,
+      definitions: [],
+      cells: {},
+    },
+    dimensions: [],
+  };
+}
+
+function makeId(prefix: string): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+let saveProjectTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleProjectSave(project: Project) {
+  if (saveProjectTimer) clearTimeout(saveProjectTimer);
+  saveProjectTimer = setTimeout(() => {
+    void saveProjectToDb(project);
+  }, 350);
+}
+
+interface ClipboardData {
+  items: PlacedItem[];
+  workstations: WorkstationGroup[];
+  templates: Record<string, EquipmentTemplate>;
+  pasteCount: number;
+}
+
+interface LayoutState {
+  hydrated: boolean;
+  project: Project;
+  library: EquipmentTemplate[];
+
+  // History (Undo / Redo)
+  past: Project[];
+  future: Project[];
+
+  // Selection & Layers
+  activeLayerId: string;
+  selectedItemIds: string[];
+  /** Wenn gesetzt, bearbeitet der Nutzer gerade einzelne Objekte innerhalb dieser Gruppe */
+  editingGroupId: string | null;
+
+  // Clipboard (Copy / Paste für Einzelobjekte & komplette Arbeitsplätze)
+  clipboard: ClipboardData | null;
+
+  // Tools
+  activeTool: ActiveTool;
+  calibrationPoints: CalibrationPoint[];
+
+  // Zone brush state
+  activeZoneId: string | null;
+  zoneBrushRadiusCells: number; // 1..12 Zellen
+
+  // View settings
+  showClearance: boolean;
+  snapEnabled: boolean;
+  gridSizeMm: number;
+  displayUnit: DisplayUnit;
+
+  editorModal: {
+    open: boolean;
+    baseTemplate?: EquipmentTemplate;
+  };
+
+  // Lifecycle
+  initFromStorage: () => Promise<void>;
+
+  // History
+  undo: () => void;
+  redo: () => void;
+  pushHistorySnapshot: () => void;
+
+  // Project actions
+  setProjectMeta: (patch: Partial<Project['meta']>) => void;
+  newProject: () => void;
+  loadProject: (project: Project) => void;
+
+  // Floorplan actions
+  importFloorPlanImage: (imageDataUrl: string, widthPx: number, heightPx: number) => void;
+  setFloorPlanCalibration: (pxPerMm: number) => void;
+  updateFloorPlanSettings: (patch: Partial<FloorPlanData>) => void;
+  removeFloorPlan: () => void;
+
+  // Calibration tool
+  setActiveTool: (tool: ActiveTool) => void;
+  addCalibrationPoint: (point: CalibrationPoint) => void;
+  clearCalibration: () => void;
+
+  // Hierarchical Layer Tree actions
+  setActiveLayer: (layerId: string) => void;
+  addLayer: (parentId: string, name?: string) => Layer;
+  renameLayer: (layerId: string, name: string) => void;
+  toggleLayerVisibility: (layerId: string) => void;
+  toggleLayerLock: (layerId: string) => void;
+  toggleLayerCollapsed: (layerId: string) => void;
+  setLayerOpacity: (layerId: string, opacity: number) => void;
+  moveLayerOrder: (layerId: string, direction: 'up' | 'down') => void;
+  duplicateLayerSubtree: (layerId: string) => void;
+  deleteLayerSubtree: (layerId: string) => void;
+
+  // Library (Immutable templates)
+  addTemplateToLibrary: (
+    data: Omit<EquipmentTemplate, 'id' | 'createdAt'>,
+  ) => EquipmentTemplate;
+  deleteTemplateFromLibrary: (templateId: string) => void;
+  importLibraryTemplates: (templates: EquipmentTemplate[]) => number;
+
+  // Selection & Groups (Workstations)
+  selectItems: (itemIds: string[]) => void;
+  selectItemWithGroupExpansion: (itemId: string, additive?: boolean) => void;
+  selectWorkstation: (groupId: string) => void;
+  enterGroupEdit: (groupId: string) => void;
+  exitGroupEdit: () => void;
+  groupSelectedItems: (name?: string) => WorkstationGroup | null;
+  ungroupSelected: () => void;
+  updateWorkstation: (groupId: string, patch: Partial<WorkstationGroup>) => void;
+
+  // Placed items
+  placeItem: (templateId: string, xMm: number, yMm: number) => PlacedItem | null;
+  updateItem: (itemId: string, patch: Partial<PlacedItem>, recordHistory?: boolean) => void;
+  moveItemsBy: (itemIds: string[], dxMm: number, dyMm: number, recordHistory?: boolean) => void;
+  rotateSelectionBy: (deltaDeg: number, recordHistory?: boolean) => void;
+  moveSelectionToLayer: (targetLayerId: string) => void;
+  deleteSelectedItems: () => void;
+
+  // Copy / Paste & Duplicate
+  copySelection: () => void;
+  pasteClipboard: () => void;
+  duplicateSelection: () => void;
+
+  // Zones (Cities: Skylines Prinzip)
+  setActiveZoneId: (zoneId: string | null) => void;
+  setZoneBrushRadiusCells: (radius: number) => void;
+  addZoneDef: (name?: string, color?: string) => ZoneDef;
+  updateZoneDef: (zoneId: string, patch: Partial<ZoneDef>) => void;
+  deleteZoneDef: (zoneId: string) => void;
+  clearZoneCells: (zoneId: string) => void;
+  paintZoneCells: (cellKeys: string[], zoneId: string | null) => void;
+  setZonesOpacity: (opacity: number) => void;
+  toggleZonesVisible: () => void;
+  setZoneCellSizeMm: (cellSizeMm: number) => void;
+
+  // View & settings
+  toggleClearance: () => void;
+  toggleSnap: () => void;
+  setGridSizeMm: (mm: number) => void;
+  setDisplayUnit: (unit: DisplayUnit) => void;
+
+  // Equipment builder modal
+  openEquipmentEditor: (baseTemplate?: EquipmentTemplate) => void;
+  closeEquipmentEditor: () => void;
+
+  // Helper
+  resolveTemplate: (templateId: string) => EquipmentTemplate | undefined;
+}
+
+export const useLayoutStore = create<LayoutState>((set, get) => {
+  const commitProject = (
+    updater: (prev: Project) => Project,
+    recordHistory = true,
+  ) => {
+    set((state) => {
+      const next = updater(state.project);
+      const stamped: Project = {
+        ...next,
+        meta: {
+          ...next.meta,
+          updatedAt: new Date().toISOString(),
+        },
+      };
+      scheduleProjectSave(stamped);
+
+      if (!recordHistory) {
+        return { project: stamped };
+      }
+
+      const nextPast = [...state.past, structuredClone(state.project)].slice(-MAX_HISTORY);
+      return {
+        project: stamped,
+        past: nextPast,
+        future: [],
+      };
+    });
+  };
+
+  /**
+   * Hilfsfunktion: Klont eine Menge von Items + zugehörigen Arbeitsplätzen
+   * auf eine Ziel-Ebene mit optionalem Versatz.
+   */
+  const cloneItemsAndGroups = (
+    sourceItems: PlacedItem[],
+    sourceGroups: WorkstationGroup[],
+    targetLayerId: string | null,
+    offsetX: number,
+    offsetY: number,
+  ): { newItems: PlacedItem[]; newGroups: WorkstationGroup[] } => {
+    const itemIdMap = new Map<string, string>();
+    const groupIdMap = new Map<string, string>();
+
+    const sourceItemSet = new Set(sourceItems.map((i) => i.id));
+    const relevantGroups = sourceGroups.filter(
+      (g) => g.itemIds.length > 0 && g.itemIds.every((id) => sourceItemSet.has(id)),
+    );
+
+    for (const g of relevantGroups) {
+      groupIdMap.set(g.id, makeId('ap'));
+    }
+
+    const newItems: PlacedItem[] = sourceItems.map((it) => {
+      const newId = makeId('item');
+      itemIdMap.set(it.id, newId);
+      const mappedGroupId = it.groupId ? groupIdMap.get(it.groupId) : undefined;
+      return {
+        ...it,
+        id: newId,
+        layerId: targetLayerId ?? it.layerId,
+        x: Math.round(it.x + offsetX),
+        y: Math.round(it.y + offsetY),
+        groupId: mappedGroupId,
+      };
+    });
+
+    const newGroups: WorkstationGroup[] = relevantGroups.map((g) => ({
+      ...g,
+      id: groupIdMap.get(g.id)!,
+      name: `${g.name} (Kopie)`,
+      layerId: targetLayerId ?? g.layerId,
+      itemIds: g.itemIds.map((oldId) => itemIdMap.get(oldId)!).filter(Boolean),
+      labelOffset: { ...g.labelOffset },
+    }));
+
+    return { newItems, newGroups };
+  };
+
+  const initialProject = createEmptyProject();
+
+  return {
+    hydrated: false,
+    project: initialProject,
+    library: DEFAULT_TEMPLATES,
+
+    past: [],
+    future: [],
+
+    activeLayerId: findDefaultActiveLayerId(initialProject.layers),
+    selectedItemIds: [],
+    editingGroupId: null,
+    clipboard: null,
+
+    activeTool: 'select',
+    calibrationPoints: [],
+
+    activeZoneId: null,
+    zoneBrushRadiusCells: 3,
+
+    showClearance: true,
+    snapEnabled: true,
+    gridSizeMm: 100,
+    displayUnit: 'cm',
+
+    editorModal: { open: false },
+
+    initFromStorage: async () => {
+      const [savedProject, savedLibrary, savedLibVersion] = await Promise.all([
+        loadProjectFromDb(),
+        loadLibraryFromDb(),
+        loadLibraryDefaultsVersion(),
+      ]);
+
+      let resolvedLibrary: EquipmentTemplate[];
+      if (!savedLibrary || savedLibrary.length === 0) {
+        resolvedLibrary = DEFAULT_TEMPLATES;
+        void saveLibraryDefaultsVersion(DEFAULT_LIBRARY_VERSION);
+      } else if (savedLibVersion < DEFAULT_LIBRARY_VERSION) {
+        const customUserTemplates = savedLibrary.filter(
+          (t) =>
+            !LEGACY_DEMO_TEMPLATE_IDS.has(t.id) &&
+            !DEFAULT_TEMPLATES.some((d) => d.id === t.id),
+        );
+        resolvedLibrary = [...customUserTemplates, ...DEFAULT_TEMPLATES];
+        void saveLibraryToDb(resolvedLibrary);
+        void saveLibraryDefaultsVersion(DEFAULT_LIBRARY_VERSION);
+      } else {
+        resolvedLibrary = savedLibrary;
+      }
+
+      const rawProject = savedProject ?? createEmptyProject();
+      const normalizedLayers = normalizeLayerTree(rawProject.layers);
+      const validLayerIds = new Set(normalizedLayers.map((l) => l.id));
+      const fallbackLayerId = findDefaultActiveLayerId(normalizedLayers);
+
+      const normalizedProject: Project = {
+        ...createEmptyProject(rawProject.meta?.name),
+        ...rawProject,
+        layers: normalizedLayers,
+        items: (rawProject.items ?? []).map((it) => ({
+          ...it,
+          layerId: validLayerIds.has(it.layerId) ? it.layerId : fallbackLayerId,
+        })),
+        workstations: (rawProject.workstations ?? []).map((ws) => ({
+          ...ws,
+          layerId: validLayerIds.has(ws.layerId) ? ws.layerId : fallbackLayerId,
+        })),
+        zones: {
+          cellSizeMm: rawProject.zones?.cellSizeMm ?? 200,
+          opacity: rawProject.zones?.opacity ?? 0.35,
+          visible: rawProject.zones?.visible ?? true,
+          definitions: rawProject.zones?.definitions ?? [],
+          cells: rawProject.zones?.cells ?? {},
+        },
+      };
+
+      set({
+        project: normalizedProject,
+        library: resolvedLibrary,
+        activeLayerId: fallbackLayerId,
+        activeZoneId: normalizedProject.zones.definitions[0]?.id ?? null,
+        past: [],
+        future: [],
+        hydrated: true,
+      });
+    },
+
+    pushHistorySnapshot: () => {
+      set((state) => ({
+        past: [...state.past, structuredClone(state.project)].slice(-MAX_HISTORY),
+        future: [],
+      }));
+    },
+
+    undo: () => {
+      const { past, project, future } = get();
+      if (past.length === 0) return;
+      const previous = past[past.length - 1];
+      const nextPast = past.slice(0, -1);
+      scheduleProjectSave(previous);
+      set({
+        project: previous,
+        past: nextPast,
+        future: [structuredClone(project), ...future].slice(0, MAX_HISTORY),
+        selectedItemIds: [],
+        editingGroupId: null,
+        activeLayerId: previous.layers.some((l) => l.id === get().activeLayerId)
+          ? get().activeLayerId
+          : findDefaultActiveLayerId(previous.layers),
+      });
+    },
+
+    redo: () => {
+      const { past, project, future } = get();
+      if (future.length === 0) return;
+      const next = future[0];
+      const nextFuture = future.slice(1);
+      scheduleProjectSave(next);
+      set({
+        project: next,
+        past: [...past, structuredClone(project)].slice(-MAX_HISTORY),
+        future: nextFuture,
+        selectedItemIds: [],
+        editingGroupId: null,
+        activeLayerId: next.layers.some((l) => l.id === get().activeLayerId)
+          ? get().activeLayerId
+          : findDefaultActiveLayerId(next.layers),
+      });
+    },
+
+    setProjectMeta: (patch) => {
+      commitProject((prev) => ({
+        ...prev,
+        meta: { ...prev.meta, ...patch },
+      }), false);
+    },
+
+    newProject: () => {
+      const fresh = createEmptyProject();
+      scheduleProjectSave(fresh);
+      set({
+        project: fresh,
+        past: [],
+        future: [],
+        activeLayerId: findDefaultActiveLayerId(fresh.layers),
+        activeZoneId: null,
+        selectedItemIds: [],
+        editingGroupId: null,
+        activeTool: 'select',
+        calibrationPoints: [],
+      });
+    },
+
+    loadProject: (incoming) => {
+      const layers = normalizeLayerTree(incoming.layers);
+      const validLayerIds = new Set(layers.map((l) => l.id));
+      const fallbackLayerId = findDefaultActiveLayerId(layers);
+
+      const normalized: Project = {
+        ...createEmptyProject(incoming.meta?.name ?? 'Importiertes Projekt'),
+        ...incoming,
+        layers,
+        floorPlan: {
+          ...createEmptyProject().floorPlan,
+          ...(incoming.floorPlan ?? {}),
+        },
+        embeddedTemplates: incoming.embeddedTemplates ?? {},
+        items: (incoming.items ?? []).map((it) => ({
+          ...it,
+          layerId: validLayerIds.has(it.layerId) ? it.layerId : fallbackLayerId,
+        })),
+        workstations: (incoming.workstations ?? []).map((ws) => ({
+          ...ws,
+          layerId: validLayerIds.has(ws.layerId) ? ws.layerId : fallbackLayerId,
+        })),
+        zones: {
+          cellSizeMm: incoming.zones?.cellSizeMm ?? 200,
+          opacity: incoming.zones?.opacity ?? 0.35,
+          visible: incoming.zones?.visible ?? true,
+          definitions: incoming.zones?.definitions ?? [],
+          cells: incoming.zones?.cells ?? {},
+        },
+      };
+      scheduleProjectSave(normalized);
+      set({
+        project: normalized,
+        past: [],
+        future: [],
+        activeLayerId: fallbackLayerId,
+        activeZoneId: normalized.zones.definitions[0]?.id ?? null,
+        selectedItemIds: [],
+        editingGroupId: null,
+        activeTool: 'select',
+        calibrationPoints: [],
+      });
+    },
+
+    importFloorPlanImage: (imageDataUrl, widthPx, heightPx) => {
+      const provisionalPxPerMm = widthPx > 0 ? widthPx / 20000 : 0.1;
+      commitProject((prev) => ({
+        ...prev,
+        floorPlan: {
+          ...prev.floorPlan,
+          mode: 'import',
+          imageDataUrl,
+          imageWidthPx: widthPx,
+          imageHeightPx: heightPx,
+          pxPerMm: provisionalPxPerMm,
+          offsetX: 0,
+          offsetY: 0,
+          locked: true,
+        },
+      }));
+      set({ activeTool: 'calibrate', calibrationPoints: [], selectedItemIds: [], editingGroupId: null });
+    },
+
+    setFloorPlanCalibration: (pxPerMm) => {
+      if (!Number.isFinite(pxPerMm) || pxPerMm <= 0) return;
+      commitProject((prev) => ({
+        ...prev,
+        floorPlan: {
+          ...prev.floorPlan,
+          pxPerMm,
+        },
+      }));
+      set({ activeTool: 'select', calibrationPoints: [] });
+    },
+
+    updateFloorPlanSettings: (patch) => {
+      commitProject(
+        (prev) => ({
+          ...prev,
+          floorPlan: {
+            ...prev.floorPlan,
+            ...patch,
+          },
+          layers:
+            patch.locked !== undefined
+              ? prev.layers.map((l) =>
+                  l.id === ROOT_FLOORPLAN_LAYER_ID ? { ...l, locked: patch.locked! } : l,
+                )
+              : prev.layers,
+        }),
+        false,
+      );
+    },
+
+    removeFloorPlan: () => {
+      commitProject((prev) => ({
+        ...prev,
+        floorPlan: {
+          mode: 'none',
+          opacity: 0.85,
+          locked: true,
+          offsetX: 0,
+          offsetY: 0,
+        },
+      }));
+      set({ activeTool: 'select', calibrationPoints: [] });
+    },
+
+    setActiveTool: (tool) => {
+      set({
+        activeTool: tool,
+        calibrationPoints: [],
+        selectedItemIds: tool === 'calibrate' ? [] : get().selectedItemIds,
+        editingGroupId: tool === 'calibrate' ? null : get().editingGroupId,
+      });
+    },
+
+    addCalibrationPoint: (point) => {
+      set((state) => {
+        if (state.calibrationPoints.length >= 2) {
+          return { calibrationPoints: [point] };
+        }
+        return { calibrationPoints: [...state.calibrationPoints, point] };
+      });
+    },
+
+    clearCalibration: () => {
+      set({ calibrationPoints: [], activeTool: 'select' });
+    },
+
+    // --- Baumartiges Ebenen-System ---
+    setActiveLayer: (layerId) => {
+      const layer = get().project.layers.find((l) => l.id === layerId);
+      if (!layer || layer.type === 'floorplan') return;
+      set({ activeLayerId: layerId, editingGroupId: null });
+    },
+
+    addLayer: (parentId, name) => {
+      const siblings = get().project.layers.filter((l) => l.parentId === parentId);
+      const isVariant = parentId === ROOT_FLOORPLAN_LAYER_ID;
+      const defaultName =
+        name?.trim() ||
+        (isVariant ? `Variante ${siblings.length + 1}` : `Unterebene ${siblings.length + 1}`);
+
+      const newLayer: Layer = {
+        id: makeId('layer'),
+        parentId,
+        name: defaultName,
+        type: isVariant ? 'variant' : 'custom',
+        visible: true,
+        locked: false,
+        opacity: 1,
+        order: siblings.length,
+        collapsed: false,
+      };
+
+      commitProject((prev) => ({
+        ...prev,
+        layers: [
+          ...prev.layers.map((l) => (l.id === parentId ? { ...l, collapsed: false } : l)),
+          newLayer,
+        ],
+      }));
+      set({ activeLayerId: newLayer.id });
+      return newLayer;
+    },
+
+    renameLayer: (layerId, name) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      commitProject((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) => (l.id === layerId ? { ...l, name: trimmed } : l)),
+      }));
+    },
+
+    toggleLayerVisibility: (layerId) => {
+      commitProject((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) =>
+          l.id === layerId ? { ...l, visible: !l.visible } : l,
+        ),
+      }));
+    },
+
+    toggleLayerLock: (layerId) => {
+      commitProject((prev) => {
+        const target = prev.layers.find((l) => l.id === layerId);
+        const nextLocked = target ? !target.locked : false;
+        return {
+          ...prev,
+          floorPlan:
+            layerId === ROOT_FLOORPLAN_LAYER_ID
+              ? { ...prev.floorPlan, locked: nextLocked }
+              : prev.floorPlan,
+          layers: prev.layers.map((l) =>
+            l.id === layerId ? { ...l, locked: nextLocked } : l,
+          ),
+        };
+      });
+    },
+
+    toggleLayerCollapsed: (layerId) => {
+      commitProject(
+        (prev) => ({
+          ...prev,
+          layers: prev.layers.map((l) =>
+            l.id === layerId ? { ...l, collapsed: !l.collapsed } : l,
+          ),
+        }),
+        false,
+      );
+    },
+
+    setLayerOpacity: (layerId, opacity) => {
+      commitProject(
+        (prev) => ({
+          ...prev,
+          floorPlan:
+            layerId === ROOT_FLOORPLAN_LAYER_ID
+              ? { ...prev.floorPlan, opacity }
+              : prev.floorPlan,
+          layers: prev.layers.map((l) => (l.id === layerId ? { ...l, opacity } : l)),
+        }),
+        false,
+      );
+    },
+
+    moveLayerOrder: (layerId, direction) => {
+      const state = get();
+      const target = state.project.layers.find((l) => l.id === layerId);
+      if (!target || target.type === 'floorplan') return;
+
+      const siblings = state.project.layers
+        .filter((l) => l.parentId === target.parentId)
+        .sort((a, b) => a.order - b.order);
+
+      const idx = siblings.findIndex((l) => l.id === layerId);
+      const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (idx < 0 || swapIdx < 0 || swapIdx >= siblings.length) return;
+
+      const reordered = [...siblings];
+      [reordered[idx], reordered[swapIdx]] = [reordered[swapIdx], reordered[idx]];
+
+      const newOrderMap = new Map<string, number>();
+      reordered.forEach((l, i) => newOrderMap.set(l.id, i));
+
+      commitProject((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) =>
+          newOrderMap.has(l.id) ? { ...l, order: newOrderMap.get(l.id)! } : l,
+        ),
+      }));
+    },
+
+    duplicateLayerSubtree: (layerId) => {
+      const state = get();
+      const sourceRoot = state.project.layers.find((l) => l.id === layerId);
+      if (!sourceRoot || sourceRoot.type === 'floorplan') return;
+
+      const subtreeIds = getSubtreeLayerIds(layerId, state.project.layers);
+      const subtreeSet = new Set(subtreeIds);
+      const layerIdMap = new Map<string, string>();
+      for (const oldId of subtreeIds) {
+        layerIdMap.set(oldId, makeId('layer'));
+      }
+
+      const siblings = state.project.layers.filter((l) => l.parentId === sourceRoot.parentId);
+      const isTopLevelVariant = sourceRoot.parentId === ROOT_FLOORPLAN_LAYER_ID;
+
+      // Intelligenter Name: "Variante 1" -> "Variante 2" wenn passend, sonst "(Kopie)"
+      let newRootName = `${sourceRoot.name} (Kopie)`;
+      const variantMatch = /^Variante\s+(\d+)$/i.exec(sourceRoot.name.trim());
+      if (variantMatch) {
+        let num = siblings.length + 1;
+        while (siblings.some((s) => s.name.toLowerCase() === `variante ${num}`)) {
+          num++;
+        }
+        newRootName = `Variante ${num}`;
+      }
+
+      const clonedLayers: Layer[] = subtreeIds.map((oldId) => {
+        const orig = state.project.layers.find((l) => l.id === oldId)!;
+        const isRootOfClone = oldId === layerId;
+        return {
+          ...orig,
+          id: layerIdMap.get(oldId)!,
+          parentId: isRootOfClone ? orig.parentId : layerIdMap.get(orig.parentId!)!,
+          name: isRootOfClone ? newRootName : orig.name,
+          visible: isRootOfClone ? true : orig.visible,
+          locked: false,
+          order: isRootOfClone ? siblings.length : orig.order,
+          collapsed: false,
+        };
+      });
+
+      // Items & Arbeitsplätze im Teilbaum 1:1 klonen
+      const sourceItems = state.project.items.filter((it) => subtreeSet.has(it.layerId));
+      const sourceGroups = state.project.workstations.filter((ws) => subtreeSet.has(ws.layerId));
+
+      const itemIdMap = new Map<string, string>();
+      const groupIdMap = new Map<string, string>();
+      for (const g of sourceGroups) {
+        groupIdMap.set(g.id, makeId('ap'));
+      }
+
+      const clonedItems: PlacedItem[] = sourceItems.map((it) => {
+        const newId = makeId('item');
+        itemIdMap.set(it.id, newId);
+        return {
+          ...it,
+          id: newId,
+          layerId: layerIdMap.get(it.layerId)!,
+          groupId: it.groupId ? groupIdMap.get(it.groupId) : undefined,
+        };
+      });
+
+      const clonedGroups: WorkstationGroup[] = sourceGroups.map((g) => ({
+        ...g,
+        id: groupIdMap.get(g.id)!,
+        layerId: layerIdMap.get(g.layerId)!,
+        itemIds: g.itemIds.map((id) => itemIdMap.get(id)!).filter(Boolean),
+        labelOffset: { ...g.labelOffset },
+      }));
+
+      commitProject((prev) => ({
+        ...prev,
+        // Bei Top-Level-Variante: alte Variante ausblenden, damit die neue Kopie sofort sauber sichtbar ist!
+        layers: [
+          ...prev.layers.map((l) =>
+            isTopLevelVariant && l.id === layerId ? { ...l, visible: false } : l,
+          ),
+          ...clonedLayers,
+        ],
+        items: [...prev.items, ...clonedItems],
+        workstations: [...prev.workstations, ...clonedGroups],
+      }));
+
+      // Aktivieren: erste Kind-Ebene der neuen Kopie oder die Kopie selbst
+      const newActive = clonedLayers.length > 1 ? clonedLayers[1].id : clonedLayers[0].id;
+      set({ activeLayerId: newActive, selectedItemIds: [], editingGroupId: null });
+    },
+
+    deleteLayerSubtree: (layerId) => {
+      const state = get();
+      const target = state.project.layers.find((l) => l.id === layerId);
+      if (!target || target.type === 'floorplan') return;
+
+      const subtreeIds = new Set(getSubtreeLayerIds(layerId, state.project.layers));
+      const remainingLayers = state.project.layers.filter((l) => !subtreeIds.has(l.id));
+      const hasWorkLayer = remainingLayers.some((l) => l.type !== 'floorplan');
+
+      const finalLayers = hasWorkLayer
+        ? remainingLayers
+        : [
+            ...remainingLayers,
+            {
+              id: makeId('layer'),
+              parentId: ROOT_FLOORPLAN_LAYER_ID,
+              name: 'Variante 1',
+              type: 'variant' as const,
+              visible: true,
+              locked: false,
+              opacity: 1,
+              order: 0,
+              collapsed: false,
+            },
+          ];
+
+      commitProject((prev) => ({
+        ...prev,
+        layers: finalLayers,
+        items: prev.items.filter((it) => !subtreeIds.has(it.layerId)),
+        workstations: prev.workstations.filter((ws) => !subtreeIds.has(ws.layerId)),
+      }));
+
+      set({
+        activeLayerId: findDefaultActiveLayerId(finalLayers),
+        selectedItemIds: [],
+        editingGroupId: null,
+      });
+    },
+
+    // --- Bibliothek ---
+    addTemplateToLibrary: (data) => {
+      const template: EquipmentTemplate = {
+        id: makeId('tpl'),
+        name: data.name.trim() || 'Unbenanntes Betriebsmittel',
+        category: data.category.trim() || 'Allgemein',
+        parts: centerPartsOnBody(data.parts),
+        createdAt: new Date().toISOString(),
+      };
+      set((state) => {
+        const nextLib = [template, ...state.library];
+        void saveLibraryToDb(nextLib);
+        return { library: nextLib };
+      });
+      return template;
+    },
+
+    deleteTemplateFromLibrary: (templateId) => {
+      set((state) => {
+        const nextLib = state.library.filter((t) => t.id !== templateId);
+        void saveLibraryToDb(nextLib);
+        return { library: nextLib };
+      });
+    },
+
+    importLibraryTemplates: (incoming) => {
+      const existingIds = new Set(get().library.map((t) => t.id));
+      const validNew: EquipmentTemplate[] = [];
+      for (const tpl of incoming) {
+        if (!tpl || !tpl.id || !Array.isArray(tpl.parts)) continue;
+        if (!existingIds.has(tpl.id)) {
+          validNew.push({
+            ...tpl,
+            parts: centerPartsOnBody(tpl.parts),
+          });
+          existingIds.add(tpl.id);
+        }
+      }
+      if (validNew.length > 0) {
+        set((state) => {
+          const nextLib = [...validNew, ...state.library];
+          void saveLibraryToDb(nextLib);
+          return { library: nextLib };
+        });
+      }
+      return validNew.length;
+    },
+
+    // --- Auswahl & Arbeitsplätze ---
+    selectItems: (itemIds) => {
+      const unique = Array.from(new Set(itemIds));
+      set({ selectedItemIds: unique });
+    },
+
+    selectItemWithGroupExpansion: (itemId, additive = false) => {
+      const state = get();
+      const item = state.project.items.find((i) => i.id === itemId);
+      if (!item) return;
+
+      // Wenn wir NICHT im Bearbeitungsmodus dieser Gruppe sind, wählt ein Klick die ganze Gruppe aus
+      let targetIds = [itemId];
+      if (item.groupId && state.editingGroupId !== item.groupId) {
+        const grp = state.project.workstations.find((w) => w.id === item.groupId);
+        if (grp) {
+          targetIds = grp.itemIds;
+        }
+      }
+
+      if (additive) {
+        const current = new Set(state.selectedItemIds);
+        const allPresent = targetIds.every((id) => current.has(id));
+        if (allPresent) {
+          targetIds.forEach((id) => current.delete(id));
+        } else {
+          targetIds.forEach((id) => current.add(id));
+        }
+        set({ selectedItemIds: Array.from(current) });
+      } else {
+        // Beim Anklicken eines Elements außerhalb der aktuell bearbeiteten Gruppe -> Bearbeitungsmodus verlassen
+        const nextEditing =
+          state.editingGroupId && item.groupId === state.editingGroupId
+            ? state.editingGroupId
+            : null;
+        set({ selectedItemIds: targetIds, editingGroupId: nextEditing });
+      }
+    },
+
+    selectWorkstation: (groupId) => {
+      const grp = get().project.workstations.find((w) => w.id === groupId);
+      if (!grp) return;
+      set({ selectedItemIds: [...grp.itemIds], editingGroupId: null });
+    },
+
+    enterGroupEdit: (groupId) => {
+      const grp = get().project.workstations.find((w) => w.id === groupId);
+      if (!grp) return;
+      set({ editingGroupId: groupId, selectedItemIds: [] });
+    },
+
+    exitGroupEdit: () => {
+      const { editingGroupId, project } = get();
+      if (!editingGroupId) return;
+      const grp = project.workstations.find((w) => w.id === editingGroupId);
+      set({
+        editingGroupId: null,
+        selectedItemIds: grp ? [...grp.itemIds] : [],
+      });
+    },
+
+    groupSelectedItems: (name) => {
+      const state = get();
+      const selected = state.project.items.filter((it) =>
+        state.selectedItemIds.includes(it.id),
+      );
+      if (selected.length < 2) return null;
+
+      // Alle Objekte müssen ungesperrt sein
+      if (selected.some((it) => isLayerEffectivelyLocked(it.layerId, state.project.layers))) {
+        return null;
+      }
+
+      // Entscheidung 2a.2: Ein Arbeitsplatz liegt immer auf genau einer Ebene
+      const targetLayerId = selected[0].layerId;
+      const selectedSet = new Set(selected.map((i) => i.id));
+      const groupId = makeId('ap');
+      const nextNum = state.project.workstations.length + 1;
+
+      const newGroup: WorkstationGroup = {
+        id: groupId,
+        name: name?.trim() || `Arbeitsplatz ${nextNum}`,
+        layerId: targetLayerId,
+        itemIds: selected.map((i) => i.id),
+        labelOffset: { x: 0, y: 0 },
+        showBorder: true,
+      };
+
+      commitProject((prev) => {
+        // Vorherige Gruppenzugehörigkeiten bereinigen
+        const cleanedGroups = prev.workstations
+          .map((ws) => ({
+            ...ws,
+            itemIds: ws.itemIds.filter((id) => !selectedSet.has(id)),
+          }))
+          .filter((ws) => ws.itemIds.length >= 2);
+
+        return {
+          ...prev,
+          items: prev.items.map((it) =>
+            selectedSet.has(it.id)
+              ? { ...it, layerId: targetLayerId, groupId }
+              : it,
+          ),
+          workstations: [...cleanedGroups, newGroup],
+        };
+      });
+
+      set({ selectedItemIds: newGroup.itemIds, editingGroupId: null });
+      return newGroup;
+    },
+
+    ungroupSelected: () => {
+      const state = get();
+      const selectedItems = state.project.items.filter((it) =>
+        state.selectedItemIds.includes(it.id),
+      );
+      const groupIds = new Set(
+        selectedItems.map((i) => i.groupId).filter((id): id is string => Boolean(id)),
+      );
+      if (groupIds.size === 0) return;
+
+      commitProject((prev) => ({
+        ...prev,
+        items: prev.items.map((it) =>
+          it.groupId && groupIds.has(it.groupId) ? { ...it, groupId: undefined } : it,
+        ),
+        workstations: prev.workstations.filter((ws) => !groupIds.has(ws.id)),
+      }));
+      set({ editingGroupId: null });
+    },
+
+    updateWorkstation: (groupId, patch) => {
+      commitProject((prev) => {
+        const nextLayerId = patch.layerId;
+        return {
+          ...prev,
+          workstations: prev.workstations.map((ws) =>
+            ws.id === groupId ? { ...ws, ...patch } : ws,
+          ),
+          items: nextLayerId
+            ? prev.items.map((it) =>
+                it.groupId === groupId ? { ...it, layerId: nextLayerId } : it,
+              )
+            : prev.items,
+        };
+      });
+    },
+
+    // --- Platzierte Betriebsmittel ---
+    placeItem: (templateId, xMm, yMm) => {
+      const state = get();
+      const tpl =
+        state.project.embeddedTemplates[templateId] ??
+        state.library.find((t) => t.id === templateId);
+      if (!tpl) return null;
+
+      let targetLayerId = state.activeLayerId;
+      if (
+        !state.project.layers.some((l) => l.id === targetLayerId && l.type !== 'floorplan') ||
+        isLayerEffectivelyLocked(targetLayerId, state.project.layers)
+      ) {
+        const unlocked = state.project.layers.find(
+          (l) => l.type !== 'floorplan' && !isLayerEffectivelyLocked(l.id, state.project.layers),
+        );
+        if (!unlocked) return null;
+        targetLayerId = unlocked.id;
+      }
+
+      const newItem: PlacedItem = {
+        id: makeId('item'),
+        templateId: tpl.id,
+        layerId: targetLayerId,
+        x: Math.round(xMm),
+        y: Math.round(yMm),
+        rotation: 0,
+      };
+
+      commitProject((prev) => ({
+        ...prev,
+        embeddedTemplates: prev.embeddedTemplates[tpl.id]
+          ? prev.embeddedTemplates
+          : {
+              ...prev.embeddedTemplates,
+              [tpl.id]: structuredClone(tpl),
+            },
+        items: [...prev.items, newItem],
+      }));
+
+      set({
+        activeLayerId: targetLayerId,
+        selectedItemIds: [newItem.id],
+        editingGroupId: null,
+        activeTool: 'select',
+      });
+      return newItem;
+    },
+
+    updateItem: (itemId, patch, recordHistory = true) => {
+      commitProject(
+        (prev) => ({
+          ...prev,
+          items: prev.items.map((it) =>
+            it.id === itemId
+              ? {
+                  ...it,
+                  ...patch,
+                  rotation:
+                    patch.rotation !== undefined
+                      ? normalizeAngleDeg(patch.rotation)
+                      : it.rotation,
+                }
+              : it,
+          ),
+        }),
+        recordHistory,
+      );
+    },
+
+    moveItemsBy: (itemIds, dxMm, dyMm, recordHistory = true) => {
+      if (itemIds.length === 0 || (dxMm === 0 && dyMm === 0)) return;
+      const idSet = new Set(itemIds);
+      commitProject(
+        (prev) => ({
+          ...prev,
+          items: prev.items.map((it) =>
+            idSet.has(it.id)
+              ? {
+                  ...it,
+                  x: Math.round(it.x + dxMm),
+                  y: Math.round(it.y + dyMm),
+                }
+              : it,
+          ),
+        }),
+        recordHistory,
+      );
+    },
+
+    rotateSelectionBy: (deltaDeg, recordHistory = true) => {
+      const { selectedItemIds, project } = get();
+      if (selectedItemIds.length === 0) return;
+
+      const selected = project.items.filter(
+        (it) =>
+          selectedItemIds.includes(it.id) &&
+          !isLayerEffectivelyLocked(it.layerId, project.layers),
+      );
+      if (selected.length === 0) return;
+
+      if (selected.length === 1) {
+        const only = selected[0];
+        get().updateItem(
+          only.id,
+          { rotation: normalizeAngleDeg(only.rotation + deltaDeg) },
+          recordHistory,
+        );
+        return;
+      }
+
+      // Gemeinsamen Schwerpunkt (Mitte der Bodys) berechnen und alle Objekte darum drehen
+      const cx = selected.reduce((sum, it) => sum + it.x, 0) / selected.length;
+      const cy = selected.reduce((sum, it) => sum + it.y, 0) / selected.length;
+      const rad = (deltaDeg * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const idSet = new Set(selected.map((s) => s.id));
+
+      commitProject(
+        (prev) => ({
+          ...prev,
+          items: prev.items.map((it) => {
+            if (!idSet.has(it.id)) return it;
+            const dx = it.x - cx;
+            const dy = it.y - cy;
+            return {
+              ...it,
+              x: Math.round(cx + dx * cos - dy * sin),
+              y: Math.round(cy + dx * sin + dy * cos),
+              rotation: normalizeAngleDeg(it.rotation + deltaDeg),
+            };
+          }),
+        }),
+        recordHistory,
+      );
+    },
+
+    moveSelectionToLayer: (targetLayerId) => {
+      const state = get();
+      if (state.selectedItemIds.length === 0) return;
+      const layer = state.project.layers.find(
+        (l) => l.id === targetLayerId && l.type !== 'floorplan',
+      );
+      if (!layer) return;
+
+      const selectedSet = new Set(state.selectedItemIds);
+      // Falls ein Objekt zu einer Gruppe gehört, ganze Gruppe mitverschieben (1-Ebenen-Invariante)
+      const affectedGroupIds = new Set<string>();
+      for (const it of state.project.items) {
+        if (selectedSet.has(it.id) && it.groupId) {
+          affectedGroupIds.add(it.groupId);
+        }
+      }
+
+      commitProject((prev) => ({
+        ...prev,
+        items: prev.items.map((it) =>
+          selectedSet.has(it.id) || (it.groupId && affectedGroupIds.has(it.groupId))
+            ? { ...it, layerId: targetLayerId }
+            : it,
+        ),
+        workstations: prev.workstations.map((ws) =>
+          affectedGroupIds.has(ws.id) ? { ...ws, layerId: targetLayerId } : ws,
+        ),
+      }));
+    },
+
+    deleteSelectedItems: () => {
+      const { selectedItemIds, project } = get();
+      if (selectedItemIds.length === 0) return;
+
+      const removableSet = new Set(
+        project.items
+          .filter(
+            (it) =>
+              selectedItemIds.includes(it.id) &&
+              !isLayerEffectivelyLocked(it.layerId, project.layers),
+          )
+          .map((it) => it.id),
+      );
+      if (removableSet.size === 0) return;
+
+      commitProject((prev) => {
+        const remainingItems = prev.items.filter((it) => !removableSet.has(it.id));
+        const updatedGroups = prev.workstations
+          .map((ws) => ({
+            ...ws,
+            itemIds: ws.itemIds.filter((id) => !removableSet.has(id)),
+          }))
+          .filter((ws) => ws.itemIds.length >= 2);
+        const survivingGroupIds = new Set(updatedGroups.map((g) => g.id));
+
+        return {
+          ...prev,
+          items: remainingItems.map((it) =>
+            it.groupId && !survivingGroupIds.has(it.groupId)
+              ? { ...it, groupId: undefined }
+              : it,
+          ),
+          workstations: updatedGroups,
+        };
+      });
+
+      set({ selectedItemIds: [], editingGroupId: null });
+    },
+
+    // --- Copy / Paste & Duplizieren (inkl. kompletter Arbeitsplätze!) ---
+    copySelection: () => {
+      const state = get();
+      const selectedItems = state.project.items.filter((it) =>
+        state.selectedItemIds.includes(it.id),
+      );
+      if (selectedItems.length === 0) return;
+
+      const itemSet = new Set(selectedItems.map((i) => i.id));
+      const fullGroups = state.project.workstations.filter(
+        (ws) => ws.itemIds.length > 0 && ws.itemIds.every((id) => itemSet.has(id)),
+      );
+
+      const templates: Record<string, EquipmentTemplate> = {};
+      for (const it of selectedItems) {
+        const tpl = state.resolveTemplate(it.templateId);
+        if (tpl) templates[tpl.id] = structuredClone(tpl);
+      }
+
+      set({
+        clipboard: {
+          items: structuredClone(selectedItems),
+          workstations: structuredClone(fullGroups),
+          templates,
+          pasteCount: 0,
+        },
+      });
+    },
+
+    pasteClipboard: () => {
+      const state = get();
+      if (!state.clipboard || state.clipboard.items.length === 0) return;
+
+      const targetLayerId = state.activeLayerId;
+      if (isLayerEffectivelyLocked(targetLayerId, state.project.layers)) return;
+
+      const nextPasteCount = state.clipboard.pasteCount + 1;
+      const offset = nextPasteCount * 400; // 40 cm Versatz pro Einfügevorgang
+
+      const { newItems, newGroups } = cloneItemsAndGroups(
+        state.clipboard.items,
+        state.clipboard.workstations,
+        targetLayerId,
+        offset,
+        offset,
+      );
+
+      commitProject((prev) => ({
+        ...prev,
+        embeddedTemplates: {
+          ...state.clipboard!.templates,
+          ...prev.embeddedTemplates,
+        },
+        items: [...prev.items, ...newItems],
+        workstations: [...prev.workstations, ...newGroups],
+      }));
+
+      set({
+        clipboard: { ...state.clipboard, pasteCount: nextPasteCount },
+        selectedItemIds: newItems.map((i) => i.id),
+        editingGroupId: null,
+      });
+    },
+
+    duplicateSelection: () => {
+      const state = get();
+      const selectedItems = state.project.items.filter(
+        (it) =>
+          state.selectedItemIds.includes(it.id) &&
+          !isLayerEffectivelyLocked(it.layerId, state.project.layers),
+      );
+      if (selectedItems.length === 0) return;
+
+      const { newItems, newGroups } = cloneItemsAndGroups(
+        selectedItems,
+        state.project.workstations,
+        null, // Auf derselben Ebene duplizieren
+        400,
+        400,
+      );
+
+      commitProject((prev) => ({
+        ...prev,
+        items: [...prev.items, ...newItems],
+        workstations: [...prev.workstations, ...newGroups],
+      }));
+
+      set({
+        selectedItemIds: newItems.map((i) => i.id),
+        editingGroupId: null,
+      });
+    },
+
+    // --- Zonen (Cities: Skylines Prinzip) ---
+    setActiveZoneId: (zoneId) => set({ activeZoneId: zoneId }),
+
+    setZoneBrushRadiusCells: (radius) =>
+      set({ zoneBrushRadiusCells: Math.max(1, Math.min(15, Math.round(radius))) }),
+
+    addZoneDef: (name, color) => {
+      const existing = get().project.zones.definitions;
+      const nextColor = color ?? ZONE_PALETTE[existing.length % ZONE_PALETTE.length];
+      const newZone: ZoneDef = {
+        id: makeId('zone'),
+        name: name?.trim() || `Bereich ${existing.length + 1}`,
+        color: nextColor,
+        visible: true,
+        labelOffset: { x: 0, y: 0 },
+      };
+      commitProject((prev) => ({
+        ...prev,
+        zones: {
+          ...prev.zones,
+          visible: true,
+          definitions: [...prev.zones.definitions, newZone],
+        },
+      }));
+      set({ activeZoneId: newZone.id, activeTool: 'zone-paint', selectedItemIds: [] });
+      return newZone;
+    },
+
+    updateZoneDef: (zoneId, patch) => {
+      commitProject((prev) => ({
+        ...prev,
+        zones: {
+          ...prev.zones,
+          definitions: prev.zones.definitions.map((z) =>
+            z.id === zoneId ? { ...z, ...patch } : z,
+          ),
+        },
+      }));
+    },
+
+    deleteZoneDef: (zoneId) => {
+      commitProject((prev) => {
+        const nextCells: Record<string, string> = {};
+        for (const [k, v] of Object.entries(prev.zones.cells)) {
+          if (v !== zoneId) nextCells[k] = v;
+        }
+        return {
+          ...prev,
+          zones: {
+            ...prev.zones,
+            definitions: prev.zones.definitions.filter((z) => z.id !== zoneId),
+            cells: nextCells,
+          },
+        };
+      });
+      const remaining = get().project.zones.definitions;
+      if (get().activeZoneId === zoneId) {
+        set({ activeZoneId: remaining[0]?.id ?? null });
+      }
+    },
+
+    clearZoneCells: (zoneId) => {
+      commitProject((prev) => {
+        const nextCells: Record<string, string> = {};
+        for (const [k, v] of Object.entries(prev.zones.cells)) {
+          if (v !== zoneId) nextCells[k] = v;
+        }
+        return {
+          ...prev,
+          zones: {
+            ...prev.zones,
+            cells: nextCells,
+          },
+        };
+      });
+    },
+
+    paintZoneCells: (cellKeys, zoneId) => {
+      if (cellKeys.length === 0) return;
+      commitProject(
+        (prev) => {
+          let changed = false;
+          const nextCells = { ...prev.zones.cells };
+          if (zoneId === null) {
+            for (const key of cellKeys) {
+              if (key in nextCells) {
+                delete nextCells[key];
+                changed = true;
+              }
+            }
+          } else {
+            for (const key of cellKeys) {
+              if (nextCells[key] !== zoneId) {
+                nextCells[key] = zoneId;
+                changed = true;
+              }
+            }
+          }
+          if (!changed) return prev;
+          return {
+            ...prev,
+            zones: {
+              ...prev.zones,
+              cells: nextCells,
+            },
+          };
+        },
+        false, // History-Snapshot wird einmalig bei MouseDown gesetzt (1 Strich = 1 Undo!)
+      );
+    },
+
+    setZonesOpacity: (opacity) => {
+      commitProject(
+        (prev) => ({
+          ...prev,
+          zones: { ...prev.zones, opacity },
+        }),
+        false,
+      );
+    },
+
+    toggleZonesVisible: () => {
+      commitProject(
+        (prev) => ({
+          ...prev,
+          zones: { ...prev.zones, visible: !(prev.zones.visible ?? true) },
+        }),
+        false,
+      );
+    },
+
+    setZoneCellSizeMm: (cellSizeMm) => {
+      commitProject((prev) => ({
+        ...prev,
+        zones: {
+          ...prev.zones,
+          cellSizeMm,
+          cells: {}, // Bei Wechsel der Rastergröße sauber neu starten
+        },
+      }));
+    },
+
+    toggleClearance: () => set((s) => ({ showClearance: !s.showClearance })),
+    toggleSnap: () => set((s) => ({ snapEnabled: !s.snapEnabled })),
+    setGridSizeMm: (mm) => set({ gridSizeMm: mm }),
+    setDisplayUnit: (unit) => set({ displayUnit: unit }),
+
+    openEquipmentEditor: (baseTemplate) =>
+      set({ editorModal: { open: true, baseTemplate } }),
+    closeEquipmentEditor: () =>
+      set({ editorModal: { open: false, baseTemplate: undefined } }),
+
+    resolveTemplate: (templateId) => {
+      const state = get();
+      return (
+        state.project.embeddedTemplates[templateId] ??
+        state.library.find((t) => t.id === templateId)
+      );
+    },
+  };
+});

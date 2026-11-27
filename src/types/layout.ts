@@ -1,0 +1,147 @@
+/**
+ * Kern-Datenmodell für den 2D-Betriebs-Layout-Planer.
+ *
+ * Architekturprinzip:
+ * Alle Koordinaten, Längen und Größen werden intern konsequent in Millimetern (mm)
+ * gespeichert. Zoom und Grundriss-Skalierung sind reine Darstellungsfaktoren.
+ */
+
+export type ShapeKind = 'rect' | 'circle' | 'polygon' | 'line';
+export type ShapeRole = 'body' | 'clearance';
+
+export interface ShapePart {
+  id: string;
+  kind: ShapeKind;
+  role: ShapeRole;
+  /** Offset in mm relativ zum Ursprung (0,0) = Mitte des physischen body */
+  x: number;
+  y: number;
+  /** Breite in mm (bei rect/circle) */
+  width: number;
+  /** Höhe in mm (bei rect/circle) */
+  height: number;
+  /** Punkte für Polygon/Linie in mm (vorbereitet für spätere Ausbaustufen) */
+  points?: number[];
+  /** Rotation in Grad */
+  rotation: number;
+  fill: string;
+  stroke: string;
+}
+
+/**
+ * Unveränderliche Betriebsmittel-Vorlage (Immutable Library).
+ */
+export interface EquipmentTemplate {
+  id: string;
+  name: string;
+  category: string;
+  parts: ShapePart[];
+  createdAt: string;
+}
+
+export interface FloorPlanData {
+  mode: 'none' | 'import' | 'drawn' | 'hybrid';
+  imageDataUrl?: string;
+  imageWidthPx?: number;
+  imageHeightPx?: number;
+  pxPerMm?: number;
+  opacity: number;
+  locked: boolean;
+  offsetX: number;
+  offsetY: number;
+}
+
+export type LayerType = 'floorplan' | 'variant' | 'zones' | 'furniture' | 'mobile' | 'dimensions' | 'custom';
+
+/**
+ * Baumartige Ebene:
+ * - Die Grundriss-Ebene ist immer die Root-Ebene (parentId: null, type: 'floorplan').
+ * - Darunter liegen Stellplan-Varianten und Unterebenen (parentId zeigt auf übergeordnete Ebene).
+ */
+export interface Layer {
+  id: string;
+  parentId: string | null;
+  name: string;
+  type: LayerType;
+  visible: boolean;
+  locked: boolean;
+  opacity: number;
+  order: number;
+  collapsed?: boolean;
+}
+
+export interface PlacedItem {
+  id: string;
+  templateId: string;
+  layerId: string;
+  /** Position des Drehpunkts (= Mitte des body) in mm */
+  x: number;
+  y: number;
+  /** Drehung in Grad (0..360) */
+  rotation: number;
+  /** Optionale Zugehörigkeit zu einer Arbeitsplatz-Gruppe (immer auf derselben Ebene) */
+  groupId?: string;
+}
+
+export interface WorkstationGroup {
+  id: string;
+  name: string;
+  layerId: string;
+  itemIds: string[];
+  /** Manueller Versatz des Beschriftungs-Etiketts in mm relativ zum Gruppenzentrum */
+  labelOffset: { x: number; y: number };
+  showBorder: boolean;
+}
+
+export interface ZoneDef {
+  id: string;
+  name: string;
+  color: string;
+  visible?: boolean;
+  /** Manueller Versatz des Zonen-Labels in mm relativ zum Schwerpunkt */
+  labelOffset?: { x: number; y: number };
+}
+
+export interface DimensionLine {
+  id: string;
+  layerId: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  label?: string;
+}
+
+export interface ProjectMeta {
+  name: string;
+  location?: string;
+  author?: string;
+  updatedAt: string;
+}
+
+export interface Project {
+  version: string;
+  meta: ProjectMeta;
+  floorPlan: FloorPlanData;
+  layers: Layer[];
+  embeddedTemplates: Record<string, EquipmentTemplate>;
+  items: PlacedItem[];
+  workstations: WorkstationGroup[];
+  zones: {
+    cellSizeMm: number;
+    opacity?: number;
+    visible?: boolean;
+    definitions: ZoneDef[];
+    cells: Record<string, string>;
+  };
+  dimensions: DimensionLine[];
+}
+
+export type ActiveTool = 'select' | 'calibrate' | 'zone-paint' | 'zone-erase';
+
+export interface CalibrationPoint {
+  xMm: number;
+  yMm: number;
+  xPx: number;
+  yPx: number;
+}
