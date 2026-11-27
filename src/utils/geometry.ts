@@ -1,4 +1,4 @@
-import type { ShapePart } from '../types/layout';
+import type { EquipmentTemplate, PlacedItem, ShapePart } from '../types/layout';
 
 export interface BoundsMm {
   minX: number;
@@ -208,5 +208,145 @@ export function getWorldBoundsForParts(
     height: maxY - minY,
     centerX: (minX + maxX) / 2,
     centerY: (minY + maxY) / 2,
+  };
+}
+
+/**
+ * Liefert die effektiven ShapeParts eines platzierten Items inkl. Exemplar-Skalierung
+ * (z. B. bei Bauelementen wie Wand, Säule, Tür oder Hallentor).
+ */
+export function getItemEffectiveParts(
+  template: EquipmentTemplate,
+  item: Pick<PlacedItem, 'customWidthMm' | 'customHeightMm'>,
+): ShapePart[] {
+  if (item.customWidthMm === undefined && item.customHeightMm === undefined) {
+    return template.parts;
+  }
+
+  const bodyParts = template.parts.filter((p) => p.role === 'body');
+  const bodyBounds = getPartsBounds(bodyParts.length > 0 ? bodyParts : template.parts);
+  const baseW = Math.max(1, bodyBounds.width);
+  const baseH = Math.max(1, bodyBounds.height);
+
+  const sx = item.customWidthMm !== undefined ? Math.max(10, item.customWidthMm) / baseW : 1;
+  const sy = item.customHeightMm !== undefined ? Math.max(10, item.customHeightMm) / baseH : 1;
+
+  if (Math.abs(sx - 1) < 1e-4 && Math.abs(sy - 1) < 1e-4) {
+    return template.parts;
+  }
+
+  const scaledBodyMaxY = bodyBounds.maxY * sy;
+
+  return template.parts.map((p) => {
+    if ((p.kind === 'polygon' || p.kind === 'line') && p.points) {
+      const pts: number[] = [];
+      for (let i = 0; i < p.points.length; i += 2) {
+        pts.push(p.points[i] * sx, p.points[i + 1] * sy);
+      }
+      return {
+        ...p,
+        x: p.x * sx,
+        y: p.y * sy,
+        points: pts,
+      };
+    }
+
+    // Bei Türen wächst der Schwenkbereich-Radius (clearance) automatisch mit der Türbreite (sx),
+    // während die Türrahmen-Dicke (sy) unabhängig bleibt!
+    if (p.role === 'clearance' && template.clearanceScalesWithWidth) {
+      const gapFromBody = p.y - bodyBounds.maxY;
+      return {
+        ...p,
+        x: p.x * sx,
+        y: scaledBodyMaxY + gapFromBody * sx,
+        width: p.width * sx,
+        height: p.height * sx,
+      };
+    }
+
+    return {
+      ...p,
+      x: p.x * sx,
+      y: p.y * sy,
+      width: p.width * sx,
+      height: p.height * sy,
+    };
+  });
+}
+
+/**
+ * Prüft ob ein Template als skalierbares Bauelement bearbeitet werden darf.
+ */
+export function isTemplateResizable(template: EquipmentTemplate | undefined): boolean {
+  if (!template) return false;
+  return Boolean(template.resizable) || template.category === 'Bauelemente';
+}
+
+/**
+ * Berechnet Fläche (m²), Umfang (mm) und Bounding-Box eines freien Polygons (in Welt-mm).
+ */
+export function getFreePolygonMetrics(points: number[], closed: boolean): {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  centerX: number;
+  centerY: number;
+  areaSqm: number;
+  perimeterMm: number;
+} {
+  const n = Math.floor(points.length / 2);
+  if (n === 0) {
+    return {
+      minX: 0,
+      minY: 0,
+      maxX: 0,
+      maxY: 0,
+      centerX: 0,
+      centerY: 0,
+      areaSqm: 0,
+      perimeterMm: 0,
+    };
+  }
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let sumX = 0;
+  let sumY = 0;
+  let area2 = 0;
+  let perimeterMm = 0;
+
+  for (let i = 0; i < n; i++) {
+    const x1 = points[i * 2];
+    const y1 = points[i * 2 + 1];
+    minX = Math.min(minX, x1);
+    maxX = Math.max(maxX, x1);
+    minY = Math.min(minY, y1);
+    maxY = Math.max(maxY, y1);
+    sumX += x1;
+    sumY += y1;
+
+    if (i < n - 1 || (closed && n >= 2)) {
+      const next = (i + 1) % n;
+      const x2 = points[next * 2];
+      const y2 = points[next * 2 + 1];
+      perimeterMm += Math.hypot(x2 - x1, y2 - y1);
+      if (closed && n >= 3) {
+        area2 += x1 * y2 - x2 * y1;
+      }
+    }
+  }
+
+  return {
+    minX,
+    minY,
+    maxX,
+    maxY,
+    centerX: sumX / n,
+    centerY: sumY / n,
+    areaSqm: closed && n >= 3 ? Math.abs(area2) / 2_000_000 : 0,
+    perimeterMm,
   };
 }

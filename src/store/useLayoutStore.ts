@@ -8,9 +8,10 @@ import type {
   DimensionLine,
   EquipmentTemplate,
   FloorPlanData,
-  FloorPlanShape,
+  FreePolygon,
   Layer,
   PlacedItem,
+  PolygonPreset,
   Project,
   WorkstationGroup,
   ZoneDef,
@@ -80,6 +81,7 @@ export function createEmptyProject(name = 'Neuer Stellplan'): Project {
     },
     dimensions: [],
     annotations: [],
+    polygons: [],
   };
 }
 
@@ -119,6 +121,8 @@ interface LayoutState {
   selectedItemIds: string[];
   selectedDimensionId: string | null;
   selectedAnnotationId: string | null;
+  selectedPolygonId: string | null;
+  polygonPreset: PolygonPreset;
   /** Wenn gesetzt, bearbeitet der Nutzer gerade einzelne Objekte innerhalb dieser Gruppe */
   editingGroupId: string | null;
 
@@ -168,7 +172,6 @@ interface LayoutState {
   // Floorplan actions
   importFloorPlanImage: (imageDataUrl: string, widthPx: number, heightPx: number) => void;
   setFloorPlanCalibration: (pxPerMm: number) => void;
-  setFloorPlanShapes: (shapes: FloorPlanShape[]) => void;
   updateFloorPlanSettings: (patch: Partial<FloorPlanData>) => void;
   removeFloorPlan: () => void;
 
@@ -248,6 +251,24 @@ interface LayoutState {
   ) => Annotation | null;
   updateAnnotation: (annId: string, patch: Partial<Annotation>, recordHistory?: boolean) => void;
   deleteAnnotation: (annId: string) => void;
+
+  // Free Polygons (direkt auf dem Haupt-Canvas in allen Ebenen)
+  setPolygonPreset: (preset: PolygonPreset) => void;
+  selectPolygon: (polyId: string | null) => void;
+  addPolygon: (points: number[], closed: boolean, preset?: PolygonPreset) => FreePolygon | null;
+  updatePolygon: (polyId: string, patch: Partial<FreePolygon>, recordHistory?: boolean) => void;
+  movePolygonBy: (polyId: string, dxMm: number, dyMm: number, recordHistory?: boolean) => void;
+  updatePolygonVertex: (
+    polyId: string,
+    vertexIndex: number,
+    xMm: number,
+    yMm: number,
+    recordHistory?: boolean,
+  ) => void;
+  insertPolygonVertex: (polyId: string, afterIndex: number, xMm: number, yMm: number) => void;
+  removePolygonVertex: (polyId: string, vertexIndex: number) => void;
+  duplicatePolygon: (polyId: string) => void;
+  deletePolygon: (polyId: string) => void;
 
   // View & settings
   toggleClearance: () => void;
@@ -404,6 +425,8 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     selectedItemIds: [],
     selectedDimensionId: null,
     selectedAnnotationId: null,
+    selectedPolygonId: null,
+    polygonPreset: 'escape',
     editingGroupId: null,
     clipboard: null,
 
@@ -468,6 +491,10 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         annotations: (rawProject.annotations ?? []).map((a) => ({
           ...a,
           layerId: validLayerIds.has(a.layerId) ? a.layerId : fallbackLayerId,
+        })),
+        polygons: (rawProject.polygons ?? []).map((p) => ({
+          ...p,
+          layerId: validLayerIds.has(p.layerId) ? p.layerId : fallbackLayerId,
         })),
         zones: normalizeZones(rawProject.zones, normalizedLayers, fallbackLayerId),
       };
@@ -579,6 +606,10 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
           ...a,
           layerId: validLayerIds.has(a.layerId) ? a.layerId : fallbackLayerId,
         })),
+        polygons: (incoming.polygons ?? []).map((p) => ({
+          ...p,
+          layerId: validLayerIds.has(p.layerId) ? p.layerId : fallbackLayerId,
+        })),
         zones: normalizeZones(incoming.zones, layers, fallbackLayerId),
       };
       scheduleProjectSave(normalized);
@@ -624,29 +655,6 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         },
       }));
       set({ activeTool: 'select', calibrationPoints: [] });
-    },
-
-    setFloorPlanShapes: (shapes) => {
-      commitProject((prev) => {
-        const hasImg = Boolean(prev.floorPlan.imageDataUrl);
-        const hasShapes = shapes.length > 0;
-        const mode: FloorPlanData['mode'] =
-          hasImg && hasShapes
-            ? 'hybrid'
-            : hasImg
-              ? 'import'
-              : hasShapes
-                ? 'drawn'
-                : 'none';
-        return {
-          ...prev,
-          floorPlan: {
-            ...prev.floorPlan,
-            mode,
-            shapes,
-          },
-        };
-      });
     },
 
     updateFloorPlanSettings: (patch) => {
@@ -707,7 +715,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     // --- Baumartiges Ebenen-System ---
     setActiveLayer: (layerId) => {
       const layer = get().project.layers.find((l) => l.id === layerId);
-      if (!layer || layer.type === 'floorplan') return;
+      if (!layer) return;
       set({ activeLayerId: layerId, editingGroupId: null });
     },
 
@@ -875,6 +883,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       const sourceGroups = state.project.workstations.filter((ws) => subtreeSet.has(ws.layerId));
       const sourceDims = state.project.dimensions.filter((d) => subtreeSet.has(d.layerId));
       const sourceAnns = (state.project.annotations ?? []).filter((a) => subtreeSet.has(a.layerId));
+      const sourcePolys = (state.project.polygons ?? []).filter((p) => subtreeSet.has(p.layerId));
       const sourceZones = state.project.zones.definitions.filter((z) => subtreeSet.has(z.layerId));
 
       const itemIdMap = new Map<string, string>();
@@ -914,6 +923,13 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         layerId: layerIdMap.get(a.layerId)!,
       }));
 
+      const clonedPolys: FreePolygon[] = sourcePolys.map((p) => ({
+        ...p,
+        id: makeId('poly'),
+        layerId: layerIdMap.get(p.layerId)!,
+        points: [...p.points],
+      }));
+
       const clonedZones: ZoneDef[] = sourceZones.map((z) => ({
         ...z,
         id: makeId('zone'),
@@ -935,6 +951,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         workstations: [...prev.workstations, ...clonedGroups],
         dimensions: [...prev.dimensions, ...clonedDims],
         annotations: [...(prev.annotations ?? []), ...clonedAnns],
+        polygons: [...(prev.polygons ?? []), ...clonedPolys],
         zones: {
           ...prev.zones,
           definitions: [...prev.zones.definitions, ...clonedZones],
@@ -979,6 +996,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         workstations: prev.workstations.filter((ws) => !subtreeIds.has(ws.layerId)),
         dimensions: prev.dimensions.filter((d) => !subtreeIds.has(d.layerId)),
         annotations: (prev.annotations ?? []).filter((a) => !subtreeIds.has(a.layerId)),
+        polygons: (prev.polygons ?? []).filter((p) => !subtreeIds.has(p.layerId)),
         zones: {
           ...prev.zones,
           definitions: prev.zones.definitions.filter((z) => !subtreeIds.has(z.layerId)),
@@ -1056,6 +1074,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         selectedItemIds: unique,
         selectedDimensionId: unique.length > 0 ? null : get().selectedDimensionId,
         selectedAnnotationId: unique.length > 0 ? null : get().selectedAnnotationId,
+        selectedPolygonId: unique.length > 0 ? null : get().selectedPolygonId,
       });
     },
 
@@ -1217,11 +1236,11 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
 
       let targetLayerId = state.activeLayerId;
       if (
-        !state.project.layers.some((l) => l.id === targetLayerId && l.type !== 'floorplan') ||
+        !state.project.layers.some((l) => l.id === targetLayerId) ||
         isLayerEffectivelyLocked(targetLayerId, state.project.layers)
       ) {
         const unlocked = state.project.layers.find(
-          (l) => l.type !== 'floorplan' && !isLayerEffectivelyLocked(l.id, state.project.layers),
+          (l) => !isLayerEffectivelyLocked(l.id, state.project.layers),
         );
         if (!unlocked) return null;
         targetLayerId = unlocked.id;
@@ -1348,9 +1367,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     moveSelectionToLayer: (targetLayerId) => {
       const state = get();
       if (state.selectedItemIds.length === 0) return;
-      const layer = state.project.layers.find(
-        (l) => l.id === targetLayerId && l.type !== 'floorplan',
-      );
+      const layer = state.project.layers.find((l) => l.id === targetLayerId);
       if (!layer) return;
 
       const selectedSet = new Set(state.selectedItemIds);
@@ -1787,6 +1804,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         selectedDimensionId: dimId,
         selectedItemIds: dimId ? [] : get().selectedItemIds,
         selectedAnnotationId: dimId ? null : get().selectedAnnotationId,
+        selectedPolygonId: dimId ? null : get().selectedPolygonId,
         editingGroupId: dimId ? null : get().editingGroupId,
       });
     },
@@ -1862,6 +1880,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         selectedAnnotationId: annId,
         selectedItemIds: annId ? [] : get().selectedItemIds,
         selectedDimensionId: annId ? null : get().selectedDimensionId,
+        selectedPolygonId: annId ? null : get().selectedPolygonId,
         editingGroupId: annId ? null : get().editingGroupId,
       });
     },
@@ -1965,6 +1984,196 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       }));
       if (get().selectedAnnotationId === annId) {
         set({ selectedAnnotationId: null });
+      }
+    },
+
+    // --- Freie Polygone (direkt im Haupt-Canvas auf allen Ebenen) ---
+    setPolygonPreset: (preset) => set({ polygonPreset: preset }),
+
+    selectPolygon: (polyId) => {
+      set({
+        selectedPolygonId: polyId,
+        selectedItemIds: polyId ? [] : get().selectedItemIds,
+        selectedDimensionId: polyId ? null : get().selectedDimensionId,
+        selectedAnnotationId: polyId ? null : get().selectedAnnotationId,
+        editingGroupId: polyId ? null : get().editingGroupId,
+      });
+    },
+
+    addPolygon: (points, closed, preset) => {
+      if (points.length < 4) return null;
+      const state = get();
+      let targetLayerId = state.activeLayerId;
+      if (
+        !state.project.layers.some((l) => l.id === targetLayerId) ||
+        isLayerEffectivelyLocked(targetLayerId, state.project.layers)
+      ) {
+        const unlocked = state.project.layers.find(
+          (l) => !isLayerEffectivelyLocked(l.id, state.project.layers),
+        );
+        if (!unlocked) return null;
+        targetLayerId = unlocked.id;
+      }
+
+      const stylePreset = preset ?? state.polygonPreset;
+      let fill: string | null = '#ef4444';
+      let fillOpacity = 0.22;
+      let stroke = '#dc2626';
+      let strokeWidthMm = 45;
+      let dashed = true;
+      let hatched = true;
+      let label: string | undefined = 'Fluchtweg';
+      let labelColor = '#991b1b';
+
+      if (stylePreset === 'shape') {
+        fill = '#cbd5e1';
+        fillOpacity = 0.85;
+        stroke = '#334155';
+        strokeWidthMm = 35;
+        dashed = false;
+        hatched = false;
+        label = undefined;
+        labelColor = '#1e293b';
+      } else if (stylePreset === 'wall') {
+        fill = closed ? '#ffffff' : null;
+        fillOpacity = closed ? 0.75 : 0;
+        stroke = '#1e293b';
+        strokeWidthMm = 250;
+        dashed = false;
+        hatched = false;
+        label = undefined;
+        labelColor = '#334155';
+      }
+
+      const newPoly: FreePolygon = {
+        id: makeId('poly'),
+        layerId: targetLayerId,
+        points: points.map((v) => Math.round(v)),
+        closed,
+        fill,
+        fillOpacity,
+        stroke,
+        strokeWidthMm,
+        dashed,
+        hatched,
+        label,
+        labelColor,
+      };
+
+      commitProject((prev) => ({
+        ...prev,
+        polygons: [...(prev.polygons ?? []), newPoly],
+      }));
+      set({
+        selectedPolygonId: newPoly.id,
+        selectedItemIds: [],
+        selectedDimensionId: null,
+        selectedAnnotationId: null,
+        activeTool: 'select',
+      });
+      return newPoly;
+    },
+
+    updatePolygon: (polyId, patch, recordHistory = true) => {
+      commitProject(
+        (prev) => ({
+          ...prev,
+          polygons: (prev.polygons ?? []).map((p) => (p.id === polyId ? { ...p, ...patch } : p)),
+        }),
+        recordHistory,
+      );
+    },
+
+    movePolygonBy: (polyId, dxMm, dyMm, recordHistory = true) => {
+      if (dxMm === 0 && dyMm === 0) return;
+      commitProject(
+        (prev) => ({
+          ...prev,
+          polygons: (prev.polygons ?? []).map((p) => {
+            if (p.id !== polyId) return p;
+            const moved: number[] = [];
+            for (let i = 0; i < p.points.length; i += 2) {
+              moved.push(Math.round(p.points[i] + dxMm), Math.round(p.points[i + 1] + dyMm));
+            }
+            return { ...p, points: moved };
+          }),
+        }),
+        recordHistory,
+      );
+    },
+
+    updatePolygonVertex: (polyId, vertexIndex, xMm, yMm, recordHistory = true) => {
+      commitProject(
+        (prev) => ({
+          ...prev,
+          polygons: (prev.polygons ?? []).map((p) => {
+            if (p.id !== polyId) return p;
+            const next = [...p.points];
+            const idx = vertexIndex * 2;
+            if (idx < 0 || idx + 1 >= next.length) return p;
+            next[idx] = Math.round(xMm);
+            next[idx + 1] = Math.round(yMm);
+            return { ...p, points: next };
+          }),
+        }),
+        recordHistory,
+      );
+    },
+
+    insertPolygonVertex: (polyId, afterIndex, xMm, yMm) => {
+      commitProject((prev) => ({
+        ...prev,
+        polygons: (prev.polygons ?? []).map((p) => {
+          if (p.id !== polyId) return p;
+          const next = [...p.points];
+          const insertAt = Math.min(next.length, (afterIndex + 1) * 2);
+          next.splice(insertAt, 0, Math.round(xMm), Math.round(yMm));
+          return { ...p, points: next };
+        }),
+      }));
+    },
+
+    removePolygonVertex: (polyId, vertexIndex) => {
+      commitProject((prev) => ({
+        ...prev,
+        polygons: (prev.polygons ?? []).map((p) => {
+          if (p.id !== polyId) return p;
+          const minPts = p.closed ? 3 : 2;
+          if (p.points.length / 2 <= minPts) return p;
+          const next = [...p.points];
+          next.splice(vertexIndex * 2, 2);
+          return { ...p, points: next };
+        }),
+      }));
+    },
+
+    duplicatePolygon: (polyId) => {
+      const orig = (get().project.polygons ?? []).find((p) => p.id === polyId);
+      if (!orig) return;
+      const offset = 400;
+      const shifted: number[] = [];
+      for (let i = 0; i < orig.points.length; i += 2) {
+        shifted.push(orig.points[i] + offset, orig.points[i + 1] + offset);
+      }
+      const copy: FreePolygon = {
+        ...orig,
+        id: makeId('poly'),
+        points: shifted,
+      };
+      commitProject((prev) => ({
+        ...prev,
+        polygons: [...(prev.polygons ?? []), copy],
+      }));
+      set({ selectedPolygonId: copy.id });
+    },
+
+    deletePolygon: (polyId) => {
+      commitProject((prev) => ({
+        ...prev,
+        polygons: (prev.polygons ?? []).filter((p) => p.id !== polyId),
+      }));
+      if (get().selectedPolygonId === polyId) {
+        set({ selectedPolygonId: null });
       }
     },
 

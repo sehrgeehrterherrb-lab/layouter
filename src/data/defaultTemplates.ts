@@ -20,6 +20,8 @@ interface StandardLibraryJsonEntry {
   widthMm?: number;
   depthMm?: number;
   clearanceDepthMm?: number;
+  resizable?: boolean;
+  clearanceScalesWithWidth?: boolean;
   fill?: string;
   stroke?: string;
   clearanceFill?: string;
@@ -34,6 +36,8 @@ function buildTemplateFromEntry(entry: StandardLibraryJsonEntry): EquipmentTempl
       name: entry.name,
       category: entry.category,
       scope: 'global',
+      resizable: entry.resizable,
+      clearanceScalesWithWidth: entry.clearanceScalesWithWidth,
       createdAt: NOW,
       parts: centerPartsOnBody(entry.parts),
     };
@@ -76,6 +80,8 @@ function buildTemplateFromEntry(entry: StandardLibraryJsonEntry): EquipmentTempl
     name: entry.name,
     category: entry.category,
     scope: 'global',
+    resizable: entry.resizable,
+    clearanceScalesWithWidth: entry.clearanceScalesWithWidth,
     createdAt: NOW,
     parts: centerPartsOnBody(parts),
   };

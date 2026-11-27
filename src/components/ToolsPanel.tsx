@@ -6,9 +6,12 @@ import {
   MessageSquare,
   MousePointer2,
   PenTool,
+  Pentagon,
 } from 'lucide-react';
+import type { PolygonPreset } from '../types/layout';
 import { useLayoutStore } from '../store/useLayoutStore';
 import { isLayerEffectivelyVisible } from '../utils/layerTree';
+import { getFreePolygonMetrics } from '../utils/geometry';
 import { formatSmartMm } from '../utils/units';
 import { PanelBox } from './PanelBox';
 
@@ -16,52 +19,79 @@ interface ToolsPanelProps {
   onQuickAddAnnotation: (preset: 'plain' | 'box' | 'filled' | 'callout') => void;
 }
 
+const POLYGON_PRESETS: { id: PolygonPreset; label: string; hint: string; dot: string }[] = [
+  {
+    id: 'escape',
+    label: 'Fluchtweg',
+    hint: 'Schraffierte Sperr-/Fluchtfläche',
+    dot: '#ef4444',
+  },
+  {
+    id: 'shape',
+    label: 'Sonderform',
+    hint: 'Freies Möbel / Einzelobjekt',
+    dot: '#64748b',
+  },
+  {
+    id: 'wall',
+    label: 'Wand/Raum',
+    hint: '25 cm Wandkontur / Raumumriss',
+    dot: '#1e293b',
+  },
+];
+
 export const ToolsPanel: React.FC<ToolsPanelProps> = ({ onQuickAddAnnotation }) => {
   const project = useLayoutStore((s) => s.project);
   const activeTool = useLayoutStore((s) => s.activeTool);
+  const polygonPreset = useLayoutStore((s) => s.polygonPreset);
   const selectedDimensionId = useLayoutStore((s) => s.selectedDimensionId);
   const selectedAnnotationId = useLayoutStore((s) => s.selectedAnnotationId);
+  const selectedPolygonId = useLayoutStore((s) => s.selectedPolygonId);
 
   const setActiveTool = useLayoutStore((s) => s.setActiveTool);
+  const setPolygonPreset = useLayoutStore((s) => s.setPolygonPreset);
   const selectDimension = useLayoutStore((s) => s.selectDimension);
   const selectAnnotation = useLayoutStore((s) => s.selectAnnotation);
+  const selectPolygon = useLayoutStore((s) => s.selectPolygon);
 
   const isToolActive =
     activeTool === 'dimension' ||
+    activeTool === 'polygon' ||
     activeTool === 'annotation-text' ||
     activeTool === 'annotation-callout';
 
   const annotations = project.annotations ?? [];
+  const polygons = project.polygons ?? [];
 
   return (
     <PanelBox
       panelId="tools"
-      title="Maße & Beschriftungen"
+      title="Formen, Maße & Text"
       icon={<PenTool className="w-3.5 h-3.5 text-sky-800" />}
       tone="sky"
       autoOpenWhen={isToolActive}
     >
-      <div className="p-2.5 space-y-2.5 max-h-80 overflow-y-auto">
-        {/* Maßlinien-Werkzeug */}
-        <div className="space-y-1">
+      <div className="p-2.5 space-y-2.5 max-h-96 overflow-y-auto">
+        {/* Direktes Polygon-Zeichenwerkzeug (in ALLEN Ebenen verfügbar!) */}
+        <div className="space-y-1.5">
           <div className="text-[11px] font-bold tracking-wide text-sky-900/80">
-            Bemaßung (Handwerker)
+            Polygon zeichnen (alle Ebenen)
           </div>
           <div className="grid grid-cols-[1fr_auto] gap-1">
             <button
               type="button"
               onClick={() =>
-                setActiveTool(activeTool === 'dimension' ? 'select' : 'dimension')
+                setActiveTool(activeTool === 'polygon' ? 'select' : 'polygon')
               }
               className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-xs font-semibold border transition ${
-                activeTool === 'dimension'
-                  ? 'bg-sky-700 text-white border-sky-800 shadow-xs'
+                activeTool === 'polygon'
+                  ? 'bg-emerald-700 text-white border-emerald-800 shadow-xs'
                   : 'bg-white text-sky-950 border-sky-300 hover:bg-sky-100'
               }`}
-              title="2 Punkte auf dem Plan anklicken (Shift = waagerecht/senkrecht)"
+              title="Punkte direkt auf dem Plan klicken (Shift = 90°/45°, Startpunkt oder Doppelklick schließt)"
             >
-              <MoveHorizontal className="w-3.5 h-3.5" />
-              {activeTool === 'dimension' ? 'Maßlinie aktiv (Esc)' : 'Maßlinie zeichnen'}
+              <Pentagon className="w-3.5 h-3.5" />
+              {activeTool === 'polygon' ? 'Polygon aktiv (Esc)' : 'Polygon zeichnen'}
             </button>
             {isToolActive && (
               <button
@@ -74,6 +104,52 @@ export const ToolsPanel: React.FC<ToolsPanelProps> = ({ onQuickAddAnnotation }) 
               </button>
             )}
           </div>
+          <div className="grid grid-cols-3 gap-1">
+            {POLYGON_PRESETS.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => {
+                  setPolygonPreset(p.id);
+                  if (activeTool !== 'polygon') setActiveTool('polygon');
+                }}
+                title={p.hint}
+                className={`flex items-center justify-center gap-1 py-1 px-1 rounded text-[10px] font-medium border transition ${
+                  polygonPreset === p.id
+                    ? 'bg-sky-100 border-sky-500 text-sky-950 font-semibold'
+                    : 'bg-white/85 border-sky-200 text-slate-700 hover:bg-white'
+                }`}
+              >
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ backgroundColor: p.dot }}
+                />
+                <span className="truncate">{p.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Maßlinien-Werkzeug */}
+        <div className="space-y-1 pt-1.5 border-t border-sky-200/80">
+          <div className="text-[11px] font-bold tracking-wide text-sky-900/80">
+            Bemaßung (Handwerker)
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              setActiveTool(activeTool === 'dimension' ? 'select' : 'dimension')
+            }
+            className={`w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-xs font-semibold border transition ${
+              activeTool === 'dimension'
+                ? 'bg-sky-700 text-white border-sky-800 shadow-xs'
+                : 'bg-white text-sky-950 border-sky-300 hover:bg-sky-100'
+            }`}
+            title="2 Punkte auf dem Plan anklicken (Shift = waagerecht/senkrecht)"
+          >
+            <MoveHorizontal className="w-3.5 h-3.5" />
+            {activeTool === 'dimension' ? 'Maßlinie aktiv (Esc)' : 'Maßlinie zeichnen'}
+          </button>
         </div>
 
         {/* Beschriftungen & Kommentare */}
@@ -134,6 +210,44 @@ export const ToolsPanel: React.FC<ToolsPanelProps> = ({ onQuickAddAnnotation }) 
                   <span className="truncate flex-1">
                     {ann.kind === 'callout' ? '💬 ' : 'T '}
                     {ann.text.split('\n')[0] || '(leer)'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Liste vorhandener Polygone */}
+        {polygons.length > 0 && (
+          <div className="space-y-1 pt-1.5 border-t border-sky-200/80">
+            <div className="text-[11px] font-bold tracking-wide text-sky-900/80">
+              Polygone ({polygons.length})
+            </div>
+            {polygons.map((poly, idx) => {
+              const vis = isLayerEffectivelyVisible(poly.layerId, project.layers);
+              const m = getFreePolygonMetrics(poly.points, poly.closed);
+              return (
+                <button
+                  key={poly.id}
+                  type="button"
+                  onClick={() => selectPolygon(poly.id)}
+                  className={`w-full flex items-center justify-between gap-1.5 px-2 py-1 rounded text-xs border text-left transition ${
+                    poly.id === selectedPolygonId
+                      ? 'bg-sky-700 text-white border-sky-800 font-medium'
+                      : 'bg-white/90 hover:bg-white border-sky-200 text-slate-800'
+                  } ${!vis ? 'opacity-50' : ''}`}
+                >
+                  <span className="flex items-center gap-1.5 truncate min-w-0">
+                    <span
+                      className="w-2.5 h-2.5 rounded-xs shrink-0 border border-black/20"
+                      style={{ backgroundColor: poly.fill ?? poly.stroke }}
+                    />
+                    <span className="truncate">{poly.label || `Polygon ${idx + 1}`}</span>
+                  </span>
+                  <span className="text-[10px] font-mono shrink-0">
+                    {poly.closed && m.areaSqm > 0.01
+                      ? `${m.areaSqm.toFixed(1).replace('.', ',')} m²`
+                      : formatSmartMm(m.perimeterMm)}
                   </span>
                 </button>
               );

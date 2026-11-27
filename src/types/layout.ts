@@ -40,32 +40,20 @@ export interface EquipmentTemplate {
   name: string;
   category: string;
   scope?: TemplateScope;
+  /** Wenn true (z. B. bei Bauelementen), darf jedes platzierte Exemplar frei in Breite & Länge angepasst werden */
+  resizable?: boolean;
+  /** Wenn true (z. B. bei Türen), skaliert der Schwenkbereich (clearance) automatisch mit der Türbreite mit */
+  clearanceScalesWithWidth?: boolean;
   parts: ShapePart[];
   createdAt: string;
 }
 
-export interface FloorPlanShape {
-  id: string;
-  kind: 'rect' | 'circle';
-  label?: string;
-  /** Position in mm (obere linke Ecke) */
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  wallThicknessMm: number;
-  fill: string;
-  stroke: string;
-}
-
 export interface FloorPlanData {
-  mode: 'none' | 'import' | 'drawn' | 'hybrid';
+  mode: 'none' | 'import';
   imageDataUrl?: string;
   imageWidthPx?: number;
   imageHeightPx?: number;
   pxPerMm?: number;
-  /** Rudimentäre selbst zusammengesetzte Raum-Grundformen (Rechtecke/Kreise in mm) */
-  shapes?: FloorPlanShape[];
   opacity: number;
   locked: boolean;
   offsetX: number;
@@ -108,10 +96,39 @@ export interface PlacedItem {
   y: number;
   /** Drehung in Grad (0..360) */
   rotation: number;
+  /** Optionale Exemplar-Breite in mm (nur bei skalierbaren Bauelementen) */
+  customWidthMm?: number;
+  /** Optionale Exemplar-Tiefe/Länge in mm (nur bei skalierbaren Bauelementen) */
+  customHeightMm?: number;
   /** Optionale Einzel-Beschriftung (wird ausgeblendet, sobald das Item gruppiert ist) */
   label?: string;
   /** Optionale Zugehörigkeit zu einer Arbeitsplatz-Gruppe (immer auf derselben Ebene) */
   groupId?: string;
+}
+
+export type PolygonPreset = 'escape' | 'shape' | 'wall';
+
+/**
+ * Frei auf dem Haupt-Canvas gezeichnetes Polygon / Linienzug (in allen Ebenen verfügbar,
+ * z. B. für Fluchtwege, Sperrflächen, Sondermöbel oder schräge Raumkonturen).
+ */
+export interface FreePolygon {
+  id: string;
+  layerId: string;
+  /** Absolute Welt-Koordinaten in mm: [x0, y0, x1, y1, ...] */
+  points: number[];
+  closed: boolean;
+  /** null = transparent (nur Umriss) */
+  fill: string | null;
+  fillOpacity: number;
+  stroke: string;
+  /** Reale Rand- bzw. Wandstärke in mm */
+  strokeWidthMm: number;
+  dashed?: boolean;
+  /** Diagonale Schraffur (ideal für Fluchtwege & Sperrflächen) */
+  hatched?: boolean;
+  label?: string;
+  labelColor?: string;
 }
 
 export interface WorkstationGroup {
@@ -215,6 +232,7 @@ export interface Project {
   };
   dimensions: DimensionLine[];
   annotations: Annotation[];
+  polygons: FreePolygon[];
 }
 
 export type ActiveTool =
@@ -224,6 +242,7 @@ export type ActiveTool =
   | 'zone-paint'
   | 'zone-erase'
   | 'dimension'
+  | 'polygon'
   | 'annotation-text'
   | 'annotation-callout'
   | 'export-area';

@@ -17,7 +17,6 @@ import {
   ArrowDown,
   ImagePlus,
   Ruler,
-  LayoutTemplate,
 } from 'lucide-react';
 import type { Layer } from '../types/layout';
 import { useLayoutStore } from '../store/useLayoutStore';
@@ -30,7 +29,6 @@ import { formatLengthMm } from '../utils/units';
 import { loadImageOrSvgFile, loadPdfFile, type LoadedPdfHandle } from '../utils/floorPlanImport';
 import { PanelBox } from './PanelBox';
 import { PdfPagePickerModal } from './PdfPagePickerModal';
-import { FloorPlanBuilderModal } from './FloorPlanBuilderModal';
 
 interface LayerTreePanelProps {
   onFloorPlanImported?: () => void;
@@ -43,6 +41,7 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
   const zoneDefs = project.zones.definitions;
   const dimensions = project.dimensions;
   const annotations = project.annotations ?? [];
+  const polygons = project.polygons ?? [];
   const activeLayerId = useLayoutStore((s) => s.activeLayerId);
   const activeTool = useLayoutStore((s) => s.activeTool);
 
@@ -56,22 +55,18 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
   const duplicateLayerSubtree = useLayoutStore((s) => s.duplicateLayerSubtree);
   const deleteLayerSubtree = useLayoutStore((s) => s.deleteLayerSubtree);
   const importFloorPlanImage = useLayoutStore((s) => s.importFloorPlanImage);
-  const setFloorPlanShapes = useLayoutStore((s) => s.setFloorPlanShapes);
   const updateFloorPlanSettings = useLayoutStore((s) => s.updateFloorPlanSettings);
   const removeFloorPlan = useLayoutStore((s) => s.removeFloorPlan);
   const setActiveTool = useLayoutStore((s) => s.setActiveTool);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
-  const [showFloorPlanBar, setShowFloorPlanBar] = useState(false);
   const [pendingPdf, setPendingPdf] = useState<LoadedPdfHandle | null>(null);
-  const [builderOpen, setBuilderOpen] = useState(false);
   const floorPlanInputRef = useRef<HTMLInputElement>(null);
 
   const floorPlan = project.floorPlan;
-  const hasFloorPlanImage = Boolean(floorPlan.imageDataUrl);
-  const hasDrawnShapes = (floorPlan.shapes?.length ?? 0) > 0;
-  const hasFloorPlan = hasFloorPlanImage || hasDrawnShapes;
+  const hasFloorPlan = Boolean(floorPlan.imageDataUrl);
+  const isRootSelected = activeLayerId === ROOT_FLOORPLAN_LAYER_ID;
   const fpWidthMm =
     floorPlan.imageWidthPx && floorPlan.pxPerMm
       ? floorPlan.imageWidthPx / floorPlan.pxPerMm
@@ -132,8 +127,15 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
     for (const a of annotations) {
       direct.set(a.layerId, (direct.get(a.layerId) ?? 0) + 1);
     }
+    for (const p of polygons) {
+      direct.set(p.layerId, (direct.get(p.layerId) ?? 0) + 1);
+    }
     const total = new Map<string, number>();
     for (const l of layers) {
+      if (l.type === 'floorplan') {
+        total.set(l.id, direct.get(l.id) ?? 0);
+        continue;
+      }
       const subIds = getSubtreeLayerIds(l.id, layers);
       let sum = 0;
       for (const sid of subIds) {
@@ -142,7 +144,7 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
       total.set(l.id, sum);
     }
     return total;
-  }, [annotations, dimensions, items, layers, zoneDefs]);
+  }, [annotations, dimensions, items, layers, polygons, zoneDefs]);
 
   const activeLayer = useMemo(
     () => layers.find((l) => l.id === activeLayerId) ?? null,
@@ -174,7 +176,7 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
     const children = childrenByParent.get(layer.id) ?? [];
     const hasChildren = children.length > 0;
     const isRoot = layer.type === 'floorplan' || layer.id === ROOT_FLOORPLAN_LAYER_ID;
-    const isActive = !isRoot && layer.id === activeLayerId;
+    const isActive = layer.id === activeLayerId;
     const effVisible = isLayerEffectivelyVisible(layer.id, layers);
     const count = countMap.get(layer.id) ?? 0;
 
@@ -182,25 +184,24 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
       <div key={layer.id}>
         <div
           onClick={() => {
-            if (isRoot) {
-              if (hasFloorPlan) setShowFloorPlanBar((v) => !v);
-            } else {
-              setActiveLayer(layer.id);
-              setShowFloorPlanBar(false);
-            }
+            setActiveLayer(layer.id);
           }}
           onDoubleClick={() => {
             if (!isRoot) startRename(layer);
           }}
           style={{ paddingLeft: `${depth * 12 + 6}px` }}
-          className={`flex items-center gap-1.5 pr-1.5 py-1 rounded-md text-xs transition border ${
+          className={`flex items-center gap-1.5 pr-1.5 py-1 rounded-md text-xs transition border cursor-pointer ${
             isActive
               ? 'bg-indigo-600 text-white border-indigo-700 font-medium shadow-xs'
               : isRoot
-                ? 'bg-indigo-100/85 text-indigo-950 border-indigo-300 font-semibold cursor-pointer hover:bg-indigo-200/70'
-                : 'bg-white/85 text-slate-800 border-indigo-200/60 hover:bg-indigo-100/60 cursor-pointer'
+                ? 'bg-indigo-100/85 text-indigo-950 border-indigo-300 font-semibold hover:bg-indigo-200/70'
+                : 'bg-white/85 text-slate-800 border-indigo-200/60 hover:bg-indigo-100/60'
           } ${!effVisible && !isActive ? 'opacity-55' : ''}`}
-          title={isRoot && hasFloorPlan ? 'Klicken für Grundriss-Deckkraft & Entfernen' : undefined}
+          title={
+            isRoot
+              ? 'Ebene „Grundriss“ aktivieren (für Wände, Bauelemente & Polygone unter allen Varianten)'
+              : undefined
+          }
         >
           {hasChildren ? (
             <button
@@ -257,18 +258,18 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
             </span>
           )}
 
-          {!isRoot && count > 0 && (
+          {count > 0 && (
             <span
               className={`text-[10px] font-mono px-1 rounded shrink-0 ${
                 isActive ? 'bg-indigo-500 text-white' : 'bg-indigo-100 text-indigo-800'
               }`}
-              title={`${count} Element(e) in diesem Zweig`}
+              title={`${count} Element(e) in dieser Ebene`}
             >
               {count}
             </span>
           )}
 
-          {/* Root-Ebene Grundriss: Laden + Skizzieren + Kalibrieren direkt neben Auge & Schloss */}
+          {/* Root-Ebene Grundriss: Bild/PDF laden + Kalibrieren direkt neben Auge & Schloss */}
           <div className="flex items-center gap-0.5 shrink-0">
             {isRoot && (
               <>
@@ -278,29 +279,18 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
                     e.stopPropagation();
                     floorPlanInputRef.current?.click();
                   }}
-                  className="p-0.5 rounded hover:bg-indigo-200 text-sky-700"
-                  title="Grundriss laden (PNG / JPG / SVG / PDF)"
+                  className={`p-0.5 rounded ${
+                    isActive
+                      ? 'hover:bg-indigo-500 text-white'
+                      : 'hover:bg-indigo-200 text-sky-700'
+                  }`}
+                  title="Grundriss-Vorlage laden (PNG / JPG / SVG / PDF)"
                 >
                   <ImagePlus className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setBuilderOpen(true);
-                  }}
-                  className={`p-0.5 rounded ${
-                    hasDrawnShapes
-                      ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
-                      : 'hover:bg-indigo-200 text-emerald-700'
-                  }`}
-                  title="Grundriss skizzieren (Räume aneinanderreihen)"
-                >
-                  <LayoutTemplate className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  disabled={!hasFloorPlanImage}
+                  disabled={!hasFloorPlan}
                   onClick={(e) => {
                     e.stopPropagation();
                     setActiveTool(activeTool === 'calibrate' ? 'select' : 'calibrate');
@@ -308,9 +298,11 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
                   className={`p-0.5 rounded disabled:opacity-30 ${
                     activeTool === 'calibrate'
                       ? 'bg-amber-500 text-white'
-                      : 'hover:bg-indigo-200 text-amber-700'
+                      : isActive
+                        ? 'hover:bg-indigo-500 text-amber-200'
+                        : 'hover:bg-indigo-200 text-amber-700'
                   }`}
-                  title="Grundriss kalibrieren (2-Punkt-Maßstab)"
+                  title="Grundriss-Vorlage kalibrieren (2-Punkt-Maßstab)"
                 >
                   <Ruler className="w-3.5 h-3.5" />
                 </button>
@@ -403,20 +395,10 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
         }}
       />
 
-      <FloorPlanBuilderModal
-        open={builderOpen}
-        initialShapes={floorPlan.shapes ?? []}
-        onClose={() => setBuilderOpen(false)}
-        onSave={(shapes) => {
-          setFloorPlanShapes(shapes);
-          onFloorPlanImported?.();
-        }}
-      />
-
-      {/* Kompakte Grundriss-Leiste (Deckkraft, Maße & Entfernen – ersetzt separate Grundriss-Toolbox!) */}
-      {hasFloorPlan && showFloorPlanBar && (
+      {/* Kompakte Grundriss-Leiste (Deckkraft, Maße & Entfernen – erscheint wenn Grundriss-Ebene gewählt & Bild geladen) */}
+      {hasFloorPlan && isRootSelected && (
         <div className="px-2.5 py-1.5 border-b border-indigo-200 bg-sky-50/90 flex items-center gap-2 text-[11px]">
-          <span className="text-sky-900 font-medium shrink-0">Deckkraft</span>
+          <span className="text-sky-900 font-medium shrink-0">Bild</span>
           <input
             type="range"
             min={0.15}
@@ -425,35 +407,28 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
             value={floorPlan.opacity}
             onChange={(e) => updateFloorPlanSettings({ opacity: Number(e.target.value) })}
             className="flex-1 min-w-0 accent-sky-700"
+            title="Deckkraft der geladenen Grundriss-Vorlage"
           />
           <span className="font-mono text-sky-900 w-8 text-right shrink-0">
             {Math.round(floorPlan.opacity * 100)}%
           </span>
-          {fpWidthMm && fpHeightMm ? (
+          {fpWidthMm && fpHeightMm && (
             <span
               className="font-mono text-[10px] text-slate-600 hidden sm:inline shrink-0"
               title="Kalibrierte Grundriss-Größe"
             >
               {formatLengthMm(fpWidthMm, 'm')}×{formatLengthMm(fpHeightMm, 'm')}
             </span>
-          ) : hasDrawnShapes ? (
-            <span
-              className="font-mono text-[10px] text-emerald-700 hidden sm:inline shrink-0"
-              title="Anzahl skizzierter Räume"
-            >
-              {floorPlan.shapes!.length} Raum/Räume
-            </span>
-          ) : null}
+          )}
           <button
             type="button"
             onClick={() => {
-              if (confirm('Grundriss (Bild & skizzierte Räume) wirklich entfernen?')) {
+              if (confirm('Geladenes Grundriss-Bild wirklich entfernen?')) {
                 removeFloorPlan();
-                setShowFloorPlanBar(false);
               }
             }}
             className="p-0.5 rounded text-red-700 hover:bg-red-100 shrink-0"
-            title="Grundriss entfernen"
+            title="Grundriss-Bild entfernen"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>

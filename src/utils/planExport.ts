@@ -2,9 +2,12 @@ import { jsPDF } from 'jspdf';
 import type {
   CropRectMm,
   EquipmentTemplate,
+  FreePolygon,
   Project,
 } from '../types/layout';
 import {
+  getFreePolygonMetrics,
+  getItemEffectiveParts,
   getPartsBounds,
   getPolygonTransformedPoints,
   getWorldBoundsForParts,
@@ -120,31 +123,37 @@ export function computeAutoContentBoundsMm(
     maxY = Math.max(maxY, y1, y2);
   };
 
-  // Grundriss (Bild & skizzierte Räume)
+  // Grundriss-Bild
   const fp = project.floorPlan;
   if (
     options.includeFloorPlan &&
-    isLayerEffectivelyVisible(ROOT_FLOORPLAN_LAYER_ID, project.layers)
+    isLayerEffectivelyVisible(ROOT_FLOORPLAN_LAYER_ID, project.layers) &&
+    fp.imageDataUrl &&
+    fp.imageWidthPx &&
+    fp.imageHeightPx &&
+    fp.pxPerMm
   ) {
-    if (fp.imageDataUrl && fp.imageWidthPx && fp.imageHeightPx && fp.pxPerMm) {
-      const wMm = fp.imageWidthPx / fp.pxPerMm;
-      const hMm = fp.imageHeightPx / fp.pxPerMm;
-      expand(fp.offsetX, fp.offsetY, fp.offsetX + wMm, fp.offsetY + hMm);
-    }
-    if (fp.shapes && fp.shapes.length > 0) {
-      for (const s of fp.shapes) {
-        expand(s.x, s.y, s.x + s.width, s.y + s.height);
-      }
-    }
+    const wMm = fp.imageWidthPx / fp.pxPerMm;
+    const hMm = fp.imageHeightPx / fp.pxPerMm;
+    expand(fp.offsetX, fp.offsetY, fp.offsetX + wMm, fp.offsetY + hMm);
   }
 
-  // Sichtbare Objekte
+  // Sichtbare Objekte (inkl. skalierter Bauelemente)
   for (const it of project.items) {
     if (!isLayerEffectivelyVisible(it.layerId, project.layers)) continue;
     const tpl = resolveTemplate(it.templateId);
     if (!tpl) continue;
-    const b = getWorldBoundsForParts(tpl.parts, it.x, it.y, it.rotation);
+    const effParts = getItemEffectiveParts(tpl, it);
+    const b = getWorldBoundsForParts(effParts, it.x, it.y, it.rotation);
     expand(b.minX, b.minY, b.maxX, b.maxY);
+  }
+
+  // Sichtbare freie Polygone
+  for (const poly of project.polygons ?? []) {
+    if (!isLayerEffectivelyVisible(poly.layerId, project.layers)) continue;
+    for (let i = 0; i < poly.points.length; i += 2) {
+      expand(poly.points[i], poly.points[i + 1], poly.points[i], poly.points[i + 1]);
+    }
   }
 
   // Sichtbare Zonen (rein über Ebenen-Sichtbarkeit!)
@@ -494,48 +503,86 @@ export function renderPlanViewportToCanvas(
     ctx.restore();
   }
 
-  if (fpLayerVisible && fp.shapes && fp.shapes.length > 0) {
+  const layerZOrder = getLayerZOrderMap(project.layers);
+
+  const drawFreePolygon = (poly: FreePolygon) => {
+    const pts = poly.points;
+    if (pts.length < 4) return;
+    const layerOp = getLayerEffectiveOpacity(poly.layerId, project.layers);
+    const m = getFreePolygonMetrics(pts, poly.closed);
+    const strokePx = Math.max(1.2, poly.strokeWidthMm * pxPerMm);
+
     ctx.save();
-    ctx.globalAlpha = fp.opacity;
-    for (const s of fp.shapes) {
-      const sx = toX(s.x);
-      const sy = toY(s.y);
-      const sw = s.width * pxPerMm;
-      const sh = s.height * pxPerMm;
-      const wallPx = Math.max(1.2, s.wallThicknessMm * pxPerMm);
+    ctx.beginPath();
+    ctx.moveTo(toX(pts[0]), toY(pts[1]));
+    for (let i = 2; i < pts.length; i += 2) {
+      ctx.lineTo(toX(pts[i]), toY(pts[i + 1]));
+    }
+    if (poly.closed) ctx.closePath();
 
-      ctx.fillStyle = s.fill;
-      ctx.strokeStyle = s.stroke;
-      ctx.lineWidth = wallPx;
-      ctx.beginPath();
-      if (s.kind === 'circle') {
-        ctx.ellipse(sx + sw / 2, sy + sh / 2, sw / 2, sh / 2, 0, 0, Math.PI * 2);
-      } else {
-        ctx.rect(sx, sy, sw, sh);
-      }
+    if (poly.closed && poly.fill) {
+      ctx.globalAlpha = poly.fillOpacity * layerOp;
+      ctx.fillStyle = poly.fill;
       ctx.fill();
-      ctx.stroke();
+    }
 
-      if (s.label) {
-        const fontPx = Math.max(
-          9,
-          Math.min(480, Math.max(200, Math.min(s.width, s.height) * 0.065)) * pxPerMm,
-        );
-        ctx.save();
-        ctx.globalAlpha = fp.opacity * 0.7;
-        ctx.fillStyle = '#475569';
-        ctx.font = `700 ${fontPx}px "Segoe UI", Roboto, sans-serif`;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'top';
-        const padPx = Math.max(250, s.wallThicknessMm) * pxPerMm;
-        ctx.fillText(s.label, sx + padPx, sy + padPx * 0.85, Math.max(20, sw - padPx * 2));
-        ctx.restore();
+    if (poly.closed && poly.hatched && pts.length >= 6) {
+      ctx.save();
+      ctx.clip();
+      const stepMm = Math.max(250, 14 / pxPerMm);
+      const span = m.maxX - m.minX + (m.maxY - m.minY);
+      ctx.beginPath();
+      for (let d = -span; d <= span; d += stepMm) {
+        const x1 = m.minX + d;
+        const y1 = m.minY;
+        const x2 = x1 - (m.maxY - m.minY);
+        const y2 = m.maxY;
+        ctx.moveTo(toX(x1), toY(y1));
+        ctx.lineTo(toX(x2), toY(y2));
       }
+      ctx.strokeStyle = poly.stroke;
+      ctx.globalAlpha = 0.32 * layerOp;
+      ctx.lineWidth = Math.max(1, uiUnit * 1.1);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.globalAlpha = layerOp;
+    ctx.strokeStyle = poly.stroke;
+    ctx.lineWidth = strokePx;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    if (poly.dashed) {
+      ctx.setLineDash([Math.max(5, uiUnit * 6), Math.max(3, uiUnit * 4)]);
+    }
+    ctx.stroke();
+
+    if (poly.label && poly.label.trim()) {
+      ctx.setLineDash([]);
+      const fontSize = Math.max(9, uiUnit * 12);
+      ctx.font = `700 ${fontSize}px "Segoe UI", Roboto, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = Math.max(2, uiUnit * 2.8);
+      ctx.strokeStyle = '#ffffff';
+      ctx.strokeText(poly.label, toX(m.centerX), toY(m.centerY));
+      ctx.fillStyle = poly.labelColor || poly.stroke;
+      ctx.fillText(poly.label, toX(m.centerX), toY(m.centerY));
     }
     ctx.restore();
-  }
+  };
 
-  const layerZOrder = getLayerZOrderMap(project.layers);
+  const visiblePolygons = (project.polygons ?? [])
+    .filter((p) => isLayerEffectivelyVisible(p.layerId, project.layers))
+    .sort((a, b) => (layerZOrder.get(a.layerId) ?? 0) - (layerZOrder.get(b.layerId) ?? 0));
+
+  // Grundriss-Polygone hinter Zonen & Betriebsmitteln rendern
+  for (const poly of visiblePolygons) {
+    if (poly.layerId === ROOT_FLOORPLAN_LAYER_ID) {
+      drawFreePolygon(poly);
+    }
+  }
 
   // 3. Ebenen-gebundene Zonen (rein über Ebenen-Sichtbarkeit!)
   const visibleZones = options.includeZones
@@ -607,8 +654,9 @@ export function renderPlanViewportToCanvas(
       for (const it of wsItems) {
         const tpl = resolveTemplate(it.templateId);
         if (!tpl) continue;
-        const body = tpl.parts.filter((p) => p.role === 'body');
-        const b = getWorldBoundsForParts(body.length > 0 ? body : tpl.parts, it.x, it.y, it.rotation);
+        const effParts = getItemEffectiveParts(tpl, it);
+        const body = effParts.filter((p) => p.role === 'body');
+        const b = getWorldBoundsForParts(body.length > 0 ? body : effParts, it.x, it.y, it.rotation);
         minX = Math.min(minX, b.minX);
         minY = Math.min(minY, b.minY);
         maxX = Math.max(maxX, b.maxX);
@@ -644,13 +692,14 @@ export function renderPlanViewportToCanvas(
     ctx.restore();
   }
 
-  // 5. Platzierte Betriebsmittel (in exakter Z-Reihenfolge)
+  // 5. Platzierte Betriebsmittel & Bauelemente (in exakter Z-Reihenfolge)
   for (const it of visibleItems) {
     const tpl = resolveTemplate(it.templateId);
     if (!tpl) continue;
     const layerOp = getLayerEffectiveOpacity(it.layerId, project.layers);
 
-    const sortedParts = [...tpl.parts].sort((a, b) =>
+    const effParts = getItemEffectiveParts(tpl, it);
+    const sortedParts = [...effParts].sort((a, b) =>
       a.role === 'clearance' && b.role === 'body' ? -1 : 1,
     );
 
@@ -712,6 +761,13 @@ export function renderPlanViewportToCanvas(
     }
 
     ctx.restore();
+  }
+
+  // 5b. Freie Polygone auf Arbeits-/Varianten-Ebenen (z. B. Fluchtwege, Sperrflächen, Sonderformen)
+  for (const poly of visiblePolygons) {
+    if (poly.layerId !== ROOT_FLOORPLAN_LAYER_ID) {
+      drawFreePolygon(poly);
+    }
   }
 
   // Hilfsfunktion: Kästchenloser Text mit feinem weißem Halo

@@ -14,11 +14,13 @@ import {
 import type Konva from 'konva';
 import { useLayoutStore } from '../store/useLayoutStore';
 import {
+  getItemEffectiveParts,
   getPartsBounds,
   getPolygonTransformedPoints,
   getWorldBoundsForParts,
+  isTemplateResizable,
 } from '../utils/geometry';
-import { formatLengthMm, normalizeAngleDeg } from '../utils/units';
+import { formatLengthMm, formatSmartMm, normalizeAngleDeg } from '../utils/units';
 import {
   ROOT_FLOORPLAN_LAYER_ID,
   getLayerEffectiveOpacity,
@@ -33,6 +35,7 @@ import {
 } from '../utils/zoneCanvas';
 import { DimensionLineShape } from './DimensionLineShape';
 import { AnnotationShape } from './AnnotationShape';
+import { FreePolygonShape } from './FreePolygonShape';
 
 export interface CanvasStageHandle {
   resetView: () => void;
@@ -93,6 +96,15 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   const [dimDraftStart, setDimDraftStart] = useState<{ x: number; y: number } | null>(null);
   const [dimHoverSnap, setDimHoverSnap] = useState<{ x: number; y: number; snappedToObj: boolean } | null>(null);
 
+  // Direktes Polygon im Zeichnen (Welt-mm Koordinaten [x0, y0, x1, y1, ...])
+  const [polyDraftPoints, setPolyDraftPoints] = useState<number[]>([]);
+  const [polyHoverPt, setPolyHoverPt] = useState<{
+    x: number;
+    y: number;
+    closeToStart: boolean;
+    snappedToObj: boolean;
+  } | null>(null);
+
   // Druckausschnitt aufziehen (export-area Tool)
   const [cropDraft, setCropDraft] = useState<MarqueeRect | null>(null);
 
@@ -104,6 +116,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   const selectedItemIds = useLayoutStore((s) => s.selectedItemIds);
   const selectedDimensionId = useLayoutStore((s) => s.selectedDimensionId);
   const selectedAnnotationId = useLayoutStore((s) => s.selectedAnnotationId);
+  const selectedPolygonId = useLayoutStore((s) => s.selectedPolygonId);
   const editingGroupId = useLayoutStore((s) => s.editingGroupId);
   const activeTool = useLayoutStore((s) => s.activeTool);
   const activeZoneId = useLayoutStore((s) => s.activeZoneId);
@@ -119,9 +132,15 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   const selectItems = useLayoutStore((s) => s.selectItems);
   const selectDimension = useLayoutStore((s) => s.selectDimension);
   const selectAnnotation = useLayoutStore((s) => s.selectAnnotation);
+  const selectPolygon = useLayoutStore((s) => s.selectPolygon);
   const addDimension = useLayoutStore((s) => s.addDimension);
   const updateDimension = useLayoutStore((s) => s.updateDimension);
   const updateAnnotation = useLayoutStore((s) => s.updateAnnotation);
+  const addPolygon = useLayoutStore((s) => s.addPolygon);
+  const movePolygonBy = useLayoutStore((s) => s.movePolygonBy);
+  const updatePolygonVertex = useLayoutStore((s) => s.updatePolygonVertex);
+  const insertPolygonVertex = useLayoutStore((s) => s.insertPolygonVertex);
+  const removePolygonVertex = useLayoutStore((s) => s.removePolygonVertex);
   const selectItemWithGroupExpansion = useLayoutStore((s) => s.selectItemWithGroupExpansion);
   const selectWorkstation = useLayoutStore((s) => s.selectWorkstation);
   const enterGroupEdit = useLayoutStore((s) => s.enterGroupEdit);
@@ -144,16 +163,47 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   const isPanTool = activeTool === 'pan';
   const isZoneTool = activeTool === 'zone-paint' || activeTool === 'zone-erase';
   const isDimensionTool = activeTool === 'dimension';
+  const isPolygonTool = activeTool === 'polygon';
   const isExportCropTool = activeTool === 'export-area';
   const zonesOpacity = project.zones.opacity ?? 0.38;
 
-  // Entwurf zurücksetzen wenn Maßlinien-Werkzeug verlassen wird
+  // Entwurf zurücksetzen wenn Maßlinien- oder Polygon-Werkzeug verlassen wird
   useEffect(() => {
     if (!isDimensionTool) {
       setDimDraftStart(null);
       setDimHoverSnap(null);
     }
-  }, [isDimensionTool]);
+    if (!isPolygonTool) {
+      setPolyDraftPoints([]);
+      setPolyHoverPt(null);
+    }
+  }, [isDimensionTool, isPolygonTool]);
+
+  // Tastatursteuerung während des Polygon-Zeichnens (Enter = Abschließen, Backspace = Punkt zurück)
+  useEffect(() => {
+    if (!isPolygonTool) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT'
+      ) {
+        return;
+      }
+      if (e.key === 'Enter' && polyDraftPoints.length >= 4) {
+        e.preventDefault();
+        addPolygon(polyDraftPoints, polyDraftPoints.length >= 6);
+        setPolyDraftPoints([]);
+        setPolyHoverPt(null);
+      } else if (e.key === 'Backspace' && polyDraftPoints.length >= 2) {
+        e.preventDefault();
+        setPolyDraftPoints((prev) => prev.slice(0, -2));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [addPolygon, isPolygonTool, polyDraftPoints]);
 
   const selectedSet = useMemo(() => new Set(selectedItemIds), [selectedItemIds]);
 
@@ -200,6 +250,22 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       .sort((a, b) => (layerZOrder.get(a.layerId) ?? 0) - (layerZOrder.get(b.layerId) ?? 0));
   }, [layerZOrder, project.annotations, project.layers]);
 
+  // Sichtbare freie Polygone (in allen Ebenen verfügbar; Grundriss-Polygone liegen hinter Möbeln!)
+  const visiblePolygons = useMemo(() => {
+    return (project.polygons ?? [])
+      .filter((p) => isLayerEffectivelyVisible(p.layerId, project.layers))
+      .sort((a, b) => (layerZOrder.get(a.layerId) ?? 0) - (layerZOrder.get(b.layerId) ?? 0));
+  }, [layerZOrder, project.layers, project.polygons]);
+
+  const floorplanPolygons = useMemo(
+    () => visiblePolygons.filter((p) => p.layerId === ROOT_FLOORPLAN_LAYER_ID),
+    [visiblePolygons],
+  );
+  const foregroundPolygons = useMemo(
+    () => visiblePolygons.filter((p) => p.layerId !== ROOT_FLOORPLAN_LAYER_ID),
+    [visiblePolygons],
+  );
+
   // Punkt-Snapping für Maßlinien (Ecken & Kantenmittelpunkte aller sichtbaren Objekte + Shift-Ortho + Raster)
   const snapPointForDimension = useCallback(
     (
@@ -235,9 +301,10 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       for (const it of visibleItems) {
         const tpl = resolveTemplate(it.templateId);
         if (!tpl) continue;
+        const effParts = getItemEffectiveParts(tpl, it);
         const partsToSnap = showClearance
-          ? tpl.parts
-          : tpl.parts.filter((p) => p.role === 'body');
+          ? effParts
+          : effParts.filter((p) => p.role === 'body');
 
         const rad = (it.rotation * Math.PI) / 180;
         const cos = Math.cos(rad);
@@ -274,30 +341,15 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         }
       }
 
-      // Auch an Ecken & Wandmitten skizzierter Grundriss-Räume einrasten
-      const fpShapes = project.floorPlan.shapes;
-      if (
-        fpShapes &&
-        fpShapes.length > 0 &&
-        isLayerEffectivelyVisible(ROOT_FLOORPLAN_LAYER_ID, project.layers)
-      ) {
-        for (const s of fpShapes) {
-          const pts: [number, number][] = [
-            [s.x, s.y],
-            [s.x + s.width, s.y],
-            [s.x + s.width, s.y + s.height],
-            [s.x, s.y + s.height],
-            [s.x + s.width / 2, s.y],
-            [s.x + s.width / 2, s.y + s.height],
-            [s.x, s.y + s.height / 2],
-            [s.x + s.width, s.y + s.height / 2],
-          ];
-          for (const [wx, wy] of pts) {
-            const d = Math.hypot(wx - x, wy - y);
-            if (d < bestDist) {
-              bestDist = d;
-              bestPt = { x: Math.round(wx), y: Math.round(wy) };
-            }
+      // Auch an Eckpunkten sichtbarer freier Polygone einrasten
+      for (const poly of visiblePolygons) {
+        for (let i = 0; i < poly.points.length; i += 2) {
+          const wx = poly.points[i];
+          const wy = poly.points[i + 1];
+          const d = Math.hypot(wx - x, wy - y);
+          if (d < bestDist) {
+            bestDist = d;
+            bestPt = { x: Math.round(wx), y: Math.round(wy) };
           }
         }
       }
@@ -326,13 +378,12 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     [
       gridSizeMm,
       isAltDown,
-      project.floorPlan.shapes,
-      project.layers,
       resolveTemplate,
       scale,
       showClearance,
       snapEnabled,
       visibleItems,
+      visiblePolygons,
     ],
   );
 
@@ -400,7 +451,8 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   }, []);
 
   const resetView = useCallback(() => {
-    const fp = useLayoutStore.getState().project.floorPlan;
+    const state = useLayoutStore.getState();
+    const fp = state.project.floorPlan;
     if (fp.imageWidthPx && fp.imageHeightPx && fp.pxPerMm) {
       const wMm = fp.imageWidthPx / fp.pxPerMm;
       const hMm = fp.imageHeightPx / fp.pxPerMm;
@@ -413,29 +465,6 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       setStagePos({
         x: (stageSize.width - wMm * clamped) / 2 - fp.offsetX * clamped,
         y: (stageSize.height - hMm * clamped) / 2 - fp.offsetY * clamped,
-      });
-    } else if (fp.shapes && fp.shapes.length > 0) {
-      let minX = Infinity;
-      let minY = Infinity;
-      let maxX = -Infinity;
-      let maxY = -Infinity;
-      for (const s of fp.shapes) {
-        minX = Math.min(minX, s.x);
-        minY = Math.min(minY, s.y);
-        maxX = Math.max(maxX, s.x + s.width);
-        maxY = Math.max(maxY, s.y + s.height);
-      }
-      const wMm = Math.max(1000, maxX - minX);
-      const hMm = Math.max(1000, maxY - minY);
-      const fitScale = Math.min(
-        (stageSize.width - 100) / wMm,
-        (stageSize.height - 100) / hMm,
-      );
-      const clamped = Math.max(MIN_SCALE, Math.min(MAX_SCALE, fitScale));
-      setScale(clamped);
-      setStagePos({
-        x: (stageSize.width - wMm * clamped) / 2 - minX * clamped,
-        y: (stageSize.height - hMm * clamped) / 2 - minY * clamped,
       });
     } else {
       setScale(DEFAULT_SCALE);
@@ -552,6 +581,48 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       return;
     }
 
+    // Direktes Polygon-Zeichenwerkzeug (Punkte direkt auf dem Plan klicken)
+    if (isPolygonTool && e.evt.button === 0) {
+      const nPts = polyDraftPoints.length;
+      const lastPt =
+        nPts >= 2 ? { x: polyDraftPoints[nPts - 2], y: polyDraftPoints[nPts - 1] } : null;
+      const snapped = snapPointForDimension(xMm, yMm, lastPt, e.evt.shiftKey);
+
+      // Doppelklick schließt ab
+      if (e.evt.detail >= 2 && nPts >= 4) {
+        // Letzten Punkt entfernen, falls er identisch zum Doppelklick ist
+        const pts =
+          lastPt && Math.hypot(lastPt.x - snapped.x, lastPt.y - snapped.y) < 10 / scale
+            ? polyDraftPoints
+            : [...polyDraftPoints, snapped.x, snapped.y];
+        if (pts.length >= 4) {
+          addPolygon(pts, pts.length >= 6);
+          setPolyDraftPoints([]);
+          setPolyHoverPt(null);
+        }
+        return;
+      }
+
+      // Klick auf Startpunkt schließt das Polygon sauber
+      if (nPts >= 6) {
+        const distToStart = Math.hypot(xMm - polyDraftPoints[0], yMm - polyDraftPoints[1]);
+        if (distToStart <= 14 / scale) {
+          addPolygon(polyDraftPoints, true);
+          setPolyDraftPoints([]);
+          setPolyHoverPt(null);
+          return;
+        }
+      }
+
+      // Doppelte Punkte vermeiden
+      if (lastPt && Math.hypot(snapped.x - lastPt.x, snapped.y - lastPt.y) < 15) {
+        return;
+      }
+
+      setPolyDraftPoints((prev) => [...prev, snapped.x, snapped.y]);
+      return;
+    }
+
     if (activeTool === 'calibrate' && e.evt.button === 0) {
       const fp = project.floorPlan;
       if (!fp.pxPerMm) return;
@@ -574,6 +645,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         selectItems([]);
         selectDimension(null);
         selectAnnotation(null);
+        selectPolygon(null);
       }
       setMarquee({ x1: xMm, y1: yMm, x2: xMm, y2: yMm });
     }
@@ -625,6 +697,27 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
           return;
         }
 
+        if (isPolygonTool) {
+          const nPts = polyDraftPoints.length;
+          const lastPt =
+            nPts >= 2 ? { x: polyDraftPoints[nPts - 2], y: polyDraftPoints[nPts - 1] } : null;
+          const closeToStart =
+            nPts >= 6 &&
+            Math.hypot(xMm - polyDraftPoints[0], yMm - polyDraftPoints[1]) <= 14 / scale;
+          if (closeToStart) {
+            setPolyHoverPt({
+              x: polyDraftPoints[0],
+              y: polyDraftPoints[1],
+              closeToStart: true,
+              snappedToObj: true,
+            });
+          } else {
+            const snapped = snapPointForDimension(xMm, yMm, lastPt, e.evt.shiftKey);
+            setPolyHoverPt({ ...snapped, closeToStart: false });
+          }
+          return;
+        }
+
         if (marquee) {
           setMarquee((prev) => (prev ? { ...prev, x2: xMm, y2: yMm } : null));
         }
@@ -673,8 +766,9 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
           if (isLayerEffectivelyLocked(it.layerId, project.layers)) continue;
           const tpl = resolveTemplate(it.templateId);
           if (!tpl) continue;
-          const body = tpl.parts.filter((p) => p.role === 'body');
-          const b = getWorldBoundsForParts(body.length > 0 ? body : tpl.parts, it.x, it.y, it.rotation);
+          const effParts = getItemEffectiveParts(tpl, it);
+          const body = effParts.filter((p) => p.role === 'body');
+          const b = getWorldBoundsForParts(body.length > 0 ? body : effParts, it.x, it.y, it.rotation);
           const intersects =
             b.maxX >= minX && b.minX <= maxX && b.maxY >= minY && b.minY <= maxY;
           if (intersects) {
@@ -770,11 +864,12 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       }
 
       const thresholdMm = 7 / scale;
+      const myEffParts = getItemEffectiveParts(tpl, item);
       const activeParts = showClearance
-        ? tpl.parts
-        : tpl.parts.filter((p) => p.role === 'body');
+        ? myEffParts
+        : myEffParts.filter((p) => p.role === 'body');
       const myBounds = getWorldBoundsForParts(
-        activeParts.length > 0 ? activeParts : tpl.parts,
+        activeParts.length > 0 ? activeParts : myEffParts,
         rawX,
         rawY,
         itemRotation,
@@ -787,15 +882,16 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         if (movingIds.has(other.id)) continue;
         const otherTpl = resolveTemplate(other.templateId);
         if (!otherTpl) continue;
+        const otherEffParts = getItemEffectiveParts(otherTpl, other);
 
-        const otherBody = otherTpl.parts.filter((p) => p.role === 'body');
+        const otherBody = otherEffParts.filter((p) => p.role === 'body');
         if (otherBody.length > 0) {
           const b = getWorldBoundsForParts(otherBody, other.x, other.y, other.rotation);
           targetXs.push(b.minX, b.maxX);
           targetYs.push(b.minY, b.maxY);
         }
         if (showClearance) {
-          const otherClear = otherTpl.parts.filter((p) => p.role === 'clearance');
+          const otherClear = otherEffParts.filter((p) => p.role === 'clearance');
           if (otherClear.length > 0) {
             const c = getWorldBoundsForParts(otherClear, other.x, other.y, other.rotation);
             targetXs.push(c.minX, c.maxX);
@@ -804,15 +900,11 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         }
       }
 
-      // Auch an Wänden skizzierter Grundriss-Räume ausrichten
-      if (
-        project.floorPlan.shapes &&
-        project.floorPlan.shapes.length > 0 &&
-        isLayerEffectivelyVisible(ROOT_FLOORPLAN_LAYER_ID, project.layers)
-      ) {
-        for (const s of project.floorPlan.shapes) {
-          targetXs.push(s.x, s.x + s.width);
-          targetYs.push(s.y, s.y + s.height);
+      // Auch an Kanten von sichtbaren freien Polygonen ausrichten
+      for (const poly of visiblePolygons) {
+        for (let i = 0; i < poly.points.length; i += 2) {
+          targetXs.push(poly.points[i]);
+          targetYs.push(poly.points[i + 1]);
         }
       }
 
@@ -864,14 +956,13 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     [
       gridSizeMm,
       isAltDown,
-      project.floorPlan.shapes,
       project.items,
-      project.layers,
       resolveTemplate,
       scale,
       showClearance,
       snapEnabled,
       visibleItems,
+      visiblePolygons,
     ],
   );
 
@@ -892,11 +983,12 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         for (const it of wsItems) {
           const tpl = resolveTemplate(it.templateId);
           if (!tpl) continue;
-          const body = tpl.parts.filter((p) => p.role === 'body');
+          const effParts = getItemEffectiveParts(tpl, it);
+          const body = effParts.filter((p) => p.role === 'body');
           const dx = multiDrag && selectedSet.has(it.id) && it.id !== multiDrag.anchorId ? multiDrag.dx : multiDrag && it.id === multiDrag.anchorId ? multiDrag.dx : 0;
           const dy = multiDrag && selectedSet.has(it.id) && it.id !== multiDrag.anchorId ? multiDrag.dy : multiDrag && it.id === multiDrag.anchorId ? multiDrag.dy : 0;
           const b = getWorldBoundsForParts(
-            body.length > 0 ? body : tpl.parts,
+            body.length > 0 ? body : effParts,
             it.x + dx,
             it.y + dy,
             it.rotation,
@@ -960,9 +1052,10 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       sumY += it.y + dy;
       const tpl = resolveTemplate(it.templateId);
       if (tpl) {
-        const body = tpl.parts.filter((p) => p.role === 'body');
+        const effParts = getItemEffectiveParts(tpl, it);
+        const body = effParts.filter((p) => p.role === 'body');
         const b = getWorldBoundsForParts(
-          body.length > 0 ? body : tpl.parts,
+          body.length > 0 ? body : effParts,
           it.x + dx,
           it.y + dy,
           it.rotation,
@@ -1016,7 +1109,11 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     ? 'cursor-grabbing'
     : isSpaceDown || isPanTool
       ? 'cursor-grab'
-      : activeTool === 'calibrate' || isZoneTool || isDimensionTool || isExportCropTool
+      : activeTool === 'calibrate' ||
+          isZoneTool ||
+          isDimensionTool ||
+          isPolygonTool ||
+          isExportCropTool
         ? 'cursor-crosshair'
         : 'cursor-default';
 
@@ -1024,9 +1121,12 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     <div
       ref={containerRef}
       onContextMenu={(e) => {
-        if (isZoneTool || isDimensionTool || isExportCropTool) {
+        if (isZoneTool || isDimensionTool || isPolygonTool || isExportCropTool) {
           e.preventDefault();
           if (isDimensionTool && dimDraftStart) setDimDraftStart(null);
+          if (isPolygonTool && polyDraftPoints.length >= 2) {
+            setPolyDraftPoints((prev) => prev.slice(0, -2));
+          }
           if (isExportCropTool) setCropDraft(null);
         }
       }}
@@ -1041,6 +1141,17 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       {isExportCropTool && (
         <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 bg-emerald-700 text-white px-4 py-1.5 rounded-full shadow-lg text-xs font-medium pointer-events-none">
           Druckausschnitt auf dem Plan aufziehen (z. B. gewünschte Halle) · Loslassen öffnet Export · Esc = Abbruch
+        </div>
+      )}
+
+      {/* Polygon-Zeichenwerkzeug Banner */}
+      {isPolygonTool && (
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 bg-emerald-700 text-white px-4 py-1.5 rounded-full shadow-lg text-xs font-medium pointer-events-none">
+          {polyDraftPoints.length === 0
+            ? 'Polygon zeichnen: Ersten Punkt anklicken (rastet an Ecken & Raster ein) · Esc = Beenden'
+            : polyDraftPoints.length < 6
+              ? 'Nächsten Punkt anklicken · Shift = 90°/45° · Enter = Linie beenden · Rechtsklick = zurück'
+              : 'Startpunkt / Doppelklick / Enter = Polygon schließen · Shift = 90°/45° · Rechtsklick = zurück'}
         </div>
       )}
 
@@ -1122,7 +1233,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         onMouseUp={handleStageMouseUp}
         onMouseLeave={handleStageMouseUp}
       >
-        {/* Ebene 1: Grundriss (Bild & skizzierte Räume) -> darüber Raster -> darüber Zonen-Overlay */}
+        {/* Ebene 1: Grundriss-Bild -> darüber Raster -> darüber Zonen-Overlay */}
         <KonvaLayer>
           {fpVisible && floorPlanImg && fpWidthMm > 0 && fpHeightMm > 0 && (
             <KonvaImage
@@ -1141,53 +1252,6 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                 });
               }}
             />
-          )}
-
-          {/* Skizzierte Grundriss-Räume (Rechtecke / Kreise aus dem Grundriss-Skizzierer) */}
-          {fpVisible && fp.shapes && fp.shapes.length > 0 && (
-            <Group opacity={fp.opacity} listening={false}>
-              {fp.shapes.map((s) => {
-                const wallStroke = Math.max(s.wallThicknessMm, 2 / scale);
-                const fontSizeMm = Math.min(480, Math.max(200, Math.min(s.width, s.height) * 0.065));
-                return (
-                  <Group key={s.id}>
-                    {s.kind === 'circle' ? (
-                      <Ellipse
-                        x={s.x + s.width / 2}
-                        y={s.y + s.height / 2}
-                        radiusX={s.width / 2}
-                        radiusY={s.height / 2}
-                        fill={s.fill}
-                        stroke={s.stroke}
-                        strokeWidth={wallStroke}
-                      />
-                    ) : (
-                      <Rect
-                        x={s.x}
-                        y={s.y}
-                        width={s.width}
-                        height={s.height}
-                        fill={s.fill}
-                        stroke={s.stroke}
-                        strokeWidth={wallStroke}
-                      />
-                    )}
-                    {s.label && (
-                      <Text
-                        x={s.x + Math.max(250, s.wallThicknessMm)}
-                        y={s.y + Math.max(200, s.wallThicknessMm)}
-                        width={Math.max(200, s.width - Math.max(500, s.wallThicknessMm * 2))}
-                        text={s.label}
-                        fontSize={fontSizeMm}
-                        fontStyle="bold"
-                        fill="#64748b"
-                        opacity={0.7}
-                      />
-                    )}
-                  </Group>
-                );
-              })}
-            </Group>
           )}
 
           {/* Raster liegt ÜBER dem Grundriss mit frei einstellbarer Deckkraft (0–100 %) */}
@@ -1265,8 +1329,45 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
           })}
         </KonvaLayer>
 
-        {/* Ebene 2: Arbeitsplatz-Umrandungen (hinter den Objekten) */}
-        <KonvaLayer>
+        {/* Ebene 2: Grundriss-Polygone & Arbeitsplatz-Umrandungen (hinter den Objekten) */}
+        <KonvaLayer
+          listening={!isPanTool && !isZoneTool && !isDimensionTool && !isPolygonTool && !isExportCropTool}
+        >
+          {floorplanPolygons.map((poly) => {
+            const locked = isLayerEffectivelyLocked(poly.layerId, project.layers);
+            const layerOpacity = getLayerEffectiveOpacity(poly.layerId, project.layers);
+            return (
+              <FreePolygonShape
+                key={poly.id}
+                polygon={poly}
+                scale={scale}
+                layerOpacity={layerOpacity}
+                selected={poly.id === selectedPolygonId}
+                locked={locked}
+                draggable={activeTool === 'select' && !isSpaceDown}
+                onSelect={() => {
+                  if (activeTool === 'select') selectPolygon(poly.id);
+                }}
+                onMoveEnd={(dx, dy) => movePolygonBy(poly.id, dx, dy, true)}
+                onVertexDragStart={() => pushHistorySnapshot()}
+                onVertexDragMove={(vIdx, rawX, rawY, shiftKey) => {
+                  const prevIdx =
+                    vIdx > 0 ? vIdx - 1 : Math.floor(poly.points.length / 2) - 1;
+                  const anchor =
+                    prevIdx >= 0 && prevIdx !== vIdx
+                      ? { x: poly.points[prevIdx * 2], y: poly.points[prevIdx * 2 + 1] }
+                      : null;
+                  const snapped = snapPointForDimension(rawX, rawY, anchor, shiftKey);
+                  updatePolygonVertex(poly.id, vIdx, snapped.x, snapped.y, false);
+                  return { x: snapped.x, y: snapped.y };
+                }}
+                onVertexDragEnd={(vIdx, x, y) => updatePolygonVertex(poly.id, vIdx, x, y, false)}
+                onInsertVertex={(afterIdx, x, y) => insertPolygonVertex(poly.id, afterIdx, x, y)}
+                onRemoveVertex={(vIdx) => removePolygonVertex(poly.id, vIdx)}
+              />
+            );
+          })}
+
           {visibleWorkstations.map(({ ws, bounds, isFullySelected, isEditing }) => {
             if (!ws.showBorder && !isFullySelected && !isEditing) return null;
             const pad = 120;
@@ -1294,8 +1395,10 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
           })}
         </KonvaLayer>
 
-        {/* Ebene 3: Platzierte Betriebsmittel (im Hand-/Zonen-/Maßlinien-/Ausschnitt-Modus nicht klickbar) */}
-        <KonvaLayer listening={!isPanTool && !isZoneTool && !isDimensionTool && !isExportCropTool}>
+        {/* Ebene 3: Platzierte Betriebsmittel & Bauelemente */}
+        <KonvaLayer
+          listening={!isPanTool && !isZoneTool && !isDimensionTool && !isPolygonTool && !isExportCropTool}
+        >
           {visibleItems.map((item) => {
             const tpl = resolveTemplate(item.templateId);
             if (!tpl) return null;
@@ -1314,15 +1417,17 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
             const renderX = item.x + (isMovingFollower ? multiDrag.dx : 0);
             const renderY = item.y + (isMovingFollower ? multiDrag.dy : 0);
 
-            const sortedParts = [...tpl.parts].sort((a, b) =>
+            const effectiveParts = getItemEffectiveParts(tpl, item);
+            const sortedParts = [...effectiveParts].sort((a, b) =>
               a.role === 'clearance' && b.role === 'body' ? -1 : 1,
             );
-            const bodyParts = tpl.parts.filter((p) => p.role === 'body');
-            const bodyBounds = getPartsBounds(bodyParts.length > 0 ? bodyParts : tpl.parts);
+            const bodyParts = effectiveParts.filter((p) => p.role === 'body');
+            const bodyBounds = getPartsBounds(bodyParts.length > 0 ? bodyParts : effectiveParts);
             const handleDistMm = Math.abs(bodyBounds.minY) + 28 / scale;
 
             const showSingleRotateHandle =
               isSelected && selectedItemIds.length === 1 && !itemLocked;
+            const showResizeHandles = showSingleRotateHandle && isTemplateResizable(tpl);
 
             return (
               <Group
@@ -1512,13 +1617,115 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                     />
                   </>
                 )}
+
+                {/* Zieh-Griffe für skalierbare Bauelemente (Breite rechts + Tiefe unten, 5-cm-Snap) */}
+                {showResizeHandles && (
+                  <>
+                    {/* Rechter Griff: Breite / Länge */}
+                    <Rect
+                      x={bodyBounds.maxX - 5 / scale}
+                      y={-5 / scale}
+                      width={10 / scale}
+                      height={10 / scale}
+                      cornerRadius={2 / scale}
+                      fill="#10b981"
+                      stroke="#ffffff"
+                      strokeWidth={1.8 / scale}
+                      draggable
+                      onMouseDown={(e) => {
+                        e.cancelBubble = true;
+                      }}
+                      onDragStart={(e) => {
+                        e.cancelBubble = true;
+                        pushHistorySnapshot();
+                      }}
+                      onDragMove={(e) => {
+                        e.cancelBubble = true;
+                        const localX = e.target.x() + 5 / scale;
+                        const rawWidth = Math.max(50, Math.round((localX * 2) / 50) * 50);
+                        updateItem(item.id, { customWidthMm: rawWidth }, false);
+                        e.target.position({ x: rawWidth / 2 - 5 / scale, y: -5 / scale });
+                      }}
+                      onDragEnd={(e) => {
+                        e.cancelBubble = true;
+                        e.target.position({ x: bodyBounds.maxX - 5 / scale, y: -5 / scale });
+                      }}
+                    />
+                    {/* Unterer Griff: Tiefe / Stärke */}
+                    <Rect
+                      x={-5 / scale}
+                      y={bodyBounds.maxY - 5 / scale}
+                      width={10 / scale}
+                      height={10 / scale}
+                      cornerRadius={2 / scale}
+                      fill="#10b981"
+                      stroke="#ffffff"
+                      strokeWidth={1.8 / scale}
+                      draggable
+                      onMouseDown={(e) => {
+                        e.cancelBubble = true;
+                      }}
+                      onDragStart={(e) => {
+                        e.cancelBubble = true;
+                        pushHistorySnapshot();
+                      }}
+                      onDragMove={(e) => {
+                        e.cancelBubble = true;
+                        const localY = e.target.y() + 5 / scale;
+                        const rawHeight = Math.max(50, Math.round((localY * 2) / 50) * 50);
+                        updateItem(item.id, { customHeightMm: rawHeight }, false);
+                        e.target.position({ x: -5 / scale, y: rawHeight / 2 - 5 / scale });
+                      }}
+                      onDragEnd={(e) => {
+                        e.cancelBubble = true;
+                        e.target.position({ x: -5 / scale, y: bodyBounds.maxY - 5 / scale });
+                      }}
+                    />
+                  </>
+                )}
               </Group>
             );
           })}
         </KonvaLayer>
 
-        {/* Ebene 4: Zonen-Labels, Arbeitsplatz-Beschriftungen, Maßlinien, Beschriftungen & Gruppen-Dreh-Griff */}
-        <KonvaLayer listening={!isPanTool && !isZoneTool && !isDimensionTool && !isExportCropTool}>
+        {/* Ebene 4: Freie Polygone (Fluchtwege/Sonderformen), Zonen-Labels, AP-Beschriftungen, Maßlinien & Texte */}
+        <KonvaLayer
+          listening={!isPanTool && !isZoneTool && !isDimensionTool && !isPolygonTool && !isExportCropTool}
+        >
+          {foregroundPolygons.map((poly) => {
+            const locked = isLayerEffectivelyLocked(poly.layerId, project.layers);
+            const layerOpacity = getLayerEffectiveOpacity(poly.layerId, project.layers);
+            return (
+              <FreePolygonShape
+                key={poly.id}
+                polygon={poly}
+                scale={scale}
+                layerOpacity={layerOpacity}
+                selected={poly.id === selectedPolygonId}
+                locked={locked}
+                draggable={activeTool === 'select' && !isSpaceDown}
+                onSelect={() => {
+                  if (activeTool === 'select') selectPolygon(poly.id);
+                }}
+                onMoveEnd={(dx, dy) => movePolygonBy(poly.id, dx, dy, true)}
+                onVertexDragStart={() => pushHistorySnapshot()}
+                onVertexDragMove={(vIdx, rawX, rawY, shiftKey) => {
+                  const prevIdx =
+                    vIdx > 0 ? vIdx - 1 : Math.floor(poly.points.length / 2) - 1;
+                  const anchor =
+                    prevIdx >= 0 && prevIdx !== vIdx
+                      ? { x: poly.points[prevIdx * 2], y: poly.points[prevIdx * 2 + 1] }
+                      : null;
+                  const snapped = snapPointForDimension(rawX, rawY, anchor, shiftKey);
+                  updatePolygonVertex(poly.id, vIdx, snapped.x, snapped.y, false);
+                  return { x: snapped.x, y: snapped.y };
+                }}
+                onVertexDragEnd={(vIdx, x, y) => updatePolygonVertex(poly.id, vIdx, x, y, false)}
+                onInsertVertex={(afterIdx, x, y) => insertPolygonVertex(poly.id, afterIdx, x, y)}
+                onRemoveVertex={(vIdx) => removePolygonVertex(poly.id, vIdx)}
+              />
+            );
+          })}
           {/* Zonen-Schwerpunkt-Beschriftungen (reiner Text mit feinem weißem Halo + m², ebenengebunden) */}
           {visibleZonesData.map(({ zone: z, stats, locked }) => {
             if (stats.cellCount === 0 && stats.areaSqm <= 0) return null;
@@ -1893,6 +2100,88 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                     stroke="#ffffff"
                     strokeWidth={3.5 / scale}
                     fillAfterStrokeEnabled={true}
+                  />
+                )}
+              </Group>
+            );
+          })()}
+
+          {/* Live-Vorschau beim Zeichnen eines freien Polygons */}
+          {isPolygonTool && (polyDraftPoints.length > 0 || polyHoverPt) && (() => {
+            const n = polyDraftPoints.length;
+            const lastX = n >= 2 ? polyDraftPoints[n - 2] : null;
+            const lastY = n >= 2 ? polyDraftPoints[n - 1] : null;
+            const previewPts = polyHoverPt
+              ? [...polyDraftPoints, polyHoverPt.x, polyHoverPt.y]
+              : polyDraftPoints;
+            const segLen =
+              lastX !== null && lastY !== null && polyHoverPt
+                ? Math.hypot(polyHoverPt.x - lastX, polyHoverPt.y - lastY)
+                : 0;
+
+            return (
+              <Group>
+                {previewPts.length >= 6 && (
+                  <Line
+                    points={previewPts}
+                    closed
+                    fill="#10b981"
+                    opacity={0.14}
+                  />
+                )}
+                {polyDraftPoints.length >= 4 && (
+                  <Line
+                    points={polyDraftPoints}
+                    stroke="#059669"
+                    strokeWidth={2.2 / scale}
+                    lineJoin="round"
+                  />
+                )}
+                {lastX !== null && lastY !== null && polyHoverPt && (
+                  <>
+                    <Line
+                      points={[lastX, lastY, polyHoverPt.x, polyHoverPt.y]}
+                      stroke="#059669"
+                      strokeWidth={1.8 / scale}
+                      dash={[6 / scale, 4 / scale]}
+                    />
+                    {segLen >= 20 && (
+                      <Text
+                        x={(lastX + polyHoverPt.x) / 2 - 45 / scale}
+                        y={(lastY + polyHoverPt.y) / 2 - 18 / scale}
+                        width={90 / scale}
+                        align="center"
+                        text={formatSmartMm(segLen)}
+                        fontSize={12 / scale}
+                        fontStyle="bold"
+                        fontFamily="ui-monospace, monospace"
+                        fill="#065f46"
+                        stroke="#ffffff"
+                        strokeWidth={3.5 / scale}
+                        fillAfterStrokeEnabled={true}
+                      />
+                    )}
+                  </>
+                )}
+                {Array.from({ length: Math.floor(n / 2) }, (_, i) => (
+                  <Circle
+                    key={i}
+                    x={polyDraftPoints[i * 2]}
+                    y={polyDraftPoints[i * 2 + 1]}
+                    radius={(i === 0 && polyHoverPt?.closeToStart ? 9 : 5) / scale}
+                    fill={i === 0 && polyHoverPt?.closeToStart ? '#10b981' : '#ffffff'}
+                    stroke="#059669"
+                    strokeWidth={2 / scale}
+                  />
+                ))}
+                {polyHoverPt && !polyHoverPt.closeToStart && (
+                  <Circle
+                    x={polyHoverPt.x}
+                    y={polyHoverPt.y}
+                    radius={(polyHoverPt.snappedToObj ? 6 : 4) / scale}
+                    fill={polyHoverPt.snappedToObj ? '#10b981' : '#059669'}
+                    stroke="#ffffff"
+                    strokeWidth={1.8 / scale}
                   />
                 )}
               </Group>

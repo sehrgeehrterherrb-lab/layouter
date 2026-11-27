@@ -20,7 +20,7 @@ export function createDefaultLayerTree(): Layer[] {
       name: 'Grundriss',
       type: 'floorplan',
       visible: true,
-      locked: true,
+      locked: false,
       opacity: 1,
       order: 0,
       collapsed: false,

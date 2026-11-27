@@ -120,6 +120,9 @@ export const App: React.FC = () => {
   const deleteAnnotation = useLayoutStore((s) => s.deleteAnnotation);
   const selectAnnotation = useLayoutStore((s) => s.selectAnnotation);
   const addAnnotation = useLayoutStore((s) => s.addAnnotation);
+  const deletePolygon = useLayoutStore((s) => s.deletePolygon);
+  const selectPolygon = useLayoutStore((s) => s.selectPolygon);
+  const duplicatePolygon = useLayoutStore((s) => s.duplicatePolygon);
   const groupSelectedItems = useLayoutStore((s) => s.groupSelectedItems);
   const ungroupSelected = useLayoutStore((s) => s.ungroupSelected);
   const undo = useLayoutStore((s) => s.undo);
@@ -161,6 +164,7 @@ export const App: React.FC = () => {
           selectItems([]);
           selectDimension(null);
           selectAnnotation(null);
+          selectPolygon(null);
         }
         return;
       }
@@ -192,7 +196,9 @@ export const App: React.FC = () => {
 
       if (mod && (e.key === 'd' || e.key === 'D')) {
         e.preventDefault();
-        duplicateSelection();
+        const polyId = useLayoutStore.getState().selectedPolygonId;
+        if (polyId) duplicatePolygon(polyId);
+        else duplicateSelection();
         return;
       }
 
@@ -210,9 +216,13 @@ export const App: React.FC = () => {
       }
 
       if (e.key === 'Delete' || e.key === 'Backspace') {
-        e.preventDefault();
         const state = useLayoutStore.getState();
-        if (state.selectedAnnotationId) {
+        // Während des Polygon-Zeichnens nimmt Backspace im Canvas den letzten Punkt zurück
+        if (state.activeTool === 'polygon') return;
+        e.preventDefault();
+        if (state.selectedPolygonId) {
+          deletePolygon(state.selectedPolygonId);
+        } else if (state.selectedAnnotationId) {
           deleteAnnotation(state.selectedAnnotationId);
         } else if (state.selectedDimensionId) {
           deleteDimension(state.selectedDimensionId);
@@ -228,7 +238,9 @@ export const App: React.FC = () => {
     copySelection,
     deleteAnnotation,
     deleteDimension,
+    deletePolygon,
     deleteSelectedItems,
+    duplicatePolygon,
     duplicateSelection,
     exitGroupEdit,
     groupSelectedItems,
@@ -238,6 +250,7 @@ export const App: React.FC = () => {
     selectAnnotation,
     selectDimension,
     selectItems,
+    selectPolygon,
     setActiveTool,
     undo,
     ungroupSelected,

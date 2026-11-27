@@ -19,7 +19,12 @@ import {
 } from 'lucide-react';
 import type { AnnotationAlign, AnnotationFontFamily } from '../types/layout';
 import { useLayoutStore } from '../store/useLayoutStore';
-import { getPartsBounds } from '../utils/geometry';
+import {
+  getFreePolygonMetrics,
+  getItemEffectiveParts,
+  getPartsBounds,
+  isTemplateResizable,
+} from '../utils/geometry';
 import { formatSmartMm } from '../utils/units';
 import { PanelBox } from './PanelBox';
 
@@ -28,6 +33,7 @@ export const ObjectInspectorPanel: React.FC = () => {
   const selectedItemIds = useLayoutStore((s) => s.selectedItemIds);
   const selectedDimensionId = useLayoutStore((s) => s.selectedDimensionId);
   const selectedAnnotationId = useLayoutStore((s) => s.selectedAnnotationId);
+  const selectedPolygonId = useLayoutStore((s) => s.selectedPolygonId);
   const editingGroupId = useLayoutStore((s) => s.editingGroupId);
   const hasClipboard = useLayoutStore((s) => Boolean(s.clipboard && s.clipboard.items.length > 0));
 
@@ -50,6 +56,9 @@ export const ObjectInspectorPanel: React.FC = () => {
   const deleteDimension = useLayoutStore((s) => s.deleteDimension);
   const updateAnnotation = useLayoutStore((s) => s.updateAnnotation);
   const deleteAnnotation = useLayoutStore((s) => s.deleteAnnotation);
+  const updatePolygon = useLayoutStore((s) => s.updatePolygon);
+  const duplicatePolygon = useLayoutStore((s) => s.duplicatePolygon);
+  const deletePolygon = useLayoutStore((s) => s.deletePolygon);
 
   const selectedDimension = useMemo(
     () => project.dimensions.find((d) => d.id === selectedDimensionId) ?? null,
@@ -59,6 +68,11 @@ export const ObjectInspectorPanel: React.FC = () => {
   const selectedAnnotation = useMemo(
     () => (project.annotations ?? []).find((a) => a.id === selectedAnnotationId) ?? null,
     [project.annotations, selectedAnnotationId],
+  );
+
+  const selectedPolygon = useMemo(
+    () => (project.polygons ?? []).find((p) => p.id === selectedPolygonId) ?? null,
+    [project.polygons, selectedPolygonId],
   );
 
   const selectedItems = useMemo(
@@ -78,11 +92,10 @@ export const ObjectInspectorPanel: React.FC = () => {
 
   const singleItem = selectedItems.length === 1 ? selectedItems[0] : null;
   const singleTemplate = singleItem ? resolveTemplate(singleItem.templateId) : undefined;
+  const singleIsResizable = isTemplateResizable(singleTemplate);
 
-  const assignableLayers = useMemo(
-    () => project.layers.filter((l) => l.type !== 'floorplan'),
-    [project.layers],
-  );
+  // Alle Ebenen inkl. Grundriss auswählbar (z. B. für Wände, Bauelemente & Polygone!)
+  const assignableLayers = project.layers;
 
   return (
     <PanelBox
@@ -106,12 +119,94 @@ export const ObjectInspectorPanel: React.FC = () => {
               <div className="text-xs text-slate-500">
                 {singleTemplate.category} ·{' '}
                 {(() => {
-                  const body = singleTemplate.parts.filter((p) => p.role === 'body');
-                  const b = getPartsBounds(body.length > 0 ? body : singleTemplate.parts);
+                  const effParts = getItemEffectiveParts(singleTemplate, singleItem);
+                  const body = effParts.filter((p) => p.role === 'body');
+                  const b = getPartsBounds(body.length > 0 ? body : effParts);
                   return `${formatSmartMm(b.width)} × ${formatSmartMm(b.height)}`;
                 })()}
               </div>
             </div>
+
+            {/* Skalierbare Bauelemente: individuelle Maße pro Exemplar (z. B. Wand 0,25 × 25 m, Tür 1,0 m, Träger 0,6 × 0,3 m) */}
+            {singleIsResizable && (() => {
+              const baseBody = singleTemplate.parts.filter((p) => p.role === 'body');
+              const baseBounds = getPartsBounds(
+                baseBody.length > 0 ? baseBody : singleTemplate.parts,
+              );
+              const curW = Math.round(singleItem.customWidthMm ?? baseBounds.width);
+              const curH = Math.round(singleItem.customHeightMm ?? baseBounds.height);
+              const isCustomized =
+                singleItem.customWidthMm !== undefined || singleItem.customHeightMm !== undefined;
+
+              return (
+                <div className="rounded-md bg-amber-50/90 border border-amber-300 p-2.5 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold tracking-wide text-amber-900">
+                      Bauelement-Maße (m)
+                    </span>
+                    {isCustomized && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateItem(singleItem.id, {
+                            customWidthMm: undefined,
+                            customHeightMm: undefined,
+                          })
+                        }
+                        className="text-[10px] text-amber-800 hover:underline font-medium"
+                      >
+                        Standardmaß
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[11px] text-amber-950/80 mb-0.5">
+                        Breite / Länge (m)
+                      </label>
+                      <input
+                        type="number"
+                        min={0.05}
+                        step={0.05}
+                        value={Number((curW / 1000).toFixed(3))}
+                        onChange={(e) => {
+                          const valM = Number(e.target.value);
+                          if (!Number.isFinite(valM) || valM <= 0) return;
+                          updateItem(singleItem.id, {
+                            customWidthMm: Math.max(50, Math.round(valM * 1000)),
+                          });
+                        }}
+                        className="w-full rounded-md border border-amber-300 bg-white px-2 py-1 text-sm font-mono focus:border-amber-600 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-amber-950/80 mb-0.5">
+                        Tiefe / Stärke (m)
+                      </label>
+                      <input
+                        type="number"
+                        min={0.05}
+                        step={0.05}
+                        value={Number((curH / 1000).toFixed(3))}
+                        onChange={(e) => {
+                          const valM = Number(e.target.value);
+                          if (!Number.isFinite(valM) || valM <= 0) return;
+                          updateItem(singleItem.id, {
+                            customHeightMm: Math.max(50, Math.round(valM * 1000)),
+                          });
+                        }}
+                        className="w-full rounded-md border border-amber-300 bg-white px-2 py-1 text-sm font-mono focus:border-amber-600 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div className="text-[10px] text-amber-900/75 leading-snug">
+                    {singleTemplate.clearanceScalesWithWidth
+                      ? 'Der Schwenkbereich skaliert automatisch mit der Breite mit.'
+                      : 'Tipp: Du kannst das Maß auch direkt an den grünen Griffen im Plan ziehen.'}
+                  </div>
+                </div>
+              );
+            })()}
 
             {editingGroupId && (
               <button
@@ -844,8 +939,265 @@ export const ObjectInspectorPanel: React.FC = () => {
           </div>
         )}
 
+        {/* Fall D3: Ausgewähltes freies Polygon */}
+        {selectedPolygon && selectedItems.length === 0 && !selectedDimension && !selectedAnnotation && (() => {
+          const m = getFreePolygonMetrics(selectedPolygon.points, selectedPolygon.closed);
+          const vCount = Math.floor(selectedPolygon.points.length / 2);
+          return (
+            <div className="space-y-3">
+              <div className="rounded-md bg-white/90 border border-emerald-300 p-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold tracking-wide text-emerald-800">
+                    Freies Polygon ({vCount} Punkte)
+                  </span>
+                  <span className="text-xs font-mono font-semibold text-slate-800">
+                    {selectedPolygon.closed && m.areaSqm > 0.01
+                      ? `${m.areaSqm.toFixed(1).replace('.', ',')} m²`
+                      : formatSmartMm(m.perimeterMm)}
+                  </span>
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5">
+                  Umfang: {formatSmartMm(m.perimeterMm)} · Ecken ziehen · Kanten-Punkt = neu · Rechtsklick = entfernen
+                </div>
+              </div>
+
+              {/* Stil-Schnellwahl */}
+              <div className="grid grid-cols-3 gap-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    updatePolygon(selectedPolygon.id, {
+                      closed: true,
+                      fill: '#ef4444',
+                      fillOpacity: 0.22,
+                      stroke: '#dc2626',
+                      strokeWidthMm: 45,
+                      dashed: true,
+                      hatched: true,
+                      labelColor: '#991b1b',
+                    })
+                  }
+                  className="py-1 px-1 rounded text-[10px] font-medium bg-red-50 hover:bg-red-100 border border-red-200 text-red-900"
+                >
+                  Fluchtweg
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updatePolygon(selectedPolygon.id, {
+                      closed: true,
+                      fill: '#cbd5e1',
+                      fillOpacity: 0.85,
+                      stroke: '#334155',
+                      strokeWidthMm: 35,
+                      dashed: false,
+                      hatched: false,
+                      labelColor: '#1e293b',
+                    })
+                  }
+                  className="py-1 px-1 rounded text-[10px] font-medium bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800"
+                >
+                  Sonderform
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updatePolygon(selectedPolygon.id, {
+                      fill: selectedPolygon.closed ? '#ffffff' : null,
+                      fillOpacity: 0.75,
+                      stroke: '#1e293b',
+                      strokeWidthMm: 250,
+                      dashed: false,
+                      hatched: false,
+                      labelColor: '#334155',
+                    })
+                  }
+                  className="py-1 px-1 rounded text-[10px] font-medium bg-white hover:bg-slate-100 border border-slate-400 text-slate-900"
+                >
+                  Wand/Raum
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-emerald-950/80 mb-1">
+                  Beschriftung (optional)
+                </label>
+                <input
+                  type="text"
+                  value={selectedPolygon.label ?? ''}
+                  placeholder="z. B. Fluchtweg, Sperrfläche, Sonderregal…"
+                  onChange={(e) =>
+                    updatePolygon(selectedPolygon.id, { label: e.target.value || undefined })
+                  }
+                  className="w-full rounded-md border border-emerald-300 bg-white px-2 py-1 text-xs focus:border-emerald-600 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-emerald-950/80 mb-1">Ebene</label>
+                <select
+                  value={selectedPolygon.layerId}
+                  onChange={(e) => updatePolygon(selectedPolygon.id, { layerId: e.target.value })}
+                  className="w-full rounded-md border border-emerald-300 bg-white px-2 py-1 text-xs focus:border-emerald-600 focus:outline-none"
+                >
+                  {assignableLayers.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Füllung & Optionen */}
+              <div className="space-y-2 rounded-md bg-white/80 border border-emerald-200 p-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={selectedPolygon.closed}
+                      onChange={(e) =>
+                        updatePolygon(selectedPolygon.id, { closed: e.target.checked })
+                      }
+                      className="accent-emerald-700"
+                    />
+                    Geschlossene Fläche
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(selectedPolygon.dashed)}
+                      onChange={(e) =>
+                        updatePolygon(selectedPolygon.id, { dashed: e.target.checked })
+                      }
+                      className="accent-emerald-700"
+                    />
+                    Gestrichelt
+                  </label>
+                </div>
+
+                {selectedPolygon.closed && (
+                  <>
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200">
+                      <label className="inline-flex items-center gap-1.5 text-xs text-slate-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={selectedPolygon.fill !== null}
+                          onChange={(e) =>
+                            updatePolygon(selectedPolygon.id, {
+                              fill: e.target.checked ? '#ef4444' : null,
+                            })
+                          }
+                          className="accent-emerald-700"
+                        />
+                        Füllung
+                      </label>
+                      {selectedPolygon.fill !== null && (
+                        <input
+                          type="color"
+                          value={selectedPolygon.fill}
+                          onChange={(e) =>
+                            updatePolygon(selectedPolygon.id, { fill: e.target.value })
+                          }
+                          className="w-8 h-6 rounded border border-slate-300 cursor-pointer"
+                        />
+                      )}
+                      <label className="inline-flex items-center gap-1.5 text-xs text-slate-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(selectedPolygon.hatched)}
+                          onChange={(e) =>
+                            updatePolygon(selectedPolygon.id, { hatched: e.target.checked })
+                          }
+                          className="accent-emerald-700"
+                        />
+                        Schraffur
+                      </label>
+                    </div>
+
+                    {selectedPolygon.fill !== null && (
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="text-slate-600 shrink-0">Deckkraft</span>
+                        <input
+                          type="range"
+                          min={0.05}
+                          max={1}
+                          step={0.05}
+                          value={selectedPolygon.fillOpacity}
+                          onChange={(e) =>
+                            updatePolygon(
+                              selectedPolygon.id,
+                              { fillOpacity: Number(e.target.value) },
+                              false,
+                            )
+                          }
+                          className="flex-1 accent-emerald-700"
+                        />
+                        <span className="font-mono text-[11px] w-8 text-right">
+                          {Math.round(selectedPolygon.fillOpacity * 100)}%
+                        </span>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs text-slate-700">Rand</span>
+                    <input
+                      type="color"
+                      value={selectedPolygon.stroke}
+                      onChange={(e) =>
+                        updatePolygon(selectedPolygon.id, { stroke: e.target.value })
+                      }
+                      className="w-7 h-6 rounded border border-slate-300 cursor-pointer"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <span className="text-[11px] text-slate-600">Stärke</span>
+                    <select
+                      value={selectedPolygon.strokeWidthMm}
+                      onChange={(e) =>
+                        updatePolygon(selectedPolygon.id, {
+                          strokeWidthMm: Number(e.target.value),
+                        })
+                      }
+                      className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-xs font-mono"
+                    >
+                      <option value={25}>2,5 cm</option>
+                      <option value={45}>4,5 cm</option>
+                      <option value={100}>10 cm</option>
+                      <option value={150}>15 cm</option>
+                      <option value={250}>25 cm</option>
+                      <option value={350}>35 cm</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => duplicatePolygon(selectedPolygon.id)}
+                  className="inline-flex items-center justify-center gap-1 py-1.5 rounded-md text-xs font-medium bg-white hover:bg-emerald-100 border border-emerald-300 text-slate-800"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  Duplizieren
+                </button>
+                <button
+                  type="button"
+                  onClick={() => deletePolygon(selectedPolygon.id)}
+                  className="inline-flex items-center justify-center gap-1 py-1.5 rounded-md text-xs font-medium bg-red-50 hover:bg-red-100 border border-red-300 text-red-700"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Löschen
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+
         {/* Fall E: Nichts ausgewählt */}
-        {selectedItems.length === 0 && !selectedDimension && !selectedAnnotation && (
+        {selectedItems.length === 0 && !selectedDimension && !selectedAnnotation && !selectedPolygon && (
           <div className="space-y-3">
             <p className="text-xs text-emerald-950/70 leading-relaxed">
               Klicke ein Objekt oder eine Maßlinie an – oder ziehe einen{' '}
