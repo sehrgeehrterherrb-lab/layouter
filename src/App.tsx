@@ -1,12 +1,107 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLayoutStore } from './store/useLayoutStore';
+import {
+  useWorkspaceLayout,
+  type PanelId,
+  type PanelLayoutConfig,
+} from './store/useWorkspaceLayout';
+import { PANEL_DRAG_MIME } from './components/PanelBox';
 import { Toolbar } from './components/Toolbar';
 import { LayerTreePanel } from './components/LayerTreePanel';
 import { LibrarySidebar } from './components/LibrarySidebar';
-import { InspectorPanel } from './components/InspectorPanel';
+import {
+  ObjectInspectorPanel,
+  FloorPlanPanel,
+  ShortcutsPanel,
+} from './components/InspectorPanel';
+import { ZonesPanel } from './components/ZonesPanel';
 import { CanvasStage, type CanvasStageHandle } from './components/CanvasStage';
 import { CalibrationModal } from './components/CalibrationModal';
 import { EquipmentEditorModal } from './components/EquipmentEditorModal';
+
+interface DockColumnProps {
+  side: 'left' | 'right';
+  width: number;
+  panelIds: PanelId[];
+  renderPanel: (id: PanelId) => React.ReactNode;
+}
+
+const GROWING_PANELS = new Set<PanelId>(['library', 'inspector']);
+
+const DockColumn: React.FC<DockColumnProps> = ({ side, width, panelIds, renderPanel }) => {
+  const panels = useWorkspaceLayout((s) => s.panels);
+  const draggingPanelId = useWorkspaceLayout((s) => s.draggingPanelId);
+  const movePanelToDock = useWorkspaceLayout((s) => s.movePanelToDock);
+  const [dropIndex, setDropIndex] = useState<number | null>(null);
+
+  const isDragging = draggingPanelId !== null;
+  const isEmpty = panelIds.length === 0;
+
+  // Wenn leer und gerade nichts gezogen wird: Spalte schmal ausblenden für maximale Zeichenfläche
+  if (isEmpty && !isDragging) {
+    return null;
+  }
+
+  return (
+    <div
+      style={{ width: isEmpty ? '88px' : `${width}px` }}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes(PANEL_DRAG_MIME)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        if (dropIndex === null) setDropIndex(panelIds.length);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setDropIndex(null);
+        }
+      }}
+      onDrop={(e) => {
+        const panelId = e.dataTransfer.getData(PANEL_DRAG_MIME) as PanelId;
+        if (!panelId) return;
+        e.preventDefault();
+        movePanelToDock(panelId, side, dropIndex ?? panelIds.length);
+        setDropIndex(null);
+      }}
+      className={`shrink-0 flex flex-col gap-1.5 h-full min-h-0 transition-colors rounded-lg ${
+        isEmpty && isDragging
+          ? 'border-2 border-dashed border-blue-400 bg-blue-100/50 items-center justify-center text-xs font-medium text-blue-800 text-center p-2'
+          : isDragging && dropIndex !== null
+            ? 'ring-2 ring-blue-400/70'
+            : ''
+      }`}
+    >
+      {isEmpty && isDragging ? (
+        <span>Hier {side === 'left' ? 'links' : 'rechts'} andocken</span>
+      ) : (
+        panelIds.map((id, idx) => {
+          const shouldGrow = panels[id].open && GROWING_PANELS.has(id);
+          return (
+            <div
+              key={id}
+              onDragOver={(e) => {
+                if (!e.dataTransfer.types.includes(PANEL_DRAG_MIME)) return;
+                e.preventDefault();
+                const rect = e.currentTarget.getBoundingClientRect();
+                const before = e.clientY < rect.top + rect.height / 2;
+                setDropIndex(before ? idx : idx + 1);
+              }}
+              className={`flex flex-col gap-1.5 ${shouldGrow ? 'flex-1 min-h-0' : 'shrink-0'}`}
+            >
+              {isDragging && dropIndex === idx && (
+                <div className="h-1.5 rounded-full bg-blue-500 shrink-0 shadow-xs" />
+              )}
+              {renderPanel(id)}
+              {isDragging && idx === panelIds.length - 1 && dropIndex === panelIds.length && (
+                <div className="h-1.5 rounded-full bg-blue-500 shrink-0 shadow-xs" />
+              )}
+            </div>
+          );
+        })
+      )}
+    </div>
+  );
+};
 
 export const App: React.FC = () => {
   const canvasRef = useRef<CanvasStageHandle>(null);
@@ -29,11 +124,20 @@ export const App: React.FC = () => {
   const selectItems = useLayoutStore((s) => s.selectItems);
   const exitGroupEdit = useLayoutStore((s) => s.exitGroupEdit);
 
+  // Flexibles Workspace-Layout
+  const leftWidth = useWorkspaceLayout((s) => s.leftWidth);
+  const rightWidth = useWorkspaceLayout((s) => s.rightWidth);
+  const panels = useWorkspaceLayout((s) => s.panels);
+  const draggingPanelId = useWorkspaceLayout((s) => s.draggingPanelId);
+  const setLeftWidth = useWorkspaceLayout((s) => s.setLeftWidth);
+  const setRightWidth = useWorkspaceLayout((s) => s.setRightWidth);
+  const floatPanel = useWorkspaceLayout((s) => s.floatPanel);
+
   useEffect(() => {
     void initFromStorage();
   }, [initFromStorage]);
 
-  // Globale Tastenkürzel (Phase 1 + 2A)
+  // Globale Tastenkürzel
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -139,6 +243,55 @@ export const App: React.FC = () => {
     canvasRef.current?.resetView();
   };
 
+  const startResizeSide = (side: 'left' | 'right', e: React.MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = side === 'left' ? leftWidth : rightWidth;
+    const onMove = (ev: MouseEvent) => {
+      const dx = ev.clientX - startX;
+      if (side === 'left') setLeftWidth(startW + dx);
+      else setRightWidth(startW - dx);
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const { leftIds, rightIds, floatingIds } = useMemo(() => {
+    const all = Object.values(panels) as PanelLayoutConfig[];
+    return {
+      leftIds: all
+        .filter((p) => p.dock === 'left')
+        .sort((a, b) => a.order - b.order)
+        .map((p) => p.id),
+      rightIds: all
+        .filter((p) => p.dock === 'right')
+        .sort((a, b) => a.order - b.order)
+        .map((p) => p.id),
+      floatingIds: all.filter((p) => p.dock === 'floating').map((p) => p.id),
+    };
+  }, [panels]);
+
+  const renderPanel = (id: PanelId) => {
+    switch (id) {
+      case 'layers':
+        return <LayerTreePanel key="layers" />;
+      case 'library':
+        return <LibrarySidebar key="library" onQuickPlace={handleQuickPlace} />;
+      case 'inspector':
+        return <ObjectInspectorPanel key="inspector" />;
+      case 'zones':
+        return <ZonesPanel key="zones" />;
+      case 'floorplan':
+        return <FloorPlanPanel key="floorplan" />;
+      case 'shortcuts':
+        return <ShortcutsPanel key="shortcuts" />;
+    }
+  };
+
   if (!hydrated) {
     return (
       <div className="h-screen w-screen flex items-center justify-center bg-slate-200 text-slate-700 text-sm font-medium">
@@ -148,21 +301,76 @@ export const App: React.FC = () => {
   }
 
   return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden bg-slate-300/85">
+    <div className="h-screen w-screen flex flex-col overflow-hidden bg-slate-300/90">
       <Toolbar onResetView={handleResetView} />
-      <div className="flex-1 flex min-h-0 overflow-hidden p-1.5 gap-1.5">
-        {/* Linke Spalte: Ebenen-Baum (kompakt) + Bibliothek */}
-        <div className="w-72 shrink-0 flex flex-col gap-1.5 h-full min-h-0">
-          <LayerTreePanel />
-          <LibrarySidebar onQuickPlace={handleQuickPlace} />
+      <div className="flex-1 flex min-h-0 overflow-hidden p-1.5 gap-0">
+        {/* Linke andockbare Spalte */}
+        <DockColumn
+          side="left"
+          width={leftWidth}
+          panelIds={leftIds}
+          renderPanel={renderPanel}
+        />
+
+        {/* Ziehbarer Trenner links */}
+        {(leftIds.length > 0 || draggingPanelId !== null) && (
+          <div
+            onMouseDown={(e) => startResizeSide('left', e)}
+            className="w-2 shrink-0 cursor-col-resize flex items-center justify-center group"
+            title="Spaltenbreite ziehen"
+          >
+            <div className="w-0.5 h-12 rounded-full bg-slate-400/70 group-hover:bg-blue-500 group-hover:w-1 transition-all" />
+          </div>
+        )}
+
+        {/* Mitte: Zeichenfläche (Panel hierher ziehen = abdocken als schwebendes Fenster!) */}
+        <div
+          className="flex-1 flex min-w-0 min-h-0 relative"
+          onDragOver={(e) => {
+            if (!e.dataTransfer.types.includes(PANEL_DRAG_MIME)) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+          }}
+          onDrop={(e) => {
+            const panelId = e.dataTransfer.getData(PANEL_DRAG_MIME) as PanelId;
+            if (!panelId) return;
+            e.preventDefault();
+            floatPanel(panelId, e.clientX - 140, e.clientY - 20);
+          }}
+        >
+          <CanvasStage ref={canvasRef} />
+          {draggingPanelId && (
+            <div className="pointer-events-none absolute inset-3 rounded-lg border-2 border-dashed border-blue-400/70 bg-blue-50/20 flex items-end justify-center pb-4 z-20">
+              <span className="px-3 py-1 rounded-full bg-blue-600/90 text-white text-xs font-medium shadow">
+                Hier ablegen zum Abdocken (frei verschiebbares Fenster)
+              </span>
+            </div>
+          )}
         </div>
 
-        {/* Mitte: Klar gerahmte Zeichenfläche */}
-        <CanvasStage ref={canvasRef} />
+        {/* Ziehbarer Trenner rechts */}
+        {(rightIds.length > 0 || draggingPanelId !== null) && (
+          <div
+            onMouseDown={(e) => startResizeSide('right', e)}
+            className="w-2 shrink-0 cursor-col-resize flex items-center justify-center group"
+            title="Spaltenbreite ziehen"
+          >
+            <div className="w-0.5 h-12 rounded-full bg-slate-400/70 group-hover:bg-blue-500 group-hover:w-1 transition-all" />
+          </div>
+        )}
 
-        {/* Rechte Spalte: Objekt/Arbeitsplatz + eingeklappter Grundriss + eingeklappte Kürzel */}
-        <InspectorPanel />
+        {/* Rechte andockbare Spalte */}
+        <DockColumn
+          side="right"
+          width={rightWidth}
+          panelIds={rightIds}
+          renderPanel={renderPanel}
+        />
       </div>
+
+      {/* Schwebende (abgedockte) Fenster */}
+      {floatingIds.map((id) => renderPanel(id))}
+
       <CalibrationModal />
       <EquipmentEditorModal />
     </div>

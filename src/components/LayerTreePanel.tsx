@@ -45,7 +45,6 @@ export const LayerTreePanel: React.FC = () => {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
 
-  // Kinder je Ebene vorberechnen
   const childrenByParent = useMemo(() => {
     const map = new Map<string | null, Layer[]>();
     for (const l of layers) {
@@ -60,7 +59,6 @@ export const LayerTreePanel: React.FC = () => {
     return map;
   }, [layers]);
 
-  // Anzahl platzierter Entities (Objekte + Zonen + Maßlinien) inkl. Unterebenen zählen
   const countMap = useMemo(() => {
     const direct = new Map<string, number>();
     for (const it of items) {
@@ -84,6 +82,20 @@ export const LayerTreePanel: React.FC = () => {
     return total;
   }, [dimensions, items, layers, zoneDefs]);
 
+  const activeLayer = useMemo(
+    () => layers.find((l) => l.id === activeLayerId) ?? null,
+    [activeLayerId, layers],
+  );
+
+  const activeSiblings = useMemo(() => {
+    if (!activeLayer || activeLayer.type === 'floorplan') return [];
+    return childrenByParent.get(activeLayer.parentId) ?? [];
+  }, [activeLayer, childrenByParent]);
+
+  const activeSiblingIdx = activeLayer
+    ? activeSiblings.findIndex((l) => l.id === activeLayer.id)
+    : -1;
+
   const startRename = (layer: Layer) => {
     setEditingId(layer.id);
     setEditingName(layer.name);
@@ -96,15 +108,13 @@ export const LayerTreePanel: React.FC = () => {
     setEditingId(null);
   };
 
-  const renderNode = (layer: Layer, depth: number, siblingIndex: number, siblingCount: number): React.ReactNode => {
+  const renderNode = (layer: Layer, depth: number): React.ReactNode => {
     const children = childrenByParent.get(layer.id) ?? [];
     const hasChildren = children.length > 0;
     const isRoot = layer.type === 'floorplan' || layer.id === ROOT_FLOORPLAN_LAYER_ID;
     const isActive = !isRoot && layer.id === activeLayerId;
     const effVisible = isLayerEffectivelyVisible(layer.id, layers);
     const count = countMap.get(layer.id) ?? 0;
-    const canMoveUp = !isRoot && siblingIndex > 0;
-    const canMoveDown = !isRoot && siblingIndex < siblingCount - 1;
 
     return (
       <div key={layer.id}>
@@ -115,13 +125,13 @@ export const LayerTreePanel: React.FC = () => {
           onDoubleClick={() => {
             if (!isRoot) startRename(layer);
           }}
-          style={{ paddingLeft: `${depth * 14 + 6}px` }}
-          className={`group flex items-center gap-1 pr-1.5 py-1 rounded-md text-xs transition border ${
+          style={{ paddingLeft: `${depth * 12 + 6}px` }}
+          className={`flex items-center gap-1.5 pr-1.5 py-1 rounded-md text-xs transition border ${
             isActive
               ? 'bg-indigo-600 text-white border-indigo-700 font-medium shadow-xs'
               : isRoot
-                ? 'bg-indigo-100/70 text-indigo-950 border-indigo-200/80 font-semibold'
-                : 'bg-white/75 text-slate-800 border-indigo-200/50 hover:bg-indigo-100/60 cursor-pointer'
+                ? 'bg-indigo-100/80 text-indigo-950 border-indigo-200 font-semibold'
+                : 'bg-white/85 text-slate-800 border-indigo-200/60 hover:bg-indigo-100/60 cursor-pointer'
           } ${!effVisible && !isActive ? 'opacity-55' : ''}`}
         >
           {/* Auf-/Zuklappen */}
@@ -132,7 +142,7 @@ export const LayerTreePanel: React.FC = () => {
                 e.stopPropagation();
                 toggleLayerCollapsed(layer.id);
               }}
-              className={`p-0.5 rounded ${
+              className={`p-0.5 rounded shrink-0 ${
                 isActive ? 'hover:bg-indigo-500' : 'hover:bg-indigo-200/70 text-indigo-700'
               }`}
             >
@@ -143,7 +153,7 @@ export const LayerTreePanel: React.FC = () => {
               )}
             </button>
           ) : (
-            <span className="w-4 shrink-0 inline-block" />
+            <span className="w-3.5 shrink-0 inline-block" />
           )}
 
           {/* Icon */}
@@ -161,7 +171,7 @@ export const LayerTreePanel: React.FC = () => {
             />
           )}
 
-          {/* Name oder Inline-Input */}
+          {/* Voller, gut lesbarer Name */}
           {editingId === layer.id ? (
             <input
               type="text"
@@ -185,99 +195,17 @@ export const LayerTreePanel: React.FC = () => {
           {/* Objektanzahl */}
           {!isRoot && count > 0 && (
             <span
-              className={`text-[10px] font-mono px-1 rounded ${
+              className={`text-[10px] font-mono px-1 rounded shrink-0 ${
                 isActive ? 'bg-indigo-500 text-white' : 'bg-indigo-100 text-indigo-800'
               }`}
-              title={`${count} Objekt(e) in diesem Zweig`}
+              title={`${count} Element(e) in diesem Zweig`}
             >
               {count}
             </span>
           )}
 
-          {/* Aktions-Icons */}
+          {/* In der Zeile NUR Auge & Schloss – hält Namen maximal breit & lesbar */}
           <div className="flex items-center gap-0.5 shrink-0">
-            {/* Unterebene / Neue Variante hinzufügen */}
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                addLayer(layer.id);
-              }}
-              className={`p-0.5 rounded opacity-0 group-hover:opacity-100 transition ${
-                isActive ? 'hover:bg-indigo-500 text-white opacity-100' : 'hover:bg-indigo-200 text-indigo-800'
-              }`}
-              title={isRoot ? 'Neue Stellplan-Variante anlegen' : 'Neue Unterebene anlegen'}
-            >
-              <Plus className="w-3 h-3" />
-            </button>
-
-            {/* Zweig verschieben / duplizieren / umbenennen (nicht bei Grundriss-Root) */}
-            {!isRoot && (
-              <>
-                <button
-                  type="button"
-                  disabled={!canMoveUp}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    moveLayerOrder(layer.id, 'up');
-                  }}
-                  className={`p-0.5 rounded opacity-0 group-hover:opacity-100 disabled:opacity-20 transition ${
-                    isActive
-                      ? 'hover:bg-indigo-500 text-white opacity-100'
-                      : 'hover:bg-indigo-200 text-indigo-800'
-                  }`}
-                  title="Nach oben (weiter in den Vordergrund)"
-                >
-                  <ArrowUp className="w-3 h-3" />
-                </button>
-                <button
-                  type="button"
-                  disabled={!canMoveDown}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    moveLayerOrder(layer.id, 'down');
-                  }}
-                  className={`p-0.5 rounded opacity-0 group-hover:opacity-100 disabled:opacity-20 transition ${
-                    isActive
-                      ? 'hover:bg-indigo-500 text-white opacity-100'
-                      : 'hover:bg-indigo-200 text-indigo-800'
-                  }`}
-                  title="Nach unten (weiter in den Hintergrund)"
-                >
-                  <ArrowDown className="w-3 h-3" />
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    duplicateLayerSubtree(layer.id);
-                  }}
-                  className={`p-0.5 rounded opacity-0 group-hover:opacity-100 transition ${
-                    isActive
-                      ? 'hover:bg-indigo-500 text-white opacity-100'
-                      : 'hover:bg-indigo-200 text-indigo-800'
-                  }`}
-                  title="Ebene inkl. Unterebenen & Möbeln als neue Variante duplizieren"
-                >
-                  <Copy className="w-3 h-3" />
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    startRename(layer);
-                  }}
-                  className={`p-0.5 rounded opacity-0 group-hover:opacity-100 transition ${
-                    isActive ? 'hover:bg-indigo-500 text-white' : 'hover:bg-indigo-200 text-indigo-800'
-                  }`}
-                  title="Umbenennen (oder Doppelklick)"
-                >
-                  <Pencil className="w-3 h-3" />
-                </button>
-              </>
-            )}
-
-            {/* Sichtbarkeit (Auge) */}
             <button
               type="button"
               onClick={(e) => {
@@ -296,7 +224,6 @@ export const LayerTreePanel: React.FC = () => {
               {layer.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
             </button>
 
-            {/* Sperre (Schloss) */}
             <button
               type="button"
               onClick={(e) => {
@@ -314,38 +241,12 @@ export const LayerTreePanel: React.FC = () => {
             >
               {layer.locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
             </button>
-
-            {/* Löschen (nicht bei Grundriss-Root) */}
-            {!isRoot && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (
-                    confirm(
-                      `Ebene „${layer.name}“ inkl. aller Unterebenen und darin platzierten Objekte löschen?`,
-                    )
-                  ) {
-                    deleteLayerSubtree(layer.id);
-                  }
-                }}
-                className={`p-0.5 rounded opacity-0 group-hover:opacity-100 transition ${
-                  isActive
-                    ? 'hover:bg-red-500 text-white'
-                    : 'hover:bg-red-100 text-red-600'
-                }`}
-                title="Ebene löschen"
-              >
-                <Trash2 className="w-3 h-3" />
-              </button>
-            )}
           </div>
         </div>
 
-        {/* Kinder rekursiv */}
         {hasChildren && !layer.collapsed && (
           <div className="mt-1 space-y-1">
-            {children.map((child, idx) => renderNode(child, depth + 1, idx, children.length))}
+            {children.map((child) => renderNode(child, depth + 1))}
           </div>
         )}
       </div>
@@ -353,31 +254,105 @@ export const LayerTreePanel: React.FC = () => {
   };
 
   const roots = childrenByParent.get(null) ?? [];
+  const canMoveUp = activeSiblingIdx > 0;
+  const canMoveDown = activeSiblingIdx >= 0 && activeSiblingIdx < activeSiblings.length - 1;
 
   return (
     <PanelBox
+      panelId="layers"
       title="Ebenen & Varianten"
       icon={<Layers className="w-3.5 h-3.5 text-indigo-700" />}
       tone="indigo"
-      defaultOpen={true}
       headerRight={
         <button
           type="button"
           onClick={() => addLayer(ROOT_FLOORPLAN_LAYER_ID)}
-          className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs"
+          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] font-medium bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs"
           title="Neue Stellplan-Variante unter Grundriss anlegen"
         >
           <Plus className="w-3 h-3" />
-          Variante
+          Var.
         </button>
       }
     >
-      <div className="p-2 max-h-52 overflow-y-auto space-y-1">
-        {roots.map((root, idx) => renderNode(root, 0, idx, roots.length))}
+      {/* Kompakte Aktionsleiste für die ausgewählte Ebene (nimmt den Namen keinen Platz weg!) */}
+      {activeLayer && activeLayer.type !== 'floorplan' && (
+        <div className="px-2 py-1 border-b border-indigo-200/80 bg-indigo-100/50 flex items-center justify-between gap-1">
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => addLayer(activeLayer.id)}
+              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] font-medium text-indigo-950 bg-white/80 hover:bg-white border border-indigo-200"
+              title="Unterebene unter ausgewählter Ebene anlegen"
+            >
+              <Plus className="w-3 h-3" />
+              Ebene
+            </button>
+            <button
+              type="button"
+              onClick={() => duplicateLayerSubtree(activeLayer.id)}
+              className="p-1 rounded text-indigo-900 bg-white/80 hover:bg-white border border-indigo-200"
+              title="Ausgewählte Ebene / Variante inkl. Inhalt duplizieren"
+            >
+              <Copy className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => startRename(activeLayer)}
+              className="p-1 rounded text-indigo-900 bg-white/80 hover:bg-white border border-indigo-200"
+              title="Umbenennen (oder Doppelklick)"
+            >
+              <Pencil className="w-3 h-3" />
+            </button>
+          </div>
+
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              disabled={!canMoveUp}
+              onClick={() => moveLayerOrder(activeLayer.id, 'up')}
+              className="p-1 rounded text-indigo-900 bg-white/80 hover:bg-white border border-indigo-200 disabled:opacity-30"
+              title="Nach oben (weiter in den Vordergrund)"
+            >
+              <ArrowUp className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              disabled={!canMoveDown}
+              onClick={() => moveLayerOrder(activeLayer.id, 'down')}
+              className="p-1 rounded text-indigo-900 bg-white/80 hover:bg-white border border-indigo-200 disabled:opacity-30"
+              title="Nach unten (weiter in den Hintergrund)"
+            >
+              <ArrowDown className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (
+                  confirm(
+                    `Ebene „${activeLayer.name}“ inkl. aller Unterebenen und Elemente löschen?`,
+                  )
+                ) {
+                  deleteLayerSubtree(activeLayer.id);
+                }
+              }}
+              className="p-1 rounded text-red-700 bg-white/80 hover:bg-red-100 border border-red-200"
+              title="Ausgewählte Ebene löschen"
+            >
+              <Trash2 className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="p-2 flex-1 min-h-24 max-h-60 overflow-y-auto space-y-1">
+        {roots.map((root) => renderNode(root, 0))}
       </div>
+
       <div className="px-2.5 py-1 border-t border-indigo-200/80 bg-indigo-100/45 text-[10px] text-indigo-900/70 flex items-center justify-between">
-        <span>↑ Weiter oben = Vordergrund</span>
-        <span>↓ Unten = Hintergrund</span>
+        <span>↑ Vordergrund</span>
+        <span>Doppelklick = Umbenennen</span>
+        <span>↓ Hintergrund</span>
       </div>
     </PanelBox>
   );

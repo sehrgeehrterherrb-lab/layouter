@@ -21,9 +21,11 @@ import {
   Paintbrush,
   Eraser,
   MoveHorizontal,
+  LayoutGrid,
 } from 'lucide-react';
 import type { Project } from '../types/layout';
 import { useLayoutStore } from '../store/useLayoutStore';
+import { useWorkspaceLayout } from '../store/useWorkspaceLayout';
 import { downloadJsonFile, readJsonFile } from '../utils/storage';
 import { isLayerEffectivelyVisible } from '../utils/layerTree';
 
@@ -62,6 +64,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
   const setActiveZoneId = useLayoutStore((s) => s.setActiveZoneId);
   const copySelection = useLayoutStore((s) => s.copySelection);
   const pasteClipboard = useLayoutStore((s) => s.pasteClipboard);
+  const resetGuiLayout = useWorkspaceLayout((s) => s.resetGuiLayout);
 
   const floorPlanInputRef = useRef<HTMLInputElement>(null);
   const projectInputRef = useRef<HTMLInputElement>(null);
@@ -377,10 +380,10 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
               ? 'bg-amber-100 border-amber-400 text-amber-950'
               : 'bg-slate-100 border-slate-300 text-slate-500 hover:bg-white'
           }`}
-          title="Bewegungsflächen ein-/ausblenden"
+          title="Arbeitsbereiche ein-/ausblenden"
         >
           {showClearance ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-          <span className="hidden xl:inline">Bewegung</span>
+          <span className="hidden xl:inline">Arbeitsbereich</span>
         </button>
 
         <button
@@ -429,6 +432,16 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
           title="Ansicht zentrieren"
         >
           <Maximize2 className="w-3.5 h-3.5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={resetGuiLayout}
+          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md bg-slate-100 border border-slate-300 text-xs font-medium text-slate-700 hover:bg-white"
+          title="GUI-Layout (Fensterpositionen & Breiten) auf Standard zurücksetzen"
+        >
+          <LayoutGrid className="w-3.5 h-3.5" />
+          <span className="hidden 2xl:inline">GUI zurücksetzen</span>
         </button>
       </div>
     </header>

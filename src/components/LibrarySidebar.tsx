@@ -154,10 +154,10 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onQuickPlace }) 
 
   return (
     <PanelBox
+      panelId="library"
       title="Bibliothek"
       icon={<Package className="w-3.5 h-3.5 text-amber-800" />}
       tone="amber"
-      defaultOpen={true}
       growWhenOpen={true}
       headerRight={
         <button

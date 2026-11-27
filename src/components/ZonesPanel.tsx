@@ -74,10 +74,10 @@ export const ZonesPanel: React.FC = () => {
 
   return (
     <PanelBox
+      panelId="zones"
       title="Bereiche / Zonen"
       icon={<Paintbrush className="w-3.5 h-3.5 text-rose-800" />}
       tone="rose"
-      defaultOpen={false}
       autoOpenWhen={isZoneToolActive}
       headerRight={
         <div className="flex items-center gap-1">
