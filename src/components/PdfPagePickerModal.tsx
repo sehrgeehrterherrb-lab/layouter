@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { FileText, X, Check, Loader2 } from 'lucide-react';
 import type { LoadedPdfHandle } from '../utils/floorPlanImport';
 
@@ -73,8 +74,8 @@ export const PdfPagePickerModal: React.FC<PdfPagePickerModalProps> = ({
 
   const pageNumbers = Array.from({ length: pdfHandle.numPages }, (_, i) => i + 1);
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-[1px] p-4">
+  return createPortal(
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/55 backdrop-blur-[1px] p-4">
       <div className="w-full max-w-2xl rounded-xl bg-white shadow-2xl border-2 border-slate-300 overflow-hidden flex flex-col max-h-[88vh]">
         <div className="flex items-center justify-between px-5 py-3 bg-slate-800 text-white">
           <div className="flex items-center gap-2 min-w-0">
@@ -182,6 +183,7 @@ export const PdfPagePickerModal: React.FC<PdfPagePickerModalProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };

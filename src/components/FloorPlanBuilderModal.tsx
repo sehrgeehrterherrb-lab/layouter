@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Stage, Layer as KonvaLayer, Rect, Ellipse, Group, Text } from 'react-konva';
 import {
   X,
@@ -169,8 +170,8 @@ export const FloorPlanBuilderModal: React.FC<FloorPlanBuilderModalProps> = ({
     onClose();
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-[1px] p-4">
+  return createPortal(
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/55 backdrop-blur-[1px] p-4">
       <div className="w-full max-w-4xl rounded-xl bg-white shadow-2xl border-2 border-slate-300 overflow-hidden flex flex-col max-h-[92vh]">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3 bg-slate-800 text-white">
@@ -518,6 +519,7 @@ export const FloorPlanBuilderModal: React.FC<FloorPlanBuilderModalProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };
