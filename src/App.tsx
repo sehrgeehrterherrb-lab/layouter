@@ -18,6 +18,7 @@ import { ZonesPanel } from './components/ZonesPanel';
 import { CanvasStage, type CanvasStageHandle } from './components/CanvasStage';
 import { CalibrationModal } from './components/CalibrationModal';
 import { EquipmentEditorModal } from './components/EquipmentEditorModal';
+import { ExportModal } from './components/ExportModal';
 
 interface DockColumnProps {
   side: 'left' | 'right';
@@ -373,6 +374,7 @@ export const App: React.FC = () => {
 
       <CalibrationModal />
       <EquipmentEditorModal />
+      <ExportModal />
     </div>
   );
 };

@@ -22,6 +22,7 @@ import {
   Eraser,
   MoveHorizontal,
   LayoutGrid,
+  Printer,
 } from 'lucide-react';
 import type { Project } from '../types/layout';
 import { useLayoutStore } from '../store/useLayoutStore';
@@ -64,6 +65,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
   const setActiveZoneId = useLayoutStore((s) => s.setActiveZoneId);
   const copySelection = useLayoutStore((s) => s.copySelection);
   const pasteClipboard = useLayoutStore((s) => s.pasteClipboard);
+  const openExportModal = useLayoutStore((s) => s.openExportModal);
   const resetGuiLayout = useWorkspaceLayout((s) => s.resetGuiLayout);
 
   const floorPlanInputRef = useRef<HTMLInputElement>(null);
@@ -167,6 +169,15 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
           >
             <Save className="w-3.5 h-3.5" />
             <span className="hidden xl:inline">Speichern</span>
+          </button>
+          <button
+            type="button"
+            onClick={openExportModal}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white shadow-2xs"
+            title="Stellplan druckfertig exportieren (PDF, PNG, CSV-Stückliste & Ausschnittwahl)"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            <span>Export</span>
           </button>
         </div>
 

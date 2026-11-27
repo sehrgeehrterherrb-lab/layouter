@@ -155,7 +155,20 @@ export interface Project {
   dimensions: DimensionLine[];
 }
 
-export type ActiveTool = 'select' | 'calibrate' | 'zone-paint' | 'zone-erase' | 'dimension';
+export type ActiveTool =
+  | 'select'
+  | 'calibrate'
+  | 'zone-paint'
+  | 'zone-erase'
+  | 'dimension'
+  | 'export-area';
+
+export interface CropRectMm {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
 
 export interface CalibrationPoint {
   xMm: number;

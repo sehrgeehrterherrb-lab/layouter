@@ -88,6 +88,9 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   const [dimDraftStart, setDimDraftStart] = useState<{ x: number; y: number } | null>(null);
   const [dimHoverSnap, setDimHoverSnap] = useState<{ x: number; y: number; snappedToObj: boolean } | null>(null);
 
+  // Druckausschnitt aufziehen (export-area Tool)
+  const [cropDraft, setCropDraft] = useState<MarqueeRect | null>(null);
+
   const [cursorMm, setCursorMm] = useState<{ x: number; y: number } | null>(null);
   const [snapGuides, setSnapGuides] = useState<SnapGuide[]>([]);
   const [floorPlanImg, setFloorPlanImg] = useState<HTMLImageElement | null>(null);
@@ -123,11 +126,14 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   const paintZoneCells = useLayoutStore((s) => s.paintZoneCells);
   const setZoneBrushRadiusCells = useLayoutStore((s) => s.setZoneBrushRadiusCells);
   const updateZoneDef = useLayoutStore((s) => s.updateZoneDef);
+  const setExportCropRect = useLayoutStore((s) => s.setExportCropRect);
+  const openExportModal = useLayoutStore((s) => s.openExportModal);
   const resolveTemplate = useLayoutStore((s) => s.resolveTemplate);
   const updateFloorPlanSettings = useLayoutStore((s) => s.updateFloorPlanSettings);
 
   const isZoneTool = activeTool === 'zone-paint' || activeTool === 'zone-erase';
   const isDimensionTool = activeTool === 'dimension';
+  const isExportCropTool = activeTool === 'export-area';
   const zonesVisible = project.zones.visible ?? true;
   const zonesOpacity = project.zones.opacity ?? 0.38;
 
@@ -447,6 +453,12 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       return;
     }
 
+    // Druckausschnitt aufziehen
+    if (isExportCropTool && e.evt.button === 0) {
+      setCropDraft({ x1: xMm, y1: yMm, x2: xMm, y2: yMm });
+      return;
+    }
+
     // Maßlinien-Werkzeug (2 Punkte anklicken)
     if (isDimensionTool && e.evt.button === 0) {
       const snapped = snapPointForDimension(xMm, yMm, dimDraftStart, e.evt.shiftKey);
@@ -520,6 +532,11 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
           return;
         }
 
+        if (cropDraft) {
+          setCropDraft((prev) => (prev ? { ...prev, x2: xMm, y2: yMm } : null));
+          return;
+        }
+
         if (isDimensionTool) {
           const snapped = snapPointForDimension(xMm, yMm, dimDraftStart, e.evt.shiftKey);
           setDimHoverSnap(snapped);
@@ -534,6 +551,24 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   };
 
   const handleStageMouseUp = () => {
+    if (cropDraft) {
+      const minX = Math.min(cropDraft.x1, cropDraft.x2);
+      const maxX = Math.max(cropDraft.x1, cropDraft.x2);
+      const minY = Math.min(cropDraft.y1, cropDraft.y2);
+      const maxY = Math.max(cropDraft.y1, cropDraft.y2);
+      setCropDraft(null);
+      if (maxX - minX >= 300 && maxY - minY >= 300) {
+        setExportCropRect({
+          x: Math.round(minX),
+          y: Math.round(minY),
+          width: Math.round(maxX - minX),
+          height: Math.round(maxY - minY),
+        });
+        openExportModal();
+      }
+      return;
+    }
+
     if (zoneStrokeRef.current?.active) {
       zoneStrokeRef.current = null;
     }
@@ -870,7 +905,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     ? 'cursor-grabbing'
     : isSpaceDown
       ? 'cursor-grab'
-      : activeTool === 'calibrate' || isZoneTool || isDimensionTool
+      : activeTool === 'calibrate' || isZoneTool || isDimensionTool || isExportCropTool
         ? 'cursor-crosshair'
         : 'cursor-default';
 
@@ -878,9 +913,10 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     <div
       ref={containerRef}
       onContextMenu={(e) => {
-        if (isZoneTool || isDimensionTool) {
+        if (isZoneTool || isDimensionTool || isExportCropTool) {
           e.preventDefault();
           if (isDimensionTool && dimDraftStart) setDimDraftStart(null);
+          if (isExportCropTool) setCropDraft(null);
         }
       }}
       onDragOver={(e) => {
@@ -890,6 +926,13 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       onDrop={handleDrop}
       className={`flex-1 relative bg-slate-50 rounded-lg border-2 border-slate-400/80 shadow-inner overflow-hidden ${cursorClass}`}
     >
+      {/* Export-Ausschnitt Banner */}
+      {isExportCropTool && (
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 bg-emerald-700 text-white px-4 py-1.5 rounded-full shadow-lg text-xs font-medium pointer-events-none">
+          Druckausschnitt auf dem Plan aufziehen (z. B. gewünschte Halle) · Loslassen öffnet Export · Esc = Abbruch
+        </div>
+      )}
+
       {/* Maßlinien-Werkzeug Banner */}
       {isDimensionTool && (
         <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 bg-sky-700 text-white px-4 py-1.5 rounded-full shadow-lg text-xs font-medium pointer-events-none">
@@ -1089,8 +1132,8 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
           })}
         </KonvaLayer>
 
-        {/* Ebene 3: Platzierte Betriebsmittel (im Zonen-/Maßlinien-Modus nicht klickbar) */}
-        <KonvaLayer listening={!isZoneTool && !isDimensionTool}>
+        {/* Ebene 3: Platzierte Betriebsmittel (im Zonen-/Maßlinien-/Ausschnitt-Modus nicht klickbar) */}
+        <KonvaLayer listening={!isZoneTool && !isDimensionTool && !isExportCropTool}>
           {visibleItems.map((item) => {
             const tpl = resolveTemplate(item.templateId);
             if (!tpl) return null;
@@ -1277,7 +1320,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         </KonvaLayer>
 
         {/* Ebene 4: Zonen-Labels, Arbeitsplatz-Beschriftungen, Maßlinien & Gruppen-Dreh-Griff */}
-        <KonvaLayer listening={!isZoneTool && !isDimensionTool}>
+        <KonvaLayer listening={!isZoneTool && !isDimensionTool && !isExportCropTool}>
           {/* Zonen-Schwerpunkt-Beschriftungen (reiner Text mit feinem weißem Halo + m², ebenengebunden) */}
           {visibleZonesData.map(({ zone: z, stats, locked }) => {
             if (stats.cellCount === 0 && stats.areaSqm <= 0) return null;
@@ -1590,6 +1633,45 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
               strokeWidth={2 / scale}
             />
           ))}
+
+          {/* Druckausschnitt-Rahmen beim Aufziehen */}
+          {cropDraft && (() => {
+            const rx = Math.min(cropDraft.x1, cropDraft.x2);
+            const ry = Math.min(cropDraft.y1, cropDraft.y2);
+            const rw = Math.abs(cropDraft.x2 - cropDraft.x1);
+            const rh = Math.abs(cropDraft.y2 - cropDraft.y1);
+            const label = `${formatLengthMm(rw, 'm')} × ${formatLengthMm(rh, 'm')}`;
+            return (
+              <Group>
+                <Rect
+                  x={rx}
+                  y={ry}
+                  width={rw}
+                  height={rh}
+                  fill="rgba(5, 150, 105, 0.14)"
+                  stroke="#059669"
+                  strokeWidth={2.2 / scale}
+                  dash={[8 / scale, 5 / scale]}
+                />
+                {rw > 200 && rh > 200 && (
+                  <Text
+                    x={rx}
+                    y={ry + rh / 2 - 8 / scale}
+                    width={rw}
+                    align="center"
+                    text={label}
+                    fontSize={14 / scale}
+                    fontStyle="bold"
+                    fontFamily="ui-monospace, monospace"
+                    fill="#065f46"
+                    stroke="#ffffff"
+                    strokeWidth={3.5 / scale}
+                    fillAfterStrokeEnabled={true}
+                  />
+                )}
+              </Group>
+            );
+          })()}
 
           {/* Live-Vorschau beim Zeichnen einer Maßlinie */}
           {isDimensionTool && dimHoverSnap && (

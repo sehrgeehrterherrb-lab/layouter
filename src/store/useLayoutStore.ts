@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type {
   ActiveTool,
   CalibrationPoint,
+  CropRectMm,
   DimensionLine,
   EquipmentTemplate,
   FloorPlanData,
@@ -139,6 +140,10 @@ interface LayoutState {
     baseTemplate?: EquipmentTemplate;
   };
 
+  // Export & Druckausschnitt
+  exportModalOpen: boolean;
+  exportCropRect: CropRectMm | null;
+
   // Lifecycle
   initFromStorage: () => Promise<void>;
 
@@ -234,6 +239,12 @@ interface LayoutState {
   // Equipment builder modal
   openEquipmentEditor: (baseTemplate?: EquipmentTemplate) => void;
   closeEquipmentEditor: () => void;
+
+  // Export modal & crop area
+  openExportModal: () => void;
+  closeExportModal: () => void;
+  startExportCropSelection: () => void;
+  setExportCropRect: (rect: CropRectMm | null) => void;
 
   // Helper
   resolveTemplate: (templateId: string) => EquipmentTemplate | undefined;
@@ -386,6 +397,8 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     displayUnit: 'cm',
 
     editorModal: { open: false },
+    exportModalOpen: false,
+    exportCropRect: null,
 
     initFromStorage: async () => {
       const [savedProject, savedLocalRaw] = await Promise.all([
@@ -1768,6 +1781,18 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       set({ editorModal: { open: true, baseTemplate } }),
     closeEquipmentEditor: () =>
       set({ editorModal: { open: false, baseTemplate: undefined } }),
+
+    openExportModal: () => set({ exportModalOpen: true, activeTool: 'select' }),
+    closeExportModal: () => set({ exportModalOpen: false }),
+    startExportCropSelection: () =>
+      set({
+        exportModalOpen: false,
+        activeTool: 'export-area',
+        selectedItemIds: [],
+        selectedDimensionId: null,
+        editingGroupId: null,
+      }),
+    setExportCropRect: (rect) => set({ exportCropRect: rect }),
 
     resolveTemplate: (templateId) => {
       const state = get();
