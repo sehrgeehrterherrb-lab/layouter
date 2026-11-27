@@ -142,7 +142,7 @@ export interface Project {
   dimensions: DimensionLine[];
 }
 
-export type ActiveTool = 'select' | 'calibrate' | 'zone-paint' | 'zone-erase';
+export type ActiveTool = 'select' | 'calibrate' | 'zone-paint' | 'zone-erase' | 'dimension';
 
 export interface CalibrationPoint {
   xMm: number;

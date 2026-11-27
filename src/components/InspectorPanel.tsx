@@ -25,6 +25,7 @@ import { ZonesPanel } from './ZonesPanel';
 export const InspectorPanel: React.FC = () => {
   const project = useLayoutStore((s) => s.project);
   const selectedItemIds = useLayoutStore((s) => s.selectedItemIds);
+  const selectedDimensionId = useLayoutStore((s) => s.selectedDimensionId);
   const editingGroupId = useLayoutStore((s) => s.editingGroupId);
   const hasClipboard = useLayoutStore((s) => Boolean(s.clipboard && s.clipboard.items.length > 0));
 
@@ -42,9 +43,17 @@ export const InspectorPanel: React.FC = () => {
   const enterGroupEdit = useLayoutStore((s) => s.enterGroupEdit);
   const exitGroupEdit = useLayoutStore((s) => s.exitGroupEdit);
   const moveSelectionToLayer = useLayoutStore((s) => s.moveSelectionToLayer);
+  const selectDimension = useLayoutStore((s) => s.selectDimension);
+  const updateDimension = useLayoutStore((s) => s.updateDimension);
+  const deleteDimension = useLayoutStore((s) => s.deleteDimension);
   const updateFloorPlanSettings = useLayoutStore((s) => s.updateFloorPlanSettings);
   const removeFloorPlan = useLayoutStore((s) => s.removeFloorPlan);
   const setActiveTool = useLayoutStore((s) => s.setActiveTool);
+
+  const selectedDimension = useMemo(
+    () => project.dimensions.find((d) => d.id === selectedDimensionId) ?? null,
+    [project.dimensions, selectedDimensionId],
+  );
 
   const selectedItems = useMemo(
     () => project.items.filter((i) => selectedItemIds.includes(i.id)),
@@ -390,12 +399,99 @@ export const InspectorPanel: React.FC = () => {
             </div>
           )}
 
-          {/* Fall D: Nichts ausgewählt */}
-          {selectedItems.length === 0 && (
+          {/* Fall D: Maßlinie ausgewählt */}
+          {selectedDimension && selectedItems.length === 0 && (
+            <div className="space-y-3">
+              <div className="rounded-md bg-white/90 border border-sky-300 p-2.5">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-sky-700">
+                  Maßlinie
+                </div>
+                {(() => {
+                  const lenMm = Math.hypot(
+                    selectedDimension.x2 - selectedDimension.x1,
+                    selectedDimension.y2 - selectedDimension.y1,
+                  );
+                  return (
+                    <div className="mt-0.5 flex items-baseline gap-2">
+                      <span className="text-base font-mono font-bold text-slate-900">
+                        {formatSmartMm(lenMm)}
+                      </span>
+                      <span className="text-xs font-mono text-slate-500">
+                        ({Math.round(lenMm / 10)} cm)
+                      </span>
+                    </div>
+                  );
+                })()}
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-emerald-950/80 mb-1">
+                  Zusatzlabel (optional)
+                </label>
+                <input
+                  type="text"
+                  value={selectedDimension.label ?? ''}
+                  placeholder="z. B. Durchgang, Fluchtweg…"
+                  onChange={(e) =>
+                    updateDimension(selectedDimension.id, {
+                      label: e.target.value || undefined,
+                    })
+                  }
+                  className="w-full rounded-md border border-emerald-300 bg-white px-2 py-1.5 text-xs focus:border-emerald-600 focus:outline-none"
+                />
+                <div className="flex flex-wrap gap-1 mt-1.5">
+                  {['Durchgang', 'Fluchtweg', 'Wandabstand', 'Gasse'].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => updateDimension(selectedDimension.id, { label: preset })}
+                      className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-white hover:bg-sky-100 border border-sky-300 text-sky-900"
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-emerald-950/80 mb-1">Ebene</label>
+                <select
+                  value={selectedDimension.layerId}
+                  onChange={(e) =>
+                    updateDimension(selectedDimension.id, { layerId: e.target.value })
+                  }
+                  className="w-full rounded-md border border-emerald-300 bg-white px-2 py-1 text-xs focus:border-emerald-600 focus:outline-none"
+                >
+                  {assignableLayers.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <p className="text-[11px] text-emerald-900/70">
+                Tipp: Ziehe die blauen Endpunkte auf dem Plan, um die Maßlinie nachzujustieren (mit{' '}
+                <strong>Shift</strong> waagerecht/senkrecht).
+              </p>
+
+              <button
+                type="button"
+                onClick={() => deleteDimension(selectedDimension.id)}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-red-50 hover:bg-red-100 border border-red-200 text-red-700"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Maßlinie löschen (Entf)
+              </button>
+            </div>
+          )}
+
+          {/* Fall E: Nichts ausgewählt */}
+          {selectedItems.length === 0 && !selectedDimension && (
             <div className="space-y-3">
               <p className="text-xs text-emerald-950/70 leading-relaxed">
-                Klicke ein Objekt an oder ziehe auf dem Plan einen <strong>Auswahlrahmen</strong> auf,
-                um mehrere Regale/Tische zu einem Arbeitsplatz zu gruppieren.
+                Klicke ein Objekt oder eine Maßlinie an – oder ziehe einen{' '}
+                <strong>Auswahlrahmen</strong> auf, um Möbel als Arbeitsplatz zu gruppieren.
               </p>
 
               {hasClipboard && (
@@ -427,6 +523,30 @@ export const InspectorPanel: React.FC = () => {
                       </span>
                     </button>
                   ))}
+                </div>
+              )}
+
+              {project.dimensions.length > 0 && (
+                <div className="space-y-1 pt-2 border-t border-emerald-200/80">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-sky-900/70">
+                    Maßlinien ({project.dimensions.length})
+                  </div>
+                  {project.dimensions.map((d) => {
+                    const len = Math.hypot(d.x2 - d.x1, d.y2 - d.y1);
+                    return (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => selectDimension(d.id)}
+                        className="w-full flex items-center justify-between px-2 py-1 rounded-md text-xs bg-white/85 hover:bg-white border border-sky-200 text-left text-slate-800"
+                      >
+                        <span className="truncate">{d.label || 'Maßlinie'}</span>
+                        <span className="text-[10px] font-mono font-semibold text-sky-800">
+                          {formatSmartMm(len)}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
 

@@ -20,6 +20,7 @@ import {
   ClipboardPaste,
   Paintbrush,
   Eraser,
+  MoveHorizontal,
 } from 'lucide-react';
 import type { Project } from '../types/layout';
 import { useLayoutStore } from '../store/useLayoutStore';
@@ -37,6 +38,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
   const hasClipboard = useLayoutStore((s) => Boolean(s.clipboard && s.clipboard.items.length > 0));
   const activeTool = useLayoutStore((s) => s.activeTool);
   const showClearance = useLayoutStore((s) => s.showClearance);
+  const showDimensions = useLayoutStore((s) => s.showDimensions);
   const snapEnabled = useLayoutStore((s) => s.snapEnabled);
   const gridSizeMm = useLayoutStore((s) => s.gridSizeMm);
 
@@ -46,6 +48,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
   const importFloorPlanImage = useLayoutStore((s) => s.importFloorPlanImage);
   const setActiveTool = useLayoutStore((s) => s.setActiveTool);
   const toggleClearance = useLayoutStore((s) => s.toggleClearance);
+  const toggleDimensionsVisible = useLayoutStore((s) => s.toggleDimensionsVisible);
   const toggleSnap = useLayoutStore((s) => s.toggleSnap);
   const setGridSizeMm = useLayoutStore((s) => s.setGridSizeMm);
   const rotateSelectionBy = useLayoutStore((s) => s.rotateSelectionBy);
@@ -250,6 +253,22 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
           <div className="w-px h-4 bg-slate-300 mx-0.5" />
           <button
             type="button"
+            onClick={() =>
+              setActiveTool(activeTool === 'dimension' ? 'select' : 'dimension')
+            }
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition ${
+              activeTool === 'dimension'
+                ? 'bg-sky-700 text-white shadow-xs'
+                : 'text-sky-900 hover:bg-sky-100'
+            }`}
+            title="Maßlinie für Handwerker zeichnen (2 Punkte anklicken · Shift = waagerecht/senkrecht)"
+          >
+            <MoveHorizontal className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">Maßlinie</span>
+          </button>
+          <div className="w-px h-4 bg-slate-300 mx-0.5" />
+          <button
+            type="button"
             onClick={() => floorPlanInputRef.current?.click()}
             className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-slate-700 hover:bg-slate-200"
             title="Grundriss importieren (PNG / JPG)"
@@ -357,6 +376,20 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
         >
           {showClearance ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
           <span className="hidden xl:inline">Bewegung</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={toggleDimensionsVisible}
+          className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-xs font-medium border transition ${
+            showDimensions
+              ? 'bg-sky-100 border-sky-400 text-sky-950'
+              : 'bg-slate-100 border-slate-300 text-slate-500 hover:bg-white'
+          }`}
+          title="Maßlinien global ein-/ausblenden"
+        >
+          <MoveHorizontal className="w-3.5 h-3.5" />
+          <span className="hidden xl:inline">Maße</span>
         </button>
 
         <button

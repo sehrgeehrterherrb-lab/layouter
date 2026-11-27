@@ -26,6 +26,7 @@ import {
   getBrushCellsAlongSegment,
   renderZonesToOffscreenCanvas,
 } from '../utils/zoneCanvas';
+import { DimensionLineShape } from './DimensionLineShape';
 
 export interface CanvasStageHandle {
   resetView: () => void;
@@ -82,22 +83,31 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     lastYMm: number;
   } | null>(null);
 
+  // Maßlinie im Zeichnen (Startpunkt + aktueller Fangpunkt)
+  const [dimDraftStart, setDimDraftStart] = useState<{ x: number; y: number } | null>(null);
+  const [dimHoverSnap, setDimHoverSnap] = useState<{ x: number; y: number; snappedToObj: boolean } | null>(null);
+
   const [cursorMm, setCursorMm] = useState<{ x: number; y: number } | null>(null);
   const [snapGuides, setSnapGuides] = useState<SnapGuide[]>([]);
   const [floorPlanImg, setFloorPlanImg] = useState<HTMLImageElement | null>(null);
 
   const project = useLayoutStore((s) => s.project);
   const selectedItemIds = useLayoutStore((s) => s.selectedItemIds);
+  const selectedDimensionId = useLayoutStore((s) => s.selectedDimensionId);
   const editingGroupId = useLayoutStore((s) => s.editingGroupId);
   const activeTool = useLayoutStore((s) => s.activeTool);
   const activeZoneId = useLayoutStore((s) => s.activeZoneId);
   const zoneBrushRadiusCells = useLayoutStore((s) => s.zoneBrushRadiusCells);
   const calibrationPoints = useLayoutStore((s) => s.calibrationPoints);
   const showClearance = useLayoutStore((s) => s.showClearance);
+  const showDimensions = useLayoutStore((s) => s.showDimensions);
   const snapEnabled = useLayoutStore((s) => s.snapEnabled);
   const gridSizeMm = useLayoutStore((s) => s.gridSizeMm);
 
   const selectItems = useLayoutStore((s) => s.selectItems);
+  const selectDimension = useLayoutStore((s) => s.selectDimension);
+  const addDimension = useLayoutStore((s) => s.addDimension);
+  const updateDimension = useLayoutStore((s) => s.updateDimension);
   const selectItemWithGroupExpansion = useLayoutStore((s) => s.selectItemWithGroupExpansion);
   const selectWorkstation = useLayoutStore((s) => s.selectWorkstation);
   const enterGroupEdit = useLayoutStore((s) => s.enterGroupEdit);
@@ -116,8 +126,17 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   const updateFloorPlanSettings = useLayoutStore((s) => s.updateFloorPlanSettings);
 
   const isZoneTool = activeTool === 'zone-paint' || activeTool === 'zone-erase';
+  const isDimensionTool = activeTool === 'dimension';
   const zonesVisible = project.zones.visible ?? true;
   const zonesOpacity = project.zones.opacity ?? 0.35;
+
+  // Entwurf zurücksetzen wenn Maßlinien-Werkzeug verlassen wird
+  useEffect(() => {
+    if (!isDimensionTool) {
+      setDimDraftStart(null);
+      setDimHoverSnap(null);
+    }
+  }, [isDimensionTool]);
 
   // Offscreen-Canvas für Zonen-Overlay (performant auch für riesige Hallen)
   const renderedZones = useMemo(() => {
@@ -150,6 +169,105 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         .filter((it) => isLayerEffectivelyVisible(it.layerId, project.layers))
         .sort((a, b) => (layerZOrder.get(a.layerId) ?? 0) - (layerZOrder.get(b.layerId) ?? 0)),
     [layerZOrder, project.items, project.layers],
+  );
+
+  // Sichtbare Maßlinien
+  const visibleDimensions = useMemo(() => {
+    if (!showDimensions) return [];
+    return project.dimensions.filter((d) =>
+      isLayerEffectivelyVisible(d.layerId, project.layers),
+    );
+  }, [project.dimensions, project.layers, showDimensions]);
+
+  // Punkt-Snapping für Maßlinien (Ecken & Kantenmittelpunkte aller sichtbaren Objekte + Shift-Ortho + Raster)
+  const snapPointForDimension = useCallback(
+    (
+      rawX: number,
+      rawY: number,
+      anchorPt: { x: number; y: number } | null,
+      shiftKey: boolean,
+    ): { x: number; y: number; snappedToObj: boolean } => {
+      let x = rawX;
+      let y = rawY;
+
+      // Shift sperrt auf 0° / 45° / 90° relativ zum Ankerpunkt
+      if (shiftKey && anchorPt) {
+        const dx = rawX - anchorPt.x;
+        const dy = rawY - anchorPt.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 0.001) {
+          const angle = Math.atan2(dy, dx);
+          const snappedAngle = Math.round(angle / (Math.PI / 4)) * (Math.PI / 4);
+          x = anchorPt.x + Math.cos(snappedAngle) * dist;
+          y = anchorPt.y + Math.sin(snappedAngle) * dist;
+        }
+      }
+
+      if (!snapEnabled || isAltDown) {
+        return { x: Math.round(x), y: Math.round(y), snappedToObj: false };
+      }
+
+      const thresholdMm = 11 / scale;
+      let bestDist = thresholdMm;
+      let bestPt: { x: number; y: number } | null = null;
+
+      for (const it of visibleItems) {
+        const tpl = resolveTemplate(it.templateId);
+        if (!tpl) continue;
+        const partsToSnap = showClearance
+          ? tpl.parts
+          : tpl.parts.filter((p) => p.role === 'body');
+
+        const rad = (it.rotation * Math.PI) / 180;
+        const cos = Math.cos(rad);
+        const sin = Math.sin(rad);
+
+        for (const p of partsToSnap) {
+          // 4 Ecken + 4 Kantenmittelpunkte der Teilform (inkl. Item-Rotation)
+          const ptsLocal = [
+            [p.x, p.y],
+            [p.x + p.width, p.y],
+            [p.x + p.width, p.y + p.height],
+            [p.x, p.y + p.height],
+            [p.x + p.width / 2, p.y],
+            [p.x + p.width / 2, p.y + p.height],
+            [p.x, p.y + p.height / 2],
+            [p.x + p.width, p.y + p.height / 2],
+          ];
+          for (const [lx, ly] of ptsLocal) {
+            const wx = it.x + lx * cos - ly * sin;
+            const wy = it.y + lx * sin + ly * cos;
+            const d = Math.hypot(wx - x, wy - y);
+            if (d < bestDist) {
+              bestDist = d;
+              bestPt = { x: Math.round(wx), y: Math.round(wy) };
+            }
+          }
+        }
+      }
+
+      if (bestPt) {
+        return { x: bestPt.x, y: bestPt.y, snappedToObj: true };
+      }
+
+      // Falls Shift aktiv: Ortho-Linie beibehalten und nur sanft auf 1 cm runden
+      if (shiftKey && anchorPt) {
+        return {
+          x: Math.round(x / 10) * 10,
+          y: Math.round(y / 10) * 10,
+          snappedToObj: false,
+        };
+      }
+
+      // Sonst feines halbes Raster (z. B. 5 cm)
+      const step = Math.max(10, Math.round(gridSizeMm / 2));
+      return {
+        x: Math.round(x / step) * step,
+        y: Math.round(y / step) * step,
+        snappedToObj: false,
+      };
+    },
+    [gridSizeMm, isAltDown, resolveTemplate, scale, showClearance, snapEnabled, visibleItems],
   );
 
   // Grundriss-Bild laden
@@ -327,6 +445,18 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       return;
     }
 
+    // Maßlinien-Werkzeug (2 Punkte anklicken)
+    if (isDimensionTool && e.evt.button === 0) {
+      const snapped = snapPointForDimension(xMm, yMm, dimDraftStart, e.evt.shiftKey);
+      if (!dimDraftStart) {
+        setDimDraftStart({ x: snapped.x, y: snapped.y });
+      } else {
+        addDimension(dimDraftStart.x, dimDraftStart.y, snapped.x, snapped.y);
+        setDimDraftStart(null);
+      }
+      return;
+    }
+
     if (activeTool === 'calibrate' && e.evt.button === 0) {
       const fp = project.floorPlan;
       if (!fp.pxPerMm) return;
@@ -347,6 +477,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       }
       if (!e.evt.shiftKey) {
         selectItems([]);
+        selectDimension(null);
       }
       setMarquee({ x1: xMm, y1: yMm, x2: xMm, y2: yMm });
     }
@@ -384,6 +515,12 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
           stroke.lastXMm = xMm;
           stroke.lastYMm = yMm;
           paintZoneCells(keys, stroke.mode === 'paint' ? activeZoneId : null);
+          return;
+        }
+
+        if (isDimensionTool) {
+          const snapped = snapPointForDimension(xMm, yMm, dimDraftStart, e.evt.shiftKey);
+          setDimHoverSnap(snapped);
           return;
         }
 
@@ -731,7 +868,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     ? 'cursor-grabbing'
     : isSpaceDown
       ? 'cursor-grab'
-      : activeTool === 'calibrate' || isZoneTool
+      : activeTool === 'calibrate' || isZoneTool || isDimensionTool
         ? 'cursor-crosshair'
         : 'cursor-default';
 
@@ -739,7 +876,10 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     <div
       ref={containerRef}
       onContextMenu={(e) => {
-        if (isZoneTool) e.preventDefault();
+        if (isZoneTool || isDimensionTool) {
+          e.preventDefault();
+          if (isDimensionTool && dimDraftStart) setDimDraftStart(null);
+        }
       }}
       onDragOver={(e) => {
         e.preventDefault();
@@ -748,6 +888,15 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       onDrop={handleDrop}
       className={`flex-1 relative bg-slate-50 rounded-lg border-2 border-slate-400/80 shadow-inner overflow-hidden ${cursorClass}`}
     >
+      {/* Maßlinien-Werkzeug Banner */}
+      {isDimensionTool && (
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 bg-sky-700 text-white px-4 py-1.5 rounded-full shadow-lg text-xs font-medium pointer-events-none">
+          {!dimDraftStart
+            ? 'Maßlinie: STARTPUNKT anklicken (rastet an Kanten/Ecken ein) · Esc = Beenden'
+            : 'Maßlinie: ENDPUNKT anklicken · Shift = waagerecht/senkrecht · Rechtsklick = Abbruch'}
+        </div>
+      )}
+
       {/* Zonen-Werkzeug Banner */}
       {isZoneTool && (
         <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 bg-rose-700 text-white px-4 py-1.5 rounded-full shadow-lg text-xs font-medium pointer-events-none flex items-center gap-2">
@@ -892,8 +1041,8 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
           })}
         </KonvaLayer>
 
-        {/* Ebene 3: Platzierte Betriebsmittel (im Zonen-Modus nicht klickbar, damit man sauber durchmalen kann) */}
-        <KonvaLayer listening={!isZoneTool}>
+        {/* Ebene 3: Platzierte Betriebsmittel (im Zonen-/Maßlinien-Modus nicht klickbar) */}
+        <KonvaLayer listening={!isZoneTool && !isDimensionTool}>
           {visibleItems.map((item) => {
             const tpl = resolveTemplate(item.templateId);
             if (!tpl) return null;
@@ -1079,8 +1228,8 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
           })}
         </KonvaLayer>
 
-        {/* Ebene 4: Zonen-Labels, Arbeitsplatz-Beschriftungen (reiner Text ohne Kästchen) & Gruppen-Dreh-Griff */}
-        <KonvaLayer listening={!isZoneTool}>
+        {/* Ebene 4: Zonen-Labels, Arbeitsplatz-Beschriftungen, Maßlinien & Gruppen-Dreh-Griff */}
+        <KonvaLayer listening={!isZoneTool && !isDimensionTool}>
           {/* Zonen-Schwerpunkt-Beschriftungen (reiner Text mit feinem weißem Halo + m²) */}
           {zonesVisible &&
             project.zones.definitions.map((z) => {
@@ -1198,6 +1347,50 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                   fillAfterStrokeEnabled={true}
                 />
               </Group>
+            );
+          })}
+
+          {/* Maßlinien für Handwerker */}
+          {visibleDimensions.map((dim) => {
+            const locked = isLayerEffectivelyLocked(dim.layerId, project.layers);
+            return (
+              <DimensionLineShape
+                key={dim.id}
+                x1={dim.x1}
+                y1={dim.y1}
+                x2={dim.x2}
+                y2={dim.y2}
+                label={dim.label}
+                scale={scale}
+                selected={dim.id === selectedDimensionId}
+                locked={locked}
+                onSelect={() => {
+                  if (activeTool === 'select') selectDimension(dim.id);
+                }}
+                onEndpointDragStart={() => pushHistorySnapshot()}
+                onEndpointDragMove={(which, rawX, rawY, shiftKey) => {
+                  const anchor =
+                    which === 'start'
+                      ? { x: dim.x2, y: dim.y2 }
+                      : { x: dim.x1, y: dim.y1 };
+                  const snapped = snapPointForDimension(rawX, rawY, anchor, shiftKey);
+                  updateDimension(
+                    dim.id,
+                    which === 'start'
+                      ? { x1: snapped.x, y1: snapped.y }
+                      : { x2: snapped.x, y2: snapped.y },
+                    false,
+                  );
+                  return { x: snapped.x, y: snapped.y };
+                }}
+                onEndpointDragEnd={(which, x, y) => {
+                  updateDimension(
+                    dim.id,
+                    which === 'start' ? { x1: x, y1: y } : { x2: x, y2: y },
+                    false,
+                  );
+                }}
+              />
             );
           })}
 
@@ -1352,6 +1545,30 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
               strokeWidth={2 / scale}
             />
           ))}
+
+          {/* Live-Vorschau beim Zeichnen einer Maßlinie */}
+          {isDimensionTool && dimHoverSnap && (
+            <>
+              {dimDraftStart && (
+                <DimensionLineShape
+                  x1={dimDraftStart.x}
+                  y1={dimDraftStart.y}
+                  x2={dimHoverSnap.x}
+                  y2={dimHoverSnap.y}
+                  scale={scale}
+                  isPreview={true}
+                />
+              )}
+              <Circle
+                x={dimHoverSnap.x}
+                y={dimHoverSnap.y}
+                radius={(dimHoverSnap.snappedToObj ? 6 : 4) / scale}
+                fill={dimHoverSnap.snappedToObj ? '#10b981' : '#0284c7'}
+                stroke="#ffffff"
+                strokeWidth={1.8 / scale}
+              />
+            </>
+          )}
 
           {/* Live-Pinselvorschau für Zonen-Pinsel & Radiergummi */}
           {isZoneTool && cursorMm && !isSpaceDown && !isPanning && (

@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type {
   ActiveTool,
   CalibrationPoint,
+  DimensionLine,
   EquipmentTemplate,
   FloorPlanData,
   Layer,
@@ -109,6 +110,7 @@ interface LayoutState {
   // Selection & Layers
   activeLayerId: string;
   selectedItemIds: string[];
+  selectedDimensionId: string | null;
   /** Wenn gesetzt, bearbeitet der Nutzer gerade einzelne Objekte innerhalb dieser Gruppe */
   editingGroupId: string | null;
 
@@ -125,6 +127,7 @@ interface LayoutState {
 
   // View settings
   showClearance: boolean;
+  showDimensions: boolean;
   snapEnabled: boolean;
   gridSizeMm: number;
   displayUnit: DisplayUnit;
@@ -211,6 +214,13 @@ interface LayoutState {
   setZonesOpacity: (opacity: number) => void;
   toggleZonesVisible: () => void;
   setZoneCellSizeMm: (cellSizeMm: number) => void;
+
+  // Dimensions (Maßlinien für Handwerker)
+  selectDimension: (dimId: string | null) => void;
+  addDimension: (x1: number, y1: number, x2: number, y2: number, label?: string) => DimensionLine | null;
+  updateDimension: (dimId: string, patch: Partial<DimensionLine>, recordHistory?: boolean) => void;
+  deleteDimension: (dimId: string) => void;
+  toggleDimensionsVisible: () => void;
 
   // View & settings
   toggleClearance: () => void;
@@ -316,6 +326,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
 
     activeLayerId: findDefaultActiveLayerId(initialProject.layers),
     selectedItemIds: [],
+    selectedDimensionId: null,
     editingGroupId: null,
     clipboard: null,
 
@@ -326,6 +337,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     zoneBrushRadiusCells: 3,
 
     showClearance: true,
+    showDimensions: true,
     snapEnabled: true,
     gridSizeMm: 100,
     displayUnit: 'cm',
@@ -367,6 +379,10 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         workstations: (rawProject.workstations ?? []).map((ws) => ({
           ...ws,
           layerId: validLayerIds.has(ws.layerId) ? ws.layerId : fallbackLayerId,
+        })),
+        dimensions: (rawProject.dimensions ?? []).map((d) => ({
+          ...d,
+          layerId: validLayerIds.has(d.layerId) ? d.layerId : fallbackLayerId,
         })),
         zones: {
           cellSizeMm: rawProject.zones?.cellSizeMm ?? 200,
@@ -475,6 +491,10 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         workstations: (incoming.workstations ?? []).map((ws) => ({
           ...ws,
           layerId: validLayerIds.has(ws.layerId) ? ws.layerId : fallbackLayerId,
+        })),
+        dimensions: (incoming.dimensions ?? []).map((d) => ({
+          ...d,
+          layerId: validLayerIds.has(d.layerId) ? d.layerId : fallbackLayerId,
         })),
         zones: {
           cellSizeMm: incoming.zones?.cellSizeMm ?? 200,
@@ -750,9 +770,10 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         };
       });
 
-      // Items & Arbeitsplätze im Teilbaum 1:1 klonen
+      // Items, Arbeitsplätze & Maßlinien im Teilbaum 1:1 klonen
       const sourceItems = state.project.items.filter((it) => subtreeSet.has(it.layerId));
       const sourceGroups = state.project.workstations.filter((ws) => subtreeSet.has(ws.layerId));
+      const sourceDims = state.project.dimensions.filter((d) => subtreeSet.has(d.layerId));
 
       const itemIdMap = new Map<string, string>();
       const groupIdMap = new Map<string, string>();
@@ -779,9 +800,14 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         labelOffset: { ...g.labelOffset },
       }));
 
+      const clonedDims: DimensionLine[] = sourceDims.map((d) => ({
+        ...d,
+        id: makeId('dim'),
+        layerId: layerIdMap.get(d.layerId)!,
+      }));
+
       commitProject((prev) => ({
         ...prev,
-        // Bei Top-Level-Variante: alte Variante ausblenden, damit die neue Kopie sofort sauber sichtbar ist!
         layers: [
           ...prev.layers.map((l) =>
             isTopLevelVariant && l.id === layerId ? { ...l, visible: false } : l,
@@ -790,6 +816,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         ],
         items: [...prev.items, ...clonedItems],
         workstations: [...prev.workstations, ...clonedGroups],
+        dimensions: [...prev.dimensions, ...clonedDims],
       }));
 
       // Aktivieren: erste Kind-Ebene der neuen Kopie oder die Kopie selbst
@@ -828,6 +855,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         layers: finalLayers,
         items: prev.items.filter((it) => !subtreeIds.has(it.layerId)),
         workstations: prev.workstations.filter((ws) => !subtreeIds.has(ws.layerId)),
+        dimensions: prev.dimensions.filter((d) => !subtreeIds.has(d.layerId)),
       }));
 
       set({
@@ -897,7 +925,10 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     // --- Auswahl & Arbeitsplätze ---
     selectItems: (itemIds) => {
       const unique = Array.from(new Set(itemIds));
-      set({ selectedItemIds: unique });
+      set({
+        selectedItemIds: unique,
+        selectedDimensionId: unique.length > 0 ? null : get().selectedDimensionId,
+      });
     },
 
     selectItemWithGroupExpansion: (itemId, additive = false) => {
@@ -929,7 +960,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
           state.editingGroupId && item.groupId === state.editingGroupId
             ? state.editingGroupId
             : null;
-        set({ selectedItemIds: targetIds, editingGroupId: nextEditing });
+        set({ selectedItemIds: targetIds, selectedDimensionId: null, editingGroupId: nextEditing });
       }
     },
 
@@ -1484,6 +1515,71 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         },
       }));
     },
+
+    // --- Bemaßung (Maßlinien für Handwerker) ---
+    selectDimension: (dimId) => {
+      set({
+        selectedDimensionId: dimId,
+        selectedItemIds: dimId ? [] : get().selectedItemIds,
+        editingGroupId: dimId ? null : get().editingGroupId,
+      });
+    },
+
+    addDimension: (x1, y1, x2, y2, label) => {
+      const state = get();
+      if (Math.hypot(x2 - x1, y2 - y1) < 10) return null;
+
+      let targetLayerId = state.activeLayerId;
+      if (
+        !state.project.layers.some((l) => l.id === targetLayerId && l.type !== 'floorplan') ||
+        isLayerEffectivelyLocked(targetLayerId, state.project.layers)
+      ) {
+        const unlocked = state.project.layers.find(
+          (l) => l.type !== 'floorplan' && !isLayerEffectivelyLocked(l.id, state.project.layers),
+        );
+        if (!unlocked) return null;
+        targetLayerId = unlocked.id;
+      }
+
+      const newDim: DimensionLine = {
+        id: makeId('dim'),
+        layerId: targetLayerId,
+        x1: Math.round(x1),
+        y1: Math.round(y1),
+        x2: Math.round(x2),
+        y2: Math.round(y2),
+        label: label?.trim() || undefined,
+      };
+
+      commitProject((prev) => ({
+        ...prev,
+        dimensions: [...prev.dimensions, newDim],
+      }));
+      set({ selectedDimensionId: newDim.id, selectedItemIds: [], showDimensions: true });
+      return newDim;
+    },
+
+    updateDimension: (dimId, patch, recordHistory = true) => {
+      commitProject(
+        (prev) => ({
+          ...prev,
+          dimensions: prev.dimensions.map((d) => (d.id === dimId ? { ...d, ...patch } : d)),
+        }),
+        recordHistory,
+      );
+    },
+
+    deleteDimension: (dimId) => {
+      commitProject((prev) => ({
+        ...prev,
+        dimensions: prev.dimensions.filter((d) => d.id !== dimId),
+      }));
+      if (get().selectedDimensionId === dimId) {
+        set({ selectedDimensionId: null });
+      }
+    },
+
+    toggleDimensionsVisible: () => set((s) => ({ showDimensions: !s.showDimensions })),
 
     toggleClearance: () => set((s) => ({ showClearance: !s.showClearance })),
     toggleSnap: () => set((s) => ({ snapEnabled: !s.snapEnabled })),

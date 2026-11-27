@@ -19,6 +19,8 @@ export const App: React.FC = () => {
   const copySelection = useLayoutStore((s) => s.copySelection);
   const pasteClipboard = useLayoutStore((s) => s.pasteClipboard);
   const deleteSelectedItems = useLayoutStore((s) => s.deleteSelectedItems);
+  const deleteDimension = useLayoutStore((s) => s.deleteDimension);
+  const selectDimension = useLayoutStore((s) => s.selectDimension);
   const groupSelectedItems = useLayoutStore((s) => s.groupSelectedItems);
   const ungroupSelected = useLayoutStore((s) => s.ungroupSelected);
   const undo = useLayoutStore((s) => s.undo);
@@ -49,6 +51,7 @@ export const App: React.FC = () => {
         } else {
           setActiveTool('select');
           selectItems([]);
+          selectDimension(null);
         }
         return;
       }
@@ -99,7 +102,12 @@ export const App: React.FC = () => {
 
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
-        deleteSelectedItems();
+        const dimId = useLayoutStore.getState().selectedDimensionId;
+        if (dimId) {
+          deleteDimension(dimId);
+        } else {
+          deleteSelectedItems();
+        }
       }
     };
 
@@ -107,6 +115,7 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     copySelection,
+    deleteDimension,
     deleteSelectedItems,
     duplicateSelection,
     exitGroupEdit,
@@ -114,6 +123,7 @@ export const App: React.FC = () => {
     pasteClipboard,
     redo,
     rotateSelectionBy,
+    selectDimension,
     selectItems,
     setActiveTool,
     undo,
