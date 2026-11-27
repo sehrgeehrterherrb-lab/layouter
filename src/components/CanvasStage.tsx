@@ -14,6 +14,7 @@ import {
 import type Konva from 'konva';
 import { useLayoutStore } from '../store/useLayoutStore';
 import {
+  getFreeShapeMetrics,
   getItemEffectiveParts,
   getPartsBounds,
   getPolygonTransformedPoints,
@@ -105,6 +106,15 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     snappedToObj: boolean;
   } | null>(null);
 
+  // Direktes Rechteck / Kreis im Aufziehen
+  const [shapeDraft, setShapeDraft] = useState<{
+    kind: 'rect' | 'circle';
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+  } | null>(null);
+
   // Druckausschnitt aufziehen (export-area Tool)
   const [cropDraft, setCropDraft] = useState<MarqueeRect | null>(null);
 
@@ -137,6 +147,8 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   const updateDimension = useLayoutStore((s) => s.updateDimension);
   const updateAnnotation = useLayoutStore((s) => s.updateAnnotation);
   const addPolygon = useLayoutStore((s) => s.addPolygon);
+  const addFreeRectOrCircle = useLayoutStore((s) => s.addFreeRectOrCircle);
+  const updatePolygon = useLayoutStore((s) => s.updatePolygon);
   const movePolygonBy = useLayoutStore((s) => s.movePolygonBy);
   const updatePolygonVertex = useLayoutStore((s) => s.updatePolygonVertex);
   const insertPolygonVertex = useLayoutStore((s) => s.insertPolygonVertex);
@@ -164,10 +176,11 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   const isZoneTool = activeTool === 'zone-paint' || activeTool === 'zone-erase';
   const isDimensionTool = activeTool === 'dimension';
   const isPolygonTool = activeTool === 'polygon';
+  const isShapeDrawTool = activeTool === 'shape-rect' || activeTool === 'shape-circle';
   const isExportCropTool = activeTool === 'export-area';
   const zonesOpacity = project.zones.opacity ?? 0.38;
 
-  // Entwurf zurücksetzen wenn Maßlinien- oder Polygon-Werkzeug verlassen wird
+  // Entwurf zurücksetzen wenn Maßlinien- oder Formen-Werkzeug verlassen wird
   useEffect(() => {
     if (!isDimensionTool) {
       setDimDraftStart(null);
@@ -177,7 +190,10 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       setPolyDraftPoints([]);
       setPolyHoverPt(null);
     }
-  }, [isDimensionTool, isPolygonTool]);
+    if (!isShapeDrawTool) {
+      setShapeDraft(null);
+    }
+  }, [isDimensionTool, isPolygonTool, isShapeDrawTool]);
 
   // Tastatursteuerung während des Polygon-Zeichnens (Enter = Abschließen, Backspace = Punkt zurück)
   useEffect(() => {
@@ -341,11 +357,10 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         }
       }
 
-      // Auch an Eckpunkten sichtbarer freier Polygone einrasten
+      // Auch an Eckpunkten sichtbarer freier Formen (Rechtecke, Kreise, Polygone) einrasten
       for (const poly of visiblePolygons) {
-        for (let i = 0; i < poly.points.length; i += 2) {
-          const wx = poly.points[i];
-          const wy = poly.points[i + 1];
+        const m = getFreeShapeMetrics(poly);
+        for (const [wx, wy] of m.snapPoints) {
           const d = Math.hypot(wx - x, wy - y);
           if (d < bestDist) {
             bestDist = d;
@@ -581,6 +596,19 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       return;
     }
 
+    // Direktes Rechteck / Kreis aufziehen
+    if (isShapeDrawTool && e.evt.button === 0) {
+      const snapped = snapPointForDimension(xMm, yMm, null, false);
+      setShapeDraft({
+        kind: activeTool === 'shape-circle' ? 'circle' : 'rect',
+        x1: snapped.x,
+        y1: snapped.y,
+        x2: snapped.x,
+        y2: snapped.y,
+      });
+      return;
+    }
+
     // Direktes Polygon-Zeichenwerkzeug (Punkte direkt auf dem Plan klicken)
     if (isPolygonTool && e.evt.button === 0) {
       const nPts = polyDraftPoints.length;
@@ -691,6 +719,21 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
           return;
         }
 
+        if (shapeDraft) {
+          const snapped = snapPointForDimension(xMm, yMm, null, false);
+          let nx = snapped.x;
+          let ny = snapped.y;
+          if (e.evt.shiftKey) {
+            const dx = nx - shapeDraft.x1;
+            const dy = ny - shapeDraft.y1;
+            const side = Math.max(Math.abs(dx), Math.abs(dy));
+            nx = shapeDraft.x1 + (dx >= 0 ? side : -side);
+            ny = shapeDraft.y1 + (dy >= 0 ? side : -side);
+          }
+          setShapeDraft((prev) => (prev ? { ...prev, x2: nx, y2: ny } : null));
+          return;
+        }
+
         if (isDimensionTool) {
           const snapped = snapPointForDimension(xMm, yMm, dimDraftStart, e.evt.shiftKey);
           setDimHoverSnap(snapped);
@@ -726,6 +769,30 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   };
 
   const handleStageMouseUp = () => {
+    if (shapeDraft) {
+      const minX = Math.min(shapeDraft.x1, shapeDraft.x2);
+      const maxX = Math.max(shapeDraft.x1, shapeDraft.x2);
+      const minY = Math.min(shapeDraft.y1, shapeDraft.y2);
+      const maxY = Math.max(shapeDraft.y1, shapeDraft.y2);
+      const w = maxX - minX;
+      const h = maxY - minY;
+      const kind = shapeDraft.kind;
+      setShapeDraft(null);
+      if (w >= 50 && h >= 50) {
+        addFreeRectOrCircle(kind, minX + w / 2, minY + h / 2, w, h);
+      } else {
+        // Ein einzelner Klick ohne Ziehen legt eine handliche 2 m × 1 m bzw. 1,5 m Standardform an
+        addFreeRectOrCircle(
+          kind,
+          shapeDraft.x1,
+          shapeDraft.y1,
+          kind === 'circle' ? 1500 : 2000,
+          kind === 'circle' ? 1500 : 1000,
+        );
+      }
+      return;
+    }
+
     if (cropDraft) {
       const minX = Math.min(cropDraft.x1, cropDraft.x2);
       const maxX = Math.max(cropDraft.x1, cropDraft.x2);
@@ -900,11 +967,12 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         }
       }
 
-      // Auch an Kanten von sichtbaren freien Polygonen ausrichten
+      // Auch an Kanten von sichtbaren freien Formen (Rechtecke, Kreise, Polygone) ausrichten
       for (const poly of visiblePolygons) {
-        for (let i = 0; i < poly.points.length; i += 2) {
-          targetXs.push(poly.points[i]);
-          targetYs.push(poly.points[i + 1]);
+        const m = getFreeShapeMetrics(poly);
+        for (const [wx, wy] of m.snapPoints) {
+          targetXs.push(wx);
+          targetYs.push(wy);
         }
       }
 
@@ -1105,6 +1173,17 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     ? project.zones.definitions.find((z) => z.id === activeZoneId)
     : null;
 
+  const getPointerWorldMm = useCallback(() => {
+    const stage = stageRef.current;
+    if (!stage) return null;
+    const pointer = stage.getPointerPosition();
+    if (!pointer) return null;
+    return {
+      x: (pointer.x - stagePos.x) / scale,
+      y: (pointer.y - stagePos.y) / scale,
+    };
+  }, [scale, stagePos.x, stagePos.y]);
+
   const cursorClass = isPanning
     ? 'cursor-grabbing'
     : isSpaceDown || isPanTool
@@ -1113,6 +1192,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
           isZoneTool ||
           isDimensionTool ||
           isPolygonTool ||
+          isShapeDrawTool ||
           isExportCropTool
         ? 'cursor-crosshair'
         : 'cursor-default';
@@ -1121,12 +1201,13 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     <div
       ref={containerRef}
       onContextMenu={(e) => {
-        if (isZoneTool || isDimensionTool || isPolygonTool || isExportCropTool) {
+        if (isZoneTool || isDimensionTool || isPolygonTool || isShapeDrawTool || isExportCropTool) {
           e.preventDefault();
           if (isDimensionTool && dimDraftStart) setDimDraftStart(null);
           if (isPolygonTool && polyDraftPoints.length >= 2) {
             setPolyDraftPoints((prev) => prev.slice(0, -2));
           }
+          if (isShapeDrawTool) setShapeDraft(null);
           if (isExportCropTool) setCropDraft(null);
         }
       }}
@@ -1141,6 +1222,15 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       {isExportCropTool && (
         <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 bg-emerald-700 text-white px-4 py-1.5 rounded-full shadow-lg text-xs font-medium pointer-events-none">
           Druckausschnitt auf dem Plan aufziehen (z. B. gewünschte Halle) · Loslassen öffnet Export · Esc = Abbruch
+        </div>
+      )}
+
+      {/* Rechteck-/Kreis-Zeichenwerkzeug Banner */}
+      {isShapeDrawTool && (
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 bg-emerald-700 text-white px-4 py-1.5 rounded-full shadow-lg text-xs font-medium pointer-events-none">
+          {activeTool === 'shape-circle'
+            ? 'Kreis / Ellipse zeichnen: Auf dem Plan aufziehen (Shift = perfekter Kreis) · Esc = Beenden'
+            : 'Rechteck zeichnen: Auf dem Plan aufziehen (Shift = Quadrat) · Maße danach exakt im Inspektor änderbar · Esc = Beenden'}
         </div>
       )}
 
@@ -1329,9 +1419,16 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
           })}
         </KonvaLayer>
 
-        {/* Ebene 2: Grundriss-Polygone & Arbeitsplatz-Umrandungen (hinter den Objekten) */}
+        {/* Ebene 2: Grundriss-Formen & Arbeitsplatz-Umrandungen (hinter den Objekten) */}
         <KonvaLayer
-          listening={!isPanTool && !isZoneTool && !isDimensionTool && !isPolygonTool && !isExportCropTool}
+          listening={
+            !isPanTool &&
+            !isZoneTool &&
+            !isDimensionTool &&
+            !isPolygonTool &&
+            !isShapeDrawTool &&
+            !isExportCropTool
+          }
         >
           {floorplanPolygons.map((poly) => {
             const locked = isLayerEffectivelyLocked(poly.layerId, project.layers);
@@ -1349,6 +1446,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                   if (activeTool === 'select') selectPolygon(poly.id);
                 }}
                 onMoveEnd={(dx, dy) => movePolygonBy(poly.id, dx, dy, true)}
+                onUpdateRectOrCircle={(patch, rec) => updatePolygon(poly.id, patch, rec)}
                 onVertexDragStart={() => pushHistorySnapshot()}
                 onVertexDragMove={(vIdx, rawX, rawY, shiftKey) => {
                   const prevIdx =
@@ -1364,6 +1462,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                 onVertexDragEnd={(vIdx, x, y) => updatePolygonVertex(poly.id, vIdx, x, y, false)}
                 onInsertVertex={(afterIdx, x, y) => insertPolygonVertex(poly.id, afterIdx, x, y)}
                 onRemoveVertex={(vIdx) => removePolygonVertex(poly.id, vIdx)}
+                getPointerWorldMm={getPointerWorldMm}
               />
             );
           })}
@@ -1397,7 +1496,14 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
 
         {/* Ebene 3: Platzierte Betriebsmittel & Bauelemente */}
         <KonvaLayer
-          listening={!isPanTool && !isZoneTool && !isDimensionTool && !isPolygonTool && !isExportCropTool}
+          listening={
+            !isPanTool &&
+            !isZoneTool &&
+            !isDimensionTool &&
+            !isPolygonTool &&
+            !isShapeDrawTool &&
+            !isExportCropTool
+          }
         >
           {visibleItems.map((item) => {
             const tpl = resolveTemplate(item.templateId);
@@ -1688,9 +1794,16 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
           })}
         </KonvaLayer>
 
-        {/* Ebene 4: Freie Polygone (Fluchtwege/Sonderformen), Zonen-Labels, AP-Beschriftungen, Maßlinien & Texte */}
+        {/* Ebene 4: Freie Formen (Fluchtwege/Sonderformen), Zonen-Labels, AP-Beschriftungen, Maßlinien & Texte */}
         <KonvaLayer
-          listening={!isPanTool && !isZoneTool && !isDimensionTool && !isPolygonTool && !isExportCropTool}
+          listening={
+            !isPanTool &&
+            !isZoneTool &&
+            !isDimensionTool &&
+            !isPolygonTool &&
+            !isShapeDrawTool &&
+            !isExportCropTool
+          }
         >
           {foregroundPolygons.map((poly) => {
             const locked = isLayerEffectivelyLocked(poly.layerId, project.layers);
@@ -1708,6 +1821,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                   if (activeTool === 'select') selectPolygon(poly.id);
                 }}
                 onMoveEnd={(dx, dy) => movePolygonBy(poly.id, dx, dy, true)}
+                onUpdateRectOrCircle={(patch, rec) => updatePolygon(poly.id, patch, rec)}
                 onVertexDragStart={() => pushHistorySnapshot()}
                 onVertexDragMove={(vIdx, rawX, rawY, shiftKey) => {
                   const prevIdx =
@@ -1723,6 +1837,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                 onVertexDragEnd={(vIdx, x, y) => updatePolygonVertex(poly.id, vIdx, x, y, false)}
                 onInsertVertex={(afterIdx, x, y) => insertPolygonVertex(poly.id, afterIdx, x, y)}
                 onRemoveVertex={(vIdx) => removePolygonVertex(poly.id, vIdx)}
+                getPointerWorldMm={getPointerWorldMm}
               />
             );
           })}
@@ -2094,6 +2209,58 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                     align="center"
                     text={label}
                     fontSize={14 / scale}
+                    fontStyle="bold"
+                    fontFamily="ui-monospace, monospace"
+                    fill="#065f46"
+                    stroke="#ffffff"
+                    strokeWidth={3.5 / scale}
+                    fillAfterStrokeEnabled={true}
+                  />
+                )}
+              </Group>
+            );
+          })()}
+
+          {/* Live-Vorschau beim Aufziehen eines freien Rechtecks oder Kreises */}
+          {shapeDraft && (() => {
+            const rx = Math.min(shapeDraft.x1, shapeDraft.x2);
+            const ry = Math.min(shapeDraft.y1, shapeDraft.y2);
+            const rw = Math.abs(shapeDraft.x2 - shapeDraft.x1);
+            const rh = Math.abs(shapeDraft.y2 - shapeDraft.y1);
+            const label = `${formatSmartMm(rw)} × ${formatSmartMm(rh)}`;
+            return (
+              <Group>
+                {shapeDraft.kind === 'circle' ? (
+                  <Ellipse
+                    x={rx + rw / 2}
+                    y={ry + rh / 2}
+                    radiusX={Math.max(10, rw / 2)}
+                    radiusY={Math.max(10, rh / 2)}
+                    fill="rgba(16, 185, 129, 0.16)"
+                    stroke="#059669"
+                    strokeWidth={2 / scale}
+                    dash={[6 / scale, 4 / scale]}
+                  />
+                ) : (
+                  <Rect
+                    x={rx}
+                    y={ry}
+                    width={rw}
+                    height={rh}
+                    fill="rgba(16, 185, 129, 0.16)"
+                    stroke="#059669"
+                    strokeWidth={2 / scale}
+                    dash={[6 / scale, 4 / scale]}
+                  />
+                )}
+                {(rw > 80 || rh > 80) && (
+                  <Text
+                    x={rx + rw / 2 - 70 / scale}
+                    y={ry + rh / 2 - 8 / scale}
+                    width={140 / scale}
+                    align="center"
+                    text={label}
+                    fontSize={12.5 / scale}
                     fontStyle="bold"
                     fontFamily="ui-monospace, monospace"
                     fill="#065f46"

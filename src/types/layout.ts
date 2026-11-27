@@ -107,16 +107,27 @@ export interface PlacedItem {
 }
 
 export type PolygonPreset = 'escape' | 'shape' | 'wall';
+export type FreeShapeKind = 'polygon' | 'rect' | 'circle';
 
 /**
- * Frei auf dem Haupt-Canvas gezeichnetes Polygon / Linienzug (in allen Ebenen verfügbar,
- * z. B. für Fluchtwege, Sperrflächen, Sondermöbel oder schräge Raumkonturen).
+ * Frei auf dem Haupt-Canvas gezeichnete Form (Rechteck, Kreis/Ellipse oder Polygon),
+ * in allen Ebenen verfügbar (z. B. für Fluchtwege, Sperrflächen, Sondermöbel oder Wände).
  */
 export interface FreePolygon {
   id: string;
   layerId: string;
-  /** Absolute Welt-Koordinaten in mm: [x0, y0, x1, y1, ...] */
+  /** Formtyp: 'polygon' (Standard/abwärtskompatibel), 'rect' oder 'circle' */
+  kind?: FreeShapeKind;
+  /** Bei 'polygon': Absolute Welt-Koordinaten in mm: [x0, y0, x1, y1, ...] */
   points: number[];
+  /** Bei 'rect' / 'circle': Mittelpunkt in mm */
+  x?: number;
+  y?: number;
+  /** Bei 'rect' / 'circle': Breite & Höhe in mm */
+  width?: number;
+  height?: number;
+  /** Bei 'rect' / 'circle': Drehung in Grad (0..360) */
+  rotation?: number;
   closed: boolean;
   /** null = transparent (nur Umriss) */
   fill: string | null;
@@ -243,6 +254,8 @@ export type ActiveTool =
   | 'zone-erase'
   | 'dimension'
   | 'polygon'
+  | 'shape-rect'
+  | 'shape-circle'
   | 'annotation-text'
   | 'annotation-callout'
   | 'export-area';

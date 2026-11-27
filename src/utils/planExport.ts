@@ -6,7 +6,7 @@ import type {
   Project,
 } from '../types/layout';
 import {
-  getFreePolygonMetrics,
+  getFreeShapeMetrics,
   getItemEffectiveParts,
   getPartsBounds,
   getPolygonTransformedPoints,
@@ -148,12 +148,11 @@ export function computeAutoContentBoundsMm(
     expand(b.minX, b.minY, b.maxX, b.maxY);
   }
 
-  // Sichtbare freie Polygone
+  // Sichtbare freie Formen (Rechtecke, Kreise & Polygone)
   for (const poly of project.polygons ?? []) {
     if (!isLayerEffectivelyVisible(poly.layerId, project.layers)) continue;
-    for (let i = 0; i < poly.points.length; i += 2) {
-      expand(poly.points[i], poly.points[i + 1], poly.points[i], poly.points[i + 1]);
-    }
+    const m = getFreeShapeMetrics(poly);
+    expand(m.minX, m.minY, m.maxX, m.maxY);
   }
 
   // Sichtbare Zonen (rein über Ebenen-Sichtbarkeit!)
@@ -506,11 +505,83 @@ export function renderPlanViewportToCanvas(
   const layerZOrder = getLayerZOrderMap(project.layers);
 
   const drawFreePolygon = (poly: FreePolygon) => {
+    const kind = poly.kind ?? 'polygon';
+    const layerOp = getLayerEffectiveOpacity(poly.layerId, project.layers);
+    const strokePx = Math.max(1.2, poly.strokeWidthMm * pxPerMm);
+
+    if (kind === 'rect' || kind === 'circle') {
+      const cx = poly.x ?? 0;
+      const cy = poly.y ?? 0;
+      const w = Math.max(10, poly.width ?? 1000);
+      const h = Math.max(10, poly.height ?? 1000);
+      const rot = poly.rotation ?? 0;
+      const wPx = w * pxPerMm;
+      const hPx = h * pxPerMm;
+
+      ctx.save();
+      ctx.translate(toX(cx), toY(cy));
+      if (rot) ctx.rotate((rot * Math.PI) / 180);
+
+      ctx.beginPath();
+      if (kind === 'circle') {
+        ctx.ellipse(0, 0, Math.max(0.5, wPx / 2), Math.max(0.5, hPx / 2), 0, 0, Math.PI * 2);
+      } else {
+        ctx.rect(-wPx / 2, -hPx / 2, wPx, hPx);
+      }
+
+      if (poly.fill) {
+        ctx.globalAlpha = poly.fillOpacity * layerOp;
+        ctx.fillStyle = poly.fill;
+        ctx.fill();
+      }
+
+      if (poly.hatched) {
+        ctx.save();
+        ctx.clip();
+        const stepPx = Math.max(6, 250 * pxPerMm);
+        const span = wPx + hPx;
+        ctx.beginPath();
+        for (let d = -span; d <= span; d += stepPx) {
+          ctx.moveTo(-wPx / 2 + d, -hPx / 2);
+          ctx.lineTo(-wPx / 2 + d - hPx, hPx / 2);
+        }
+        ctx.strokeStyle = poly.stroke;
+        ctx.globalAlpha = 0.32 * layerOp;
+        ctx.lineWidth = Math.max(1, uiUnit * 1.1);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      ctx.globalAlpha = layerOp;
+      ctx.strokeStyle = poly.stroke;
+      ctx.lineWidth = strokePx;
+      ctx.lineJoin = 'round';
+      if (poly.dashed) {
+        ctx.setLineDash([Math.max(5, uiUnit * 6), Math.max(3, uiUnit * 4)]);
+      }
+      ctx.stroke();
+
+      if (poly.label && poly.label.trim()) {
+        if (rot) ctx.rotate((-rot * Math.PI) / 180);
+        ctx.setLineDash([]);
+        const fontSize = Math.max(9, uiUnit * 12);
+        ctx.font = `700 ${fontSize}px "Segoe UI", Roboto, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = Math.max(2, uiUnit * 2.8);
+        ctx.strokeStyle = '#ffffff';
+        ctx.strokeText(poly.label, 0, 0);
+        ctx.fillStyle = poly.labelColor || poly.stroke;
+        ctx.fillText(poly.label, 0, 0);
+      }
+      ctx.restore();
+      return;
+    }
+
     const pts = poly.points;
     if (pts.length < 4) return;
-    const layerOp = getLayerEffectiveOpacity(poly.layerId, project.layers);
-    const m = getFreePolygonMetrics(pts, poly.closed);
-    const strokePx = Math.max(1.2, poly.strokeWidthMm * pxPerMm);
+    const m = getFreeShapeMetrics(poly);
 
     ctx.save();
     ctx.beginPath();

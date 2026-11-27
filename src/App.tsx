@@ -123,6 +123,7 @@ export const App: React.FC = () => {
   const deletePolygon = useLayoutStore((s) => s.deletePolygon);
   const selectPolygon = useLayoutStore((s) => s.selectPolygon);
   const duplicatePolygon = useLayoutStore((s) => s.duplicatePolygon);
+  const updatePolygon = useLayoutStore((s) => s.updatePolygon);
   const groupSelectedItems = useLayoutStore((s) => s.groupSelectedItems);
   const ungroupSelected = useLayoutStore((s) => s.ungroupSelected);
   const undo = useLayoutStore((s) => s.undo);
@@ -211,7 +212,16 @@ export const App: React.FC = () => {
 
       if (!mod && (e.key === 'r' || e.key === 'R')) {
         e.preventDefault();
-        rotateSelectionBy(e.shiftKey ? -90 : 90);
+        const delta = e.shiftKey ? -90 : 90;
+        const st = useLayoutStore.getState();
+        if (st.selectedPolygonId) {
+          const poly = (st.project.polygons ?? []).find((p) => p.id === st.selectedPolygonId);
+          if (poly && (poly.kind === 'rect' || poly.kind === 'circle')) {
+            updatePolygon(poly.id, { rotation: (poly.rotation ?? 0) + delta });
+            return;
+          }
+        }
+        rotateSelectionBy(delta);
         return;
       }
 
@@ -254,6 +264,7 @@ export const App: React.FC = () => {
     setActiveTool,
     undo,
     ungroupSelected,
+    updatePolygon,
   ]);
 
   const handleQuickPlace = (templateId: string) => {

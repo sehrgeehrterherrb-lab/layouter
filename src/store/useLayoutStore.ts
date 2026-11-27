@@ -252,10 +252,18 @@ interface LayoutState {
   updateAnnotation: (annId: string, patch: Partial<Annotation>, recordHistory?: boolean) => void;
   deleteAnnotation: (annId: string) => void;
 
-  // Free Polygons (direkt auf dem Haupt-Canvas in allen Ebenen)
+  // Free Shapes & Polygons (direkt auf dem Haupt-Canvas in allen Ebenen)
   setPolygonPreset: (preset: PolygonPreset) => void;
   selectPolygon: (polyId: string | null) => void;
   addPolygon: (points: number[], closed: boolean, preset?: PolygonPreset) => FreePolygon | null;
+  addFreeRectOrCircle: (
+    kind: 'rect' | 'circle',
+    cxMm: number,
+    cyMm: number,
+    widthMm: number,
+    heightMm: number,
+    preset?: PolygonPreset,
+  ) => FreePolygon | null;
   updatePolygon: (polyId: string, patch: Partial<FreePolygon>, recordHistory?: boolean) => void;
   movePolygonBy: (polyId: string, dxMm: number, dyMm: number, recordHistory?: boolean) => void;
   updatePolygonVertex: (
@@ -2016,48 +2024,47 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       }
 
       const stylePreset = preset ?? state.polygonPreset;
-      let fill: string | null = '#ef4444';
-      let fillOpacity = 0.22;
-      let stroke = '#dc2626';
-      let strokeWidthMm = 45;
-      let dashed = true;
-      let hatched = true;
-      let label: string | undefined = 'Fluchtweg';
-      let labelColor = '#991b1b';
-
-      if (stylePreset === 'shape') {
-        fill = '#cbd5e1';
-        fillOpacity = 0.85;
-        stroke = '#334155';
-        strokeWidthMm = 35;
-        dashed = false;
-        hatched = false;
-        label = undefined;
-        labelColor = '#1e293b';
-      } else if (stylePreset === 'wall') {
-        fill = closed ? '#ffffff' : null;
-        fillOpacity = closed ? 0.75 : 0;
-        stroke = '#1e293b';
-        strokeWidthMm = 250;
-        dashed = false;
-        hatched = false;
-        label = undefined;
-        labelColor = '#334155';
-      }
+      const style =
+        stylePreset === 'shape'
+          ? {
+              fill: '#cbd5e1' as string | null,
+              fillOpacity: 0.85,
+              stroke: '#334155',
+              strokeWidthMm: 35,
+              dashed: false,
+              hatched: false,
+              label: undefined as string | undefined,
+              labelColor: '#1e293b',
+            }
+          : stylePreset === 'wall'
+            ? {
+                fill: (closed ? '#ffffff' : null) as string | null,
+                fillOpacity: closed ? 0.75 : 0,
+                stroke: '#1e293b',
+                strokeWidthMm: 250,
+                dashed: false,
+                hatched: false,
+                label: undefined as string | undefined,
+                labelColor: '#334155',
+              }
+            : {
+                fill: '#ef4444' as string | null,
+                fillOpacity: 0.22,
+                stroke: '#dc2626',
+                strokeWidthMm: 45,
+                dashed: true,
+                hatched: true,
+                label: 'Fluchtweg' as string | undefined,
+                labelColor: '#991b1b',
+              };
 
       const newPoly: FreePolygon = {
         id: makeId('poly'),
         layerId: targetLayerId,
+        kind: 'polygon',
         points: points.map((v) => Math.round(v)),
         closed,
-        fill,
-        fillOpacity,
-        stroke,
-        strokeWidthMm,
-        dashed,
-        hatched,
-        label,
-        labelColor,
+        ...style,
       };
 
       commitProject((prev) => ({
@@ -2074,11 +2081,99 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       return newPoly;
     },
 
+    addFreeRectOrCircle: (kind, cxMm, cyMm, widthMm, heightMm, preset) => {
+      const state = get();
+      let targetLayerId = state.activeLayerId;
+      if (
+        !state.project.layers.some((l) => l.id === targetLayerId) ||
+        isLayerEffectivelyLocked(targetLayerId, state.project.layers)
+      ) {
+        const unlocked = state.project.layers.find(
+          (l) => !isLayerEffectivelyLocked(l.id, state.project.layers),
+        );
+        if (!unlocked) return null;
+        targetLayerId = unlocked.id;
+      }
+
+      const stylePreset = preset ?? state.polygonPreset;
+      const style =
+        stylePreset === 'shape'
+          ? {
+              fill: '#cbd5e1' as string | null,
+              fillOpacity: 0.85,
+              stroke: '#334155',
+              strokeWidthMm: 35,
+              dashed: false,
+              hatched: false,
+              label: undefined as string | undefined,
+              labelColor: '#1e293b',
+            }
+          : stylePreset === 'wall'
+            ? {
+                fill: '#475569' as string | null,
+                fillOpacity: 0.92,
+                stroke: '#0f172a',
+                strokeWidthMm: 40,
+                dashed: false,
+                hatched: false,
+                label: undefined as string | undefined,
+                labelColor: '#334155',
+              }
+            : {
+                fill: '#ef4444' as string | null,
+                fillOpacity: 0.22,
+                stroke: '#dc2626',
+                strokeWidthMm: 45,
+                dashed: true,
+                hatched: true,
+                label: 'Fluchtweg' as string | undefined,
+                labelColor: '#991b1b',
+              };
+
+      const newShape: FreePolygon = {
+        id: makeId('shape'),
+        layerId: targetLayerId,
+        kind,
+        points: [],
+        x: Math.round(cxMm),
+        y: Math.round(cyMm),
+        width: Math.max(50, Math.round(widthMm)),
+        height: Math.max(50, Math.round(heightMm)),
+        rotation: 0,
+        closed: true,
+        ...style,
+      };
+
+      commitProject((prev) => ({
+        ...prev,
+        polygons: [...(prev.polygons ?? []), newShape],
+      }));
+      set({
+        selectedPolygonId: newShape.id,
+        selectedItemIds: [],
+        selectedDimensionId: null,
+        selectedAnnotationId: null,
+        activeTool: 'select',
+      });
+      return newShape;
+    },
+
     updatePolygon: (polyId, patch, recordHistory = true) => {
       commitProject(
         (prev) => ({
           ...prev,
-          polygons: (prev.polygons ?? []).map((p) => (p.id === polyId ? { ...p, ...patch } : p)),
+          polygons: (prev.polygons ?? []).map((p) =>
+            p.id === polyId
+              ? {
+                  ...p,
+                  ...patch,
+                  rotation:
+                    patch.rotation !== undefined
+                      ? normalizeAngleDeg(patch.rotation)
+                      : p.rotation,
+                }
+              : p,
+          ),
         }),
         recordHistory,
       );
@@ -2091,6 +2186,14 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
           ...prev,
           polygons: (prev.polygons ?? []).map((p) => {
             if (p.id !== polyId) return p;
+            const kind = p.kind ?? 'polygon';
+            if (kind === 'rect' || kind === 'circle') {
+              return {
+                ...p,
+                x: Math.round((p.x ?? 0) + dxMm),
+                y: Math.round((p.y ?? 0) + dyMm),
+              };
+            }
             const moved: number[] = [];
             for (let i = 0; i < p.points.length; i += 2) {
               moved.push(Math.round(p.points[i] + dxMm), Math.round(p.points[i + 1] + dyMm));
@@ -2151,15 +2254,21 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       const orig = (get().project.polygons ?? []).find((p) => p.id === polyId);
       if (!orig) return;
       const offset = 400;
-      const shifted: number[] = [];
-      for (let i = 0; i < orig.points.length; i += 2) {
-        shifted.push(orig.points[i] + offset, orig.points[i + 1] + offset);
-      }
-      const copy: FreePolygon = {
-        ...orig,
-        id: makeId('poly'),
-        points: shifted,
-      };
+      const kind = orig.kind ?? 'polygon';
+      const copy: FreePolygon =
+        kind === 'rect' || kind === 'circle'
+          ? {
+              ...orig,
+              id: makeId('shape'),
+              x: (orig.x ?? 0) + offset,
+              y: (orig.y ?? 0) + offset,
+              points: [],
+            }
+          : {
+              ...orig,
+              id: makeId('poly'),
+              points: orig.points.map((v) => v + offset),
+            };
       commitProject((prev) => ({
         ...prev,
         polygons: [...(prev.polygons ?? []), copy],

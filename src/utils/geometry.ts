@@ -1,4 +1,4 @@
-import type { EquipmentTemplate, PlacedItem, ShapePart } from '../types/layout';
+import type { EquipmentTemplate, FreePolygon, PlacedItem, ShapePart } from '../types/layout';
 
 export interface BoundsMm {
   minX: number;
@@ -349,4 +349,95 @@ export function getFreePolygonMetrics(points: number[], closed: boolean): {
     areaSqm: closed && n >= 3 ? Math.abs(area2) / 2_000_000 : 0,
     perimeterMm,
   };
+}
+
+/**
+ * Liefert einheitliche Metriken & Welt-Eckpunkte (für Bounds & Snapping) für Rechteck, Kreis oder Polygon.
+ */
+export function getFreeShapeMetrics(shape: FreePolygon): {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  centerX: number;
+  centerY: number;
+  areaSqm: number;
+  perimeterMm: number;
+  snapPoints: [number, number][];
+} {
+  const kind = shape.kind ?? 'polygon';
+  if (kind === 'rect' || kind === 'circle') {
+    const cx = shape.x ?? 0;
+    const cy = shape.y ?? 0;
+    const w = Math.max(10, shape.width ?? 1000);
+    const h = Math.max(10, shape.height ?? 1000);
+    const hw = w / 2;
+    const hh = h / 2;
+    const rad = ((shape.rotation ?? 0) * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+
+    const localPts: [number, number][] =
+      kind === 'circle'
+        ? [
+            [0, 0],
+            [hw, 0],
+            [-hw, 0],
+            [0, hh],
+            [0, -hh],
+          ]
+        : [
+            [-hw, -hh],
+            [hw, -hh],
+            [hw, hh],
+            [-hw, hh],
+            [0, -hh],
+            [0, hh],
+            [-hw, 0],
+            [hw, 0],
+          ];
+
+    const snapPoints: [number, number][] = localPts.map(([lx, ly]) => [
+      cx + lx * cos - ly * sin,
+      cy + lx * sin + ly * cos,
+    ]);
+
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const [wx, wy] of snapPoints) {
+      minX = Math.min(minX, wx);
+      maxX = Math.max(maxX, wx);
+      minY = Math.min(minY, wy);
+      maxY = Math.max(maxY, wy);
+    }
+
+    const areaSqm =
+      kind === 'circle' ? (Math.PI * hw * hh) / 1_000_000 : (w * h) / 1_000_000;
+    // Ramanujan-Näherung für Ellipsenumfang bzw. exakter Rechteckumfang
+    const perimeterMm =
+      kind === 'circle'
+        ? Math.PI * (3 * (hw + hh) - Math.sqrt((3 * hw + hh) * (hw + 3 * hh)))
+        : 2 * (w + h);
+
+    return {
+      minX,
+      minY,
+      maxX,
+      maxY,
+      centerX: cx,
+      centerY: cy,
+      areaSqm,
+      perimeterMm,
+      snapPoints,
+    };
+  }
+
+  const m = getFreePolygonMetrics(shape.points, shape.closed);
+  const snapPoints: [number, number][] = [];
+  for (let i = 0; i < shape.points.length; i += 2) {
+    snapPoints.push([shape.points[i], shape.points[i + 1]]);
+  }
+  return { ...m, snapPoints };
 }

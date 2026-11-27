@@ -1,7 +1,8 @@
 import React from 'react';
-import { Group, Line, Shape, Circle, Text } from 'react-konva';
+import { Group, Line, Rect, Ellipse, Shape, Circle, Text } from 'react-konva';
 import type { FreePolygon } from '../types/layout';
 import { getFreePolygonMetrics } from '../utils/geometry';
+import { normalizeAngleDeg } from '../utils/units';
 
 interface FreePolygonShapeProps {
   polygon: FreePolygon;
@@ -12,6 +13,10 @@ interface FreePolygonShapeProps {
   draggable: boolean;
   onSelect: () => void;
   onMoveEnd: (dxMm: number, dyMm: number) => void;
+  onUpdateRectOrCircle: (
+    patch: Partial<Pick<FreePolygon, 'x' | 'y' | 'width' | 'height' | 'rotation'>>,
+    recordHistory?: boolean,
+  ) => void;
   onVertexDragStart: () => void;
   onVertexDragMove: (
     vertexIndex: number,
@@ -22,6 +27,7 @@ interface FreePolygonShapeProps {
   onVertexDragEnd: (vertexIndex: number, x: number, y: number) => void;
   onInsertVertex: (afterIndex: number, x: number, y: number) => void;
   onRemoveVertex: (vertexIndex: number) => void;
+  getPointerWorldMm: () => { x: number; y: number } | null;
 }
 
 export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
@@ -33,19 +39,306 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
   draggable,
   onSelect,
   onMoveEnd,
+  onUpdateRectOrCircle,
   onVertexDragStart,
   onVertexDragMove,
   onVertexDragEnd,
   onInsertVertex,
   onRemoveVertex,
+  getPointerWorldMm,
 }) => {
+  const kind = polygon.kind ?? 'polygon';
+  const strokeWidth = Math.max(polygon.strokeWidthMm, (selected ? 2.5 : 1.5) / scale);
+  const dash = polygon.dashed ? [Math.max(120, 8 / scale), Math.max(80, 5 / scale)] : undefined;
+
+  // --- Fall 1: Rechteck oder Kreis / Ellipse direkt auf dem Haupt-Canvas ---
+  if (kind === 'rect' || kind === 'circle') {
+    const cx = polygon.x ?? 0;
+    const cy = polygon.y ?? 0;
+    const w = Math.max(50, polygon.width ?? 1000);
+    const h = Math.max(50, polygon.height ?? 1000);
+    const rot = polygon.rotation ?? 0;
+    const hw = w / 2;
+    const hh = h / 2;
+    const rotHandleDist = hh + 28 / scale;
+
+    return (
+      <Group
+        x={cx}
+        y={cy}
+        rotation={rot}
+        opacity={layerOpacity}
+        draggable={draggable && !locked}
+        onClick={(e) => {
+          e.cancelBubble = true;
+          onSelect();
+        }}
+        onTap={(e) => {
+          e.cancelBubble = true;
+          onSelect();
+        }}
+        onDragStart={(e) => {
+          e.cancelBubble = true;
+          if (!selected) onSelect();
+        }}
+        onDragEnd={(e) => {
+          e.cancelBubble = true;
+          const dx = Math.round(e.target.x() - cx);
+          const dy = Math.round(e.target.y() - cy);
+          if (dx !== 0 || dy !== 0) {
+            onMoveEnd(dx, dy);
+          }
+        }}
+      >
+        {/* Füllung */}
+        {polygon.fill && (
+          kind === 'circle' ? (
+            <Ellipse
+              x={0}
+              y={0}
+              radiusX={hw}
+              radiusY={hh}
+              fill={polygon.fill}
+              opacity={polygon.fillOpacity}
+            />
+          ) : (
+            <Rect
+              x={-hw}
+              y={-hh}
+              width={w}
+              height={h}
+              fill={polygon.fill}
+              opacity={polygon.fillOpacity}
+            />
+          )
+        )}
+
+        {/* Diagonale Schraffur (z. B. rechteckiger Fluchtweg oder runde Sperrzone) */}
+        {polygon.hatched && (
+          <Shape
+            listening={false}
+            sceneFunc={(ctx) => {
+              ctx.save();
+              ctx.beginPath();
+              if (kind === 'circle') {
+                ctx.ellipse(0, 0, hw, hh, 0, 0, Math.PI * 2);
+              } else {
+                ctx.rect(-hw, -hh, w, h);
+              }
+              ctx.clip();
+
+              const step = Math.max(250, 14 / scale);
+              const span = w + h;
+              ctx.beginPath();
+              for (let d = -span; d <= span; d += step) {
+                ctx.moveTo(-hw + d, -hh);
+                ctx.lineTo(-hw + d - h, hh);
+              }
+              ctx.strokeStyle = polygon.stroke;
+              ctx.globalAlpha = 0.32;
+              ctx.lineWidth = Math.max(20, 1.4 / scale);
+              ctx.stroke();
+              ctx.restore();
+            }}
+          />
+        )}
+
+        {/* Umriss / Wandkontur */}
+        {kind === 'circle' ? (
+          <Ellipse
+            x={0}
+            y={0}
+            radiusX={hw}
+            radiusY={hh}
+            stroke={selected ? '#2563eb' : polygon.stroke}
+            strokeWidth={strokeWidth}
+            dash={dash}
+            hitStrokeWidth={Math.max(strokeWidth, 14 / scale)}
+          />
+        ) : (
+          <Rect
+            x={-hw}
+            y={-hh}
+            width={w}
+            height={h}
+            stroke={selected ? '#2563eb' : polygon.stroke}
+            strokeWidth={strokeWidth}
+            dash={dash}
+            hitStrokeWidth={Math.max(strokeWidth, 14 / scale)}
+          />
+        )}
+
+        {/* Optionale Beschriftung (bleibt lesbar aufrecht) */}
+        {polygon.label && polygon.label.trim() && (
+          <Group x={0} y={0} rotation={-rot} listening={false}>
+            <Text
+              x={-Math.max(polygon.label.length * 9, 100) / (2 * scale)}
+              y={-(13 / scale) / 2}
+              width={Math.max(polygon.label.length * 9, 100) / scale}
+              align="center"
+              text={polygon.label}
+              fontSize={13 / scale}
+              fontStyle="bold"
+              fontFamily="system-ui, sans-serif"
+              fill={polygon.labelColor || polygon.stroke}
+              stroke="#ffffff"
+              strokeWidth={3.5 / scale}
+              fillAfterStrokeEnabled={true}
+            />
+          </Group>
+        )}
+
+        {/* Griffe (Drehen + Breite/Höhe/Ecke) im ausgewählten Zustand */}
+        {selected && !locked && (
+          <>
+            {/* Dreh-Griff oben */}
+            <Line
+              points={[0, -hh, 0, -rotHandleDist]}
+              stroke="#2563eb"
+              strokeWidth={1.5 / scale}
+              listening={false}
+            />
+            <Circle
+              x={0}
+              y={-rotHandleDist}
+              radius={6.5 / scale}
+              fill="#ffffff"
+              stroke="#2563eb"
+              strokeWidth={2 / scale}
+              draggable
+              onMouseDown={(e) => {
+                e.cancelBubble = true;
+              }}
+              onDragStart={(e) => {
+                e.cancelBubble = true;
+                onVertexDragStart();
+              }}
+              onDragMove={(e) => {
+                e.cancelBubble = true;
+                const pt = getPointerWorldMm();
+                if (!pt) return;
+                let angle = (Math.atan2(pt.y - cy, pt.x - cx) * 180) / Math.PI + 90;
+                angle = e.evt.shiftKey ? Math.round(angle / 15) * 15 : Math.round(angle);
+                onUpdateRectOrCircle({ rotation: normalizeAngleDeg(angle) }, false);
+                e.target.position({ x: 0, y: -rotHandleDist });
+              }}
+              onDragEnd={(e) => {
+                e.cancelBubble = true;
+                e.target.position({ x: 0, y: -rotHandleDist });
+              }}
+            />
+
+            {/* Rechter Griff: Breite */}
+            <Rect
+              x={hw - 5 / scale}
+              y={-5 / scale}
+              width={10 / scale}
+              height={10 / scale}
+              cornerRadius={2 / scale}
+              fill="#10b981"
+              stroke="#ffffff"
+              strokeWidth={1.8 / scale}
+              draggable
+              onMouseDown={(e) => {
+                e.cancelBubble = true;
+              }}
+              onDragStart={(e) => {
+                e.cancelBubble = true;
+                onVertexDragStart();
+              }}
+              onDragMove={(e) => {
+                e.cancelBubble = true;
+                const localX = e.target.x() + 5 / scale;
+                const nextW = Math.max(50, Math.round((localX * 2) / 50) * 50);
+                onUpdateRectOrCircle({ width: nextW }, false);
+                e.target.position({ x: nextW / 2 - 5 / scale, y: -5 / scale });
+              }}
+              onDragEnd={(e) => {
+                e.cancelBubble = true;
+                e.target.position({ x: hw - 5 / scale, y: -5 / scale });
+              }}
+            />
+
+            {/* Unterer Griff: Höhe / Länge */}
+            <Rect
+              x={-5 / scale}
+              y={hh - 5 / scale}
+              width={10 / scale}
+              height={10 / scale}
+              cornerRadius={2 / scale}
+              fill="#10b981"
+              stroke="#ffffff"
+              strokeWidth={1.8 / scale}
+              draggable
+              onMouseDown={(e) => {
+                e.cancelBubble = true;
+              }}
+              onDragStart={(e) => {
+                e.cancelBubble = true;
+                onVertexDragStart();
+              }}
+              onDragMove={(e) => {
+                e.cancelBubble = true;
+                const localY = e.target.y() + 5 / scale;
+                const nextH = Math.max(50, Math.round((localY * 2) / 50) * 50);
+                onUpdateRectOrCircle({ height: nextH }, false);
+                e.target.position({ x: -5 / scale, y: nextH / 2 - 5 / scale });
+              }}
+              onDragEnd={(e) => {
+                e.cancelBubble = true;
+                e.target.position({ x: -5 / scale, y: hh - 5 / scale });
+              }}
+            />
+
+            {/* Eck-Griff unten rechts: Breite & Höhe gleichzeitig (Shift = Quadrat/Kreis) */}
+            <Rect
+              x={hw - 5 / scale}
+              y={hh - 5 / scale}
+              width={10 / scale}
+              height={10 / scale}
+              cornerRadius={2 / scale}
+              fill="#059669"
+              stroke="#ffffff"
+              strokeWidth={1.8 / scale}
+              draggable
+              onMouseDown={(e) => {
+                e.cancelBubble = true;
+              }}
+              onDragStart={(e) => {
+                e.cancelBubble = true;
+                onVertexDragStart();
+              }}
+              onDragMove={(e) => {
+                e.cancelBubble = true;
+                const localX = e.target.x() + 5 / scale;
+                const localY = e.target.y() + 5 / scale;
+                let nextW = Math.max(50, Math.round((localX * 2) / 50) * 50);
+                let nextH = Math.max(50, Math.round((localY * 2) / 50) * 50);
+                if (e.evt.shiftKey) {
+                  const side = Math.max(nextW, nextH);
+                  nextW = side;
+                  nextH = side;
+                }
+                onUpdateRectOrCircle({ width: nextW, height: nextH }, false);
+                e.target.position({ x: nextW / 2 - 5 / scale, y: nextH / 2 - 5 / scale });
+              }}
+              onDragEnd={(e) => {
+                e.cancelBubble = true;
+                e.target.position({ x: hw - 5 / scale, y: hh - 5 / scale });
+              }}
+            />
+          </>
+        )}
+      </Group>
+    );
+  }
+
+  // --- Fall 2: Freies Polygon / Linienzug ---
   const pts = polygon.points;
   const vertexCount = Math.floor(pts.length / 2);
   if (vertexCount < 2) return null;
 
   const metrics = getFreePolygonMetrics(pts, polygon.closed);
-  const strokeWidth = Math.max(polygon.strokeWidthMm, (selected ? 2.5 : 1.5) / scale);
-  const dash = polygon.dashed ? [Math.max(120, 8 / scale), Math.max(80, 5 / scale)] : undefined;
 
   const vertices: { x: number; y: number }[] = [];
   for (let i = 0; i < vertexCount; i++) {
@@ -93,7 +386,7 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
           }
         }}
       >
-        {/* Füllung + Umriss */}
+        {/* Füllung */}
         <Line
           points={pts}
           closed={polygon.closed}
@@ -106,7 +399,7 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
           hitStrokeWidth={Math.max(strokeWidth, 14 / scale)}
         />
 
-        {/* Diagonale Schraffur (z. B. für Fluchtwege / Sperrflächen) */}
+        {/* Diagonale Schraffur */}
         {polygon.closed && polygon.hatched && vertexCount >= 3 && (
           <Shape
             listening={false}
@@ -140,7 +433,7 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
           />
         )}
 
-        {/* Klarer Umriss / Wandkontur (bei gefüllten Polygonen mit voller Deckkraft obenauf) */}
+        {/* Klarer Umriss */}
         <Line
           points={pts}
           closed={polygon.closed}
@@ -152,7 +445,7 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
           hitStrokeWidth={Math.max(strokeWidth, 14 / scale)}
         />
 
-        {/* Optionale Beschriftung im Schwerpunkt */}
+        {/* Optionale Beschriftung */}
         {polygon.label && polygon.label.trim() && (
           <Text
             x={metrics.centerX - Math.max(polygon.label.length * 9, 100) / (2 * scale)}

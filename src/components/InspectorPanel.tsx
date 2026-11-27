@@ -20,7 +20,7 @@ import {
 import type { AnnotationAlign, AnnotationFontFamily } from '../types/layout';
 import { useLayoutStore } from '../store/useLayoutStore';
 import {
-  getFreePolygonMetrics,
+  getFreeShapeMetrics,
   getItemEffectiveParts,
   getPartsBounds,
   isTemplateResizable,
@@ -939,16 +939,25 @@ export const ObjectInspectorPanel: React.FC = () => {
           </div>
         )}
 
-        {/* Fall D3: Ausgewähltes freies Polygon */}
+        {/* Fall D3: Ausgewählte freie Form (Rechteck, Kreis/Ellipse oder Polygon) */}
         {selectedPolygon && selectedItems.length === 0 && !selectedDimension && !selectedAnnotation && (() => {
-          const m = getFreePolygonMetrics(selectedPolygon.points, selectedPolygon.closed);
+          const kind = selectedPolygon.kind ?? 'polygon';
+          const isRectOrCircle = kind === 'rect' || kind === 'circle';
+          const m = getFreeShapeMetrics(selectedPolygon);
           const vCount = Math.floor(selectedPolygon.points.length / 2);
+          const kindTitle =
+            kind === 'rect'
+              ? 'Freies Rechteck'
+              : kind === 'circle'
+                ? 'Freier Kreis / Ellipse'
+                : `Freies Polygon (${vCount} Punkte)`;
+
           return (
             <div className="space-y-3">
               <div className="rounded-md bg-white/90 border border-emerald-300 p-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-bold tracking-wide text-emerald-800">
-                    Freies Polygon ({vCount} Punkte)
+                    {kindTitle}
                   </span>
                   <span className="text-xs font-mono font-semibold text-slate-800">
                     {selectedPolygon.closed && m.areaSqm > 0.01
@@ -957,9 +966,105 @@ export const ObjectInspectorPanel: React.FC = () => {
                   </span>
                 </div>
                 <div className="text-[10px] text-slate-500 mt-0.5">
-                  Umfang: {formatSmartMm(m.perimeterMm)} · Ecken ziehen · Kanten-Punkt = neu · Rechtsklick = entfernen
+                  {isRectOrCircle
+                    ? `${formatSmartMm(selectedPolygon.width ?? 0)} × ${formatSmartMm(selectedPolygon.height ?? 0)} · Griffe ziehen oder direkt eingeben`
+                    : `Umfang: ${formatSmartMm(m.perimeterMm)} · Ecken ziehen · Kanten-Punkt = neu · Rechtsklick = entfernen`}
                 </div>
               </div>
+
+              {/* Exakte Maße & Drehung für Rechteck / Kreis */}
+              {isRectOrCircle && (
+                <div className="rounded-md bg-amber-50/90 border border-amber-300 p-2.5 space-y-2">
+                  <div className="text-[11px] font-bold tracking-wide text-amber-900">
+                    Maße (m) &amp; Drehung
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[11px] text-amber-950/80 mb-0.5">
+                        {kind === 'circle' ? 'Breite / Ø X (m)' : 'Breite (m)'}
+                      </label>
+                      <input
+                        type="number"
+                        min={0.05}
+                        step={0.05}
+                        value={Number(((selectedPolygon.width ?? 1000) / 1000).toFixed(3))}
+                        onChange={(e) => {
+                          const valM = Number(e.target.value);
+                          if (!Number.isFinite(valM) || valM <= 0) return;
+                          updatePolygon(selectedPolygon.id, {
+                            width: Math.max(50, Math.round(valM * 1000)),
+                          });
+                        }}
+                        className="w-full rounded-md border border-amber-300 bg-white px-2 py-1 text-sm font-mono focus:border-amber-600 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-amber-950/80 mb-0.5">
+                        {kind === 'circle' ? 'Höhe / Ø Y (m)' : 'Länge / Höhe (m)'}
+                      </label>
+                      <input
+                        type="number"
+                        min={0.05}
+                        step={0.05}
+                        value={Number(((selectedPolygon.height ?? 1000) / 1000).toFixed(3))}
+                        onChange={(e) => {
+                          const valM = Number(e.target.value);
+                          if (!Number.isFinite(valM) || valM <= 0) return;
+                          updatePolygon(selectedPolygon.id, {
+                            height: Math.max(50, Math.round(valM * 1000)),
+                          });
+                        }}
+                        className="w-full rounded-md border border-amber-300 bg-white px-2 py-1 text-sm font-mono focus:border-amber-600 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="number"
+                      step={1}
+                      value={selectedPolygon.rotation ?? 0}
+                      onChange={(e) =>
+                        updatePolygon(selectedPolygon.id, {
+                          rotation: Number(e.target.value) || 0,
+                        })
+                      }
+                      className="flex-1 min-w-0 rounded-md border border-amber-300 bg-white px-2 py-1 text-xs font-mono"
+                      title="Drehung in Grad"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updatePolygon(selectedPolygon.id, {
+                          rotation: (selectedPolygon.rotation ?? 0) - 90,
+                        })
+                      }
+                      className="p-1.5 rounded-md border border-amber-300 bg-white hover:bg-amber-100 text-slate-700"
+                      title="-90° (Shift+R)"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updatePolygon(selectedPolygon.id, {
+                          rotation: (selectedPolygon.rotation ?? 0) + 90,
+                        })
+                      }
+                      className="p-1.5 rounded-md border border-amber-300 bg-white hover:bg-amber-100 text-slate-700"
+                      title="+90° (R)"
+                    >
+                      <RotateCw className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updatePolygon(selectedPolygon.id, { rotation: 0 })}
+                      className="px-2 py-1 rounded-md border border-amber-300 bg-white hover:bg-amber-100 text-xs font-mono text-slate-700"
+                    >
+                      0°
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Stil-Schnellwahl */}
               <div className="grid grid-cols-3 gap-1">
@@ -1003,10 +1108,10 @@ export const ObjectInspectorPanel: React.FC = () => {
                   type="button"
                   onClick={() =>
                     updatePolygon(selectedPolygon.id, {
-                      fill: selectedPolygon.closed ? '#ffffff' : null,
-                      fillOpacity: 0.75,
-                      stroke: '#1e293b',
-                      strokeWidthMm: 250,
+                      fill: isRectOrCircle ? '#475569' : selectedPolygon.closed ? '#ffffff' : null,
+                      fillOpacity: isRectOrCircle ? 0.92 : 0.75,
+                      stroke: isRectOrCircle ? '#0f172a' : '#1e293b',
+                      strokeWidthMm: isRectOrCircle ? 40 : 250,
                       dashed: false,
                       hatched: false,
                       labelColor: '#334155',
@@ -1051,17 +1156,19 @@ export const ObjectInspectorPanel: React.FC = () => {
               {/* Füllung & Optionen */}
               <div className="space-y-2 rounded-md bg-white/80 border border-emerald-200 p-2">
                 <div className="flex items-center justify-between gap-2">
-                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-800 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={selectedPolygon.closed}
-                      onChange={(e) =>
-                        updatePolygon(selectedPolygon.id, { closed: e.target.checked })
-                      }
-                      className="accent-emerald-700"
-                    />
-                    Geschlossene Fläche
-                  </label>
+                  {!isRectOrCircle && (
+                    <label className="inline-flex items-center gap-1.5 text-xs text-slate-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={selectedPolygon.closed}
+                        onChange={(e) =>
+                          updatePolygon(selectedPolygon.id, { closed: e.target.checked })
+                        }
+                        className="accent-emerald-700"
+                      />
+                      Geschlossene Fläche
+                    </label>
+                  )}
                   <label className="inline-flex items-center gap-1.5 text-xs text-slate-800 cursor-pointer">
                     <input
                       type="checkbox"
