@@ -25,6 +25,7 @@ import {
 import type { Project } from '../types/layout';
 import { useLayoutStore } from '../store/useLayoutStore';
 import { downloadJsonFile, readJsonFile } from '../utils/storage';
+import { isLayerEffectivelyVisible } from '../utils/layerTree';
 
 interface ToolbarProps {
   onResetView: () => void;
@@ -219,10 +220,14 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
                 setActiveTool('select');
                 return;
               }
-              if (project.zones.definitions.length === 0) {
+              const visibleZones = project.zones.definitions.filter((z) =>
+                isLayerEffectivelyVisible(z.layerId, project.layers),
+              );
+              if (visibleZones.length === 0) {
                 addZoneDef();
               } else {
-                if (!activeZoneId) setActiveZoneId(project.zones.definitions[0].id);
+                const currentOk = visibleZones.some((z) => z.id === activeZoneId);
+                if (!currentOk) setActiveZoneId(visibleZones[0].id);
                 setActiveTool('zone-paint');
               }
             }}

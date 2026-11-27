@@ -1,4 +1,5 @@
 import type { ZoneDef } from '../types/layout';
+import { computePolygonsStats } from './zoneSmoothing';
 
 export interface ZoneStats {
   cellCount: number;
@@ -7,7 +8,7 @@ export interface ZoneStats {
   centroidYMm: number;
 }
 
-export interface RenderedZonesCanvas {
+export interface RenderedZoneCanvas {
   canvas: HTMLCanvasElement;
   originXMm: number;
   originYMm: number;
@@ -29,84 +30,78 @@ export function makeCellKey(gx: number, gy: number): string {
 }
 
 /**
- * Berechnet pro Zone Zellanzahl, Fläche in m² und Schwerpunkt in mm.
+ * Berechnet Fläche (m²) und Schwerpunkt (mm) einer einzelnen Zone
+ * (nutzt bei geglätteten Zonen die exakten Vektor-Polygone, sonst das Raster).
  */
-export function computeZoneStats(
-  cells: Record<string, string>,
-  cellSizeMm: number,
-): Map<string, ZoneStats> {
-  const accum = new Map<string, { count: number; sumX: number; sumY: number }>();
+export function computeSingleZoneStats(zone: ZoneDef, cellSizeMm: number): ZoneStats {
+  const cells = zone.cells ?? [];
+  if (zone.smoothedPolygons && zone.smoothedPolygons.length > 0 && (zone.smoothLevel ?? 0) > 0) {
+    const polyStats = computePolygonsStats(zone.smoothedPolygons);
+    return {
+      cellCount: cells.length,
+      areaSqm: polyStats.areaSqm,
+      centroidXMm: polyStats.centroidXMm,
+      centroidYMm: polyStats.centroidYMm,
+    };
+  }
 
-  for (const [key, zoneId] of Object.entries(cells)) {
+  let count = 0;
+  let sumX = 0;
+  let sumY = 0;
+  for (const key of cells) {
     const parsed = parseCellKey(key);
     if (!parsed) continue;
-    const [gx, gy] = parsed;
-    let entry = accum.get(zoneId);
-    if (!entry) {
-      entry = { count: 0, sumX: 0, sumY: 0 };
-      accum.set(zoneId, entry);
-    }
-    entry.count += 1;
-    entry.sumX += (gx + 0.5) * cellSizeMm;
-    entry.sumY += (gy + 0.5) * cellSizeMm;
+    count += 1;
+    sumX += (parsed[0] + 0.5) * cellSizeMm;
+    sumY += (parsed[1] + 0.5) * cellSizeMm;
+  }
+
+  if (count === 0) {
+    return { cellCount: 0, areaSqm: 0, centroidXMm: 0, centroidYMm: 0 };
   }
 
   const cellAreaSqm = (cellSizeMm / 1000) * (cellSizeMm / 1000);
-  const result = new Map<string, ZoneStats>();
-  for (const [zoneId, data] of accum.entries()) {
-    result.set(zoneId, {
-      cellCount: data.count,
-      areaSqm: data.count * cellAreaSqm,
-      centroidXMm: data.sumX / data.count,
-      centroidYMm: data.sumY / data.count,
-    });
-  }
-  return result;
+  return {
+    cellCount: count,
+    areaSqm: count * cellAreaSqm,
+    centroidXMm: sumX / count,
+    centroidYMm: sumY / count,
+  };
 }
 
 /**
- * Rendert alle sichtbaren Zonen-Zellen extrem performant in ein einzelnes
- * Offscreen-Canvas (Architektur-Entscheidung 2a.4 für große Hallen mit mehreren 100 m²).
- * Zeichnet zusätzlich eine saubere Außenkontur an den Rändern jeder Zone.
+ * Rendert eine einzelne ungeglättete Raster-Zone performant in ein Offscreen-Canvas
+ * inkl. sauberer Außenkontur.
  */
-export function renderZonesToOffscreenCanvas(
-  cells: Record<string, string>,
-  definitions: ZoneDef[],
+export function renderRasterZoneToOffscreenCanvas(
+  zone: ZoneDef,
   cellSizeMm: number,
-): RenderedZonesCanvas | null {
-  const visibleZoneMap = new Map<string, ZoneDef>();
-  for (const def of definitions) {
-    if (def.visible !== false) {
-      visibleZoneMap.set(def.id, def);
-    }
-  }
+): RenderedZoneCanvas | null {
+  const cellList = zone.cells ?? [];
+  if (cellList.length === 0) return null;
 
-  const activeEntries: { gx: number; gy: number; zoneId: string; color: string }[] = [];
+  const cellSet = new Set(cellList);
+  const parsedCoords: [number, number][] = [];
   let minGx = Infinity;
   let minGy = Infinity;
   let maxGx = -Infinity;
   let maxGy = -Infinity;
 
-  for (const [key, zoneId] of Object.entries(cells)) {
-    const def = visibleZoneMap.get(zoneId);
-    if (!def) continue;
+  for (const key of cellSet) {
     const parsed = parseCellKey(key);
     if (!parsed) continue;
     const [gx, gy] = parsed;
-    activeEntries.push({ gx, gy, zoneId, color: def.color });
+    parsedCoords.push([gx, gy]);
     if (gx < minGx) minGx = gx;
     if (gy < minGy) minGy = gy;
     if (gx > maxGx) maxGx = gx;
     if (gy > maxGy) maxGy = gy;
   }
 
-  if (activeEntries.length === 0) return null;
+  if (parsedCoords.length === 0) return null;
 
   const gridW = maxGx - minGx + 1;
   const gridH = maxGy - minGy + 1;
-
-  // Pixel pro Zelle so wählen, dass das Offscreen-Canvas scharf bleibt,
-  // aber bei sehr großen Hallen nicht über 2048 px explodiert
   const maxDim = Math.max(gridW, gridH);
   const pxPerCell = maxDim > 512 ? 2 : maxDim > 256 ? 4 : 8;
 
@@ -116,37 +111,22 @@ export function renderZonesToOffscreenCanvas(
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-  // 1. Flächen füllen
-  for (const entry of activeEntries) {
-    const px = (entry.gx - minGx) * pxPerCell;
-    const py = (entry.gy - minGy) * pxPerCell;
-    ctx.fillStyle = entry.color;
-    ctx.fillRect(px, py, pxPerCell, pxPerCell);
+  ctx.fillStyle = zone.color;
+  for (const [gx, gy] of parsedCoords) {
+    ctx.fillRect((gx - minGx) * pxPerCell, (gy - minGy) * pxPerCell, pxPerCell, pxPerCell);
   }
 
-  // 2. Saubere Außenkonturen pro Zone zeichnen (Cities: Skylines-Look)
+  // Saubere Außenkontur an den Rändern
   if (pxPerCell >= 4) {
-    const borderPx = Math.max(1, Math.round(pxPerCell * 0.22));
-    ctx.globalAlpha = 0.85;
-    for (const entry of activeEntries) {
-      const px = (entry.gx - minGx) * pxPerCell;
-      const py = (entry.gy - minGy) * pxPerCell;
-      ctx.fillStyle = entry.color;
-
-      if (cells[makeCellKey(entry.gx, entry.gy - 1)] !== entry.zoneId) {
-        ctx.fillRect(px, py, pxPerCell, borderPx);
-      }
-      if (cells[makeCellKey(entry.gx, entry.gy + 1)] !== entry.zoneId) {
-        ctx.fillRect(px, py + pxPerCell - borderPx, pxPerCell, borderPx);
-      }
-      if (cells[makeCellKey(entry.gx - 1, entry.gy)] !== entry.zoneId) {
-        ctx.fillRect(px, py, borderPx, pxPerCell);
-      }
-      if (cells[makeCellKey(entry.gx + 1, entry.gy)] !== entry.zoneId) {
-        ctx.fillRect(px + pxPerCell - borderPx, py, borderPx, pxPerCell);
-      }
+    const borderPx = Math.max(1, Math.round(pxPerCell * 0.24));
+    ctx.globalAlpha = 0.9;
+    for (const [gx, gy] of parsedCoords) {
+      const px = (gx - minGx) * pxPerCell;
+      const py = (gy - minGy) * pxPerCell;
+      if (!cellSet.has(makeCellKey(gx, gy - 1))) ctx.fillRect(px, py, pxPerCell, borderPx);
+      if (!cellSet.has(makeCellKey(gx, gy + 1))) ctx.fillRect(px, py + pxPerCell - borderPx, pxPerCell, borderPx);
+      if (!cellSet.has(makeCellKey(gx - 1, gy))) ctx.fillRect(px, py, borderPx, pxPerCell);
+      if (!cellSet.has(makeCellKey(gx + 1, gy))) ctx.fillRect(px + pxPerCell - borderPx, py, borderPx, pxPerCell);
     }
     ctx.globalAlpha = 1;
   }
@@ -162,7 +142,7 @@ export function renderZonesToOffscreenCanvas(
 
 /**
  * Liefert alle Raster-Zellen innerhalb eines kreisförmigen Pinsels (Radius in Zellen)
- * entlang einer Linie zwischen zwei Punkten (damit schnelles Ziehen keine Lücken lässt).
+ * entlang einer Linie zwischen zwei Punkten.
  */
 export function getBrushCellsAlongSegment(
   x1Mm: number,

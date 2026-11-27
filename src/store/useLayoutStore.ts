@@ -10,6 +10,7 @@ import type {
   Project,
   WorkstationGroup,
   ZoneDef,
+  ZoneSmoothStyle,
 } from '../types/layout';
 import type { DisplayUnit } from '../utils/units';
 import { normalizeAngleDeg } from '../utils/units';
@@ -31,8 +32,10 @@ import {
   findDefaultActiveLayerId,
   getSubtreeLayerIds,
   isLayerEffectivelyLocked,
+  isLayerEffectivelyVisible,
   normalizeLayerTree,
 } from '../utils/layerTree';
+import { smoothZoneCellsToPolygons } from '../utils/zoneSmoothing';
 
 const MAX_HISTORY = 50;
 
@@ -67,10 +70,9 @@ export function createEmptyProject(name = 'Neuer Stellplan'): Project {
     workstations: [],
     zones: {
       cellSizeMm: 200,
-      opacity: 0.35,
+      opacity: 0.38,
       visible: true,
       definitions: [],
-      cells: {},
     },
     dimensions: [],
   };
@@ -203,14 +205,15 @@ interface LayoutState {
   pasteClipboard: () => void;
   duplicateSelection: () => void;
 
-  // Zones (Cities: Skylines Prinzip)
+  // Zones (Ebenen-gebundene Entities + Glätten)
   setActiveZoneId: (zoneId: string | null) => void;
   setZoneBrushRadiusCells: (radius: number) => void;
-  addZoneDef: (name?: string, color?: string) => ZoneDef;
+  addZoneDef: (name?: string, color?: string, layerId?: string) => ZoneDef;
   updateZoneDef: (zoneId: string, patch: Partial<ZoneDef>) => void;
   deleteZoneDef: (zoneId: string) => void;
   clearZoneCells: (zoneId: string) => void;
   paintZoneCells: (cellKeys: string[], zoneId: string | null) => void;
+  smoothZone: (zoneId: string, level: number, style?: ZoneSmoothStyle) => void;
   setZonesOpacity: (opacity: number) => void;
   toggleZonesVisible: () => void;
   setZoneCellSizeMm: (cellSizeMm: number) => void;
@@ -234,6 +237,46 @@ interface LayoutState {
 
   // Helper
   resolveTemplate: (templateId: string) => EquipmentTemplate | undefined;
+}
+
+function normalizeZones(
+  rawZones: Project['zones'] | undefined,
+  layers: Layer[],
+  fallbackLayerId: string,
+): Project['zones'] {
+  const validLayerIds = new Set(layers.map((l) => l.id));
+  const preferredZoneLayerId =
+    layers.find((l) => l.type === 'zones')?.id ?? fallbackLayerId;
+
+  // Legacy-Zellen ("gx,gy" -> zoneId) pro Zone sammeln
+  const legacyCellsByZone = new Map<string, string[]>();
+  if (rawZones?.cells) {
+    for (const [cellKey, zId] of Object.entries(rawZones.cells)) {
+      const arr = legacyCellsByZone.get(zId) ?? [];
+      arr.push(cellKey);
+      legacyCellsByZone.set(zId, arr);
+    }
+  }
+
+  const definitions: ZoneDef[] = (rawZones?.definitions ?? []).map((z) => {
+    const existingCells = Array.isArray(z.cells)
+      ? z.cells
+      : legacyCellsByZone.get(z.id) ?? [];
+    return {
+      ...z,
+      layerId: z.layerId && validLayerIds.has(z.layerId) ? z.layerId : preferredZoneLayerId,
+      cells: existingCells,
+      smoothLevel: z.smoothLevel ?? 0,
+      smoothStyle: z.smoothStyle ?? 'architectural',
+    };
+  });
+
+  return {
+    cellSizeMm: rawZones?.cellSizeMm ?? 200,
+    opacity: rawZones?.opacity ?? 0.38,
+    visible: rawZones?.visible ?? true,
+    definitions,
+  };
 }
 
 export const useLayoutStore = create<LayoutState>((set, get) => {
@@ -384,13 +427,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
           ...d,
           layerId: validLayerIds.has(d.layerId) ? d.layerId : fallbackLayerId,
         })),
-        zones: {
-          cellSizeMm: rawProject.zones?.cellSizeMm ?? 200,
-          opacity: rawProject.zones?.opacity ?? 0.35,
-          visible: rawProject.zones?.visible ?? true,
-          definitions: rawProject.zones?.definitions ?? [],
-          cells: rawProject.zones?.cells ?? {},
-        },
+        zones: normalizeZones(rawProject.zones, normalizedLayers, fallbackLayerId),
       };
 
       set({
@@ -496,13 +533,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
           ...d,
           layerId: validLayerIds.has(d.layerId) ? d.layerId : fallbackLayerId,
         })),
-        zones: {
-          cellSizeMm: incoming.zones?.cellSizeMm ?? 200,
-          opacity: incoming.zones?.opacity ?? 0.35,
-          visible: incoming.zones?.visible ?? true,
-          definitions: incoming.zones?.definitions ?? [],
-          cells: incoming.zones?.cells ?? {},
-        },
+        zones: normalizeZones(incoming.zones, layers, fallbackLayerId),
       };
       scheduleProjectSave(normalized);
       set({
@@ -770,10 +801,11 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         };
       });
 
-      // Items, Arbeitsplätze & Maßlinien im Teilbaum 1:1 klonen
+      // Items, Arbeitsplätze, Maßlinien & Zonen im Teilbaum 1:1 klonen
       const sourceItems = state.project.items.filter((it) => subtreeSet.has(it.layerId));
       const sourceGroups = state.project.workstations.filter((ws) => subtreeSet.has(ws.layerId));
       const sourceDims = state.project.dimensions.filter((d) => subtreeSet.has(d.layerId));
+      const sourceZones = state.project.zones.definitions.filter((z) => subtreeSet.has(z.layerId));
 
       const itemIdMap = new Map<string, string>();
       const groupIdMap = new Map<string, string>();
@@ -806,6 +838,15 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         layerId: layerIdMap.get(d.layerId)!,
       }));
 
+      const clonedZones: ZoneDef[] = sourceZones.map((z) => ({
+        ...z,
+        id: makeId('zone'),
+        layerId: layerIdMap.get(z.layerId)!,
+        cells: [...z.cells],
+        smoothedPolygons: z.smoothedPolygons ? z.smoothedPolygons.map((p) => [...p]) : undefined,
+        labelOffset: z.labelOffset ? { ...z.labelOffset } : undefined,
+      }));
+
       commitProject((prev) => ({
         ...prev,
         layers: [
@@ -817,6 +858,10 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         items: [...prev.items, ...clonedItems],
         workstations: [...prev.workstations, ...clonedGroups],
         dimensions: [...prev.dimensions, ...clonedDims],
+        zones: {
+          ...prev.zones,
+          definitions: [...prev.zones.definitions, ...clonedZones],
+        },
       }));
 
       // Aktivieren: erste Kind-Ebene der neuen Kopie oder die Kopie selbst
@@ -856,6 +901,10 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         items: prev.items.filter((it) => !subtreeIds.has(it.layerId)),
         workstations: prev.workstations.filter((ws) => !subtreeIds.has(ws.layerId)),
         dimensions: prev.dimensions.filter((d) => !subtreeIds.has(d.layerId)),
+        zones: {
+          ...prev.zones,
+          definitions: prev.zones.definitions.filter((z) => !subtreeIds.has(z.layerId)),
+        },
       }));
 
       set({
@@ -1374,20 +1423,36 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       });
     },
 
-    // --- Zonen (Cities: Skylines Prinzip) ---
+    // --- Zonen (Ebenen-gebundene Entities + Glätten) ---
     setActiveZoneId: (zoneId) => set({ activeZoneId: zoneId }),
 
     setZoneBrushRadiusCells: (radius) =>
       set({ zoneBrushRadiusCells: Math.max(1, Math.min(15, Math.round(radius))) }),
 
-    addZoneDef: (name, color) => {
-      const existing = get().project.zones.definitions;
+    addZoneDef: (name, color, explicitLayerId) => {
+      const state = get();
+      const existing = state.project.zones.definitions;
       const nextColor = color ?? ZONE_PALETTE[existing.length % ZONE_PALETTE.length];
+
+      // Bevorzuge explizite Ebene -> aktive Ebene -> sichtbare Zonen-Ebene -> erste Arbeits-Ebene
+      let targetLayerId = explicitLayerId ?? state.activeLayerId;
+      const activeLayer = state.project.layers.find((l) => l.id === targetLayerId);
+      if (!activeLayer || activeLayer.type === 'floorplan') {
+        targetLayerId =
+          state.project.layers.find(
+            (l) => l.type === 'zones' && isLayerEffectivelyVisible(l.id, state.project.layers),
+          )?.id ?? findDefaultActiveLayerId(state.project.layers);
+      }
+
       const newZone: ZoneDef = {
         id: makeId('zone'),
+        layerId: targetLayerId,
         name: name?.trim() || `Bereich ${existing.length + 1}`,
         color: nextColor,
         visible: true,
+        cells: [],
+        smoothLevel: 0,
+        smoothStyle: 'architectural',
         labelOffset: { x: 0, y: 0 },
       };
       commitProject((prev) => ({
@@ -1398,7 +1463,12 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
           definitions: [...prev.zones.definitions, newZone],
         },
       }));
-      set({ activeZoneId: newZone.id, activeTool: 'zone-paint', selectedItemIds: [] });
+      set({
+        activeZoneId: newZone.id,
+        activeTool: 'zone-paint',
+        selectedItemIds: [],
+        selectedDimensionId: null,
+      });
       return newZone;
     },
 
@@ -1415,20 +1485,13 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     },
 
     deleteZoneDef: (zoneId) => {
-      commitProject((prev) => {
-        const nextCells: Record<string, string> = {};
-        for (const [k, v] of Object.entries(prev.zones.cells)) {
-          if (v !== zoneId) nextCells[k] = v;
-        }
-        return {
-          ...prev,
-          zones: {
-            ...prev.zones,
-            definitions: prev.zones.definitions.filter((z) => z.id !== zoneId),
-            cells: nextCells,
-          },
-        };
-      });
+      commitProject((prev) => ({
+        ...prev,
+        zones: {
+          ...prev.zones,
+          definitions: prev.zones.definitions.filter((z) => z.id !== zoneId),
+        },
+      }));
       const remaining = get().project.zones.definitions;
       if (get().activeZoneId === zoneId) {
         set({ activeZoneId: remaining[0]?.id ?? null });
@@ -1436,53 +1499,163 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     },
 
     clearZoneCells: (zoneId) => {
-      commitProject((prev) => {
-        const nextCells: Record<string, string> = {};
-        for (const [k, v] of Object.entries(prev.zones.cells)) {
-          if (v !== zoneId) nextCells[k] = v;
-        }
-        return {
-          ...prev,
-          zones: {
-            ...prev.zones,
-            cells: nextCells,
-          },
-        };
-      });
+      commitProject((prev) => ({
+        ...prev,
+        zones: {
+          ...prev.zones,
+          definitions: prev.zones.definitions.map((z) =>
+            z.id === zoneId
+              ? { ...z, cells: [], smoothedPolygons: undefined, smoothLevel: 0 }
+              : z,
+          ),
+        },
+      }));
     },
 
     paintZoneCells: (cellKeys, zoneId) => {
       if (cellKeys.length === 0) return;
+      const paintSet = new Set(cellKeys);
+
       commitProject(
         (prev) => {
-          let changed = false;
-          const nextCells = { ...prev.zones.cells };
+          const layers = prev.layers;
           if (zoneId === null) {
-            for (const key of cellKeys) {
-              if (key in nextCells) {
-                delete nextCells[key];
-                changed = true;
+            // Radiergummi: entfernt Zellen nur von sichtbaren, ungesperrten Zonen
+            let anyChanged = false;
+            const nextDefs = prev.zones.definitions.map((z) => {
+              if (
+                z.visible === false ||
+                !isLayerEffectivelyVisible(z.layerId, layers) ||
+                isLayerEffectivelyLocked(z.layerId, layers)
+              ) {
+                return z;
               }
-            }
-          } else {
-            for (const key of cellKeys) {
-              if (nextCells[key] !== zoneId) {
-                nextCells[key] = zoneId;
-                changed = true;
-              }
-            }
+              const filtered = z.cells.filter((k) => !paintSet.has(k));
+              if (filtered.length === z.cells.length) return z;
+              anyChanged = true;
+              // Falls Zone geglättet war, Glättung direkt neu berechnen oder zurück ins Raster
+              const nextLevel = z.smoothLevel ?? 0;
+              return {
+                ...z,
+                cells: filtered,
+                smoothedPolygons:
+                  nextLevel > 0 && filtered.length > 0
+                    ? smoothZoneCellsToPolygons(
+                        filtered,
+                        prev.zones.cellSizeMm,
+                        nextLevel,
+                        z.smoothStyle ?? 'architectural',
+                      )
+                    : undefined,
+                smoothLevel: filtered.length === 0 ? 0 : nextLevel,
+              };
+            });
+            if (!anyChanged) return prev;
+            return {
+              ...prev,
+              zones: { ...prev.zones, definitions: nextDefs },
+            };
           }
-          if (!changed) return prev;
+
+          // Malen: prüfe ob Zielzone sichtbar & ungesperrt ist
+          const targetZone = prev.zones.definitions.find((z) => z.id === zoneId);
+          if (
+            !targetZone ||
+            isLayerEffectivelyLocked(targetZone.layerId, layers) ||
+            !isLayerEffectivelyVisible(targetZone.layerId, layers)
+          ) {
+            return prev;
+          }
+
+          let anyChanged = false;
+          const nextDefs = prev.zones.definitions.map((z) => {
+            if (z.id === zoneId) {
+              const existingSet = new Set(z.cells);
+              const prevSize = existingSet.size;
+              for (const k of cellKeys) existingSet.add(k);
+              if (existingSet.size === prevSize) return z;
+              anyChanged = true;
+              const nextCells = Array.from(existingSet);
+              return {
+                ...z,
+                cells: nextCells,
+                // Beim manuellen Nachmalen direkt auf Roh-Raster wechseln für sofortiges Feedback
+                smoothedPolygons: undefined,
+                smoothLevel: 0,
+              };
+            }
+
+            // Andere sichtbare, ungesperrte Zonen auf DERSELBEN Ebene sauber abgrenzen
+            // (Zonen in anderen Varianten bleiben 100 % unberührt!)
+            if (
+              z.layerId === targetZone.layerId &&
+              z.visible !== false &&
+              !isLayerEffectivelyLocked(z.layerId, layers)
+            ) {
+              const filtered = z.cells.filter((k) => !paintSet.has(k));
+              if (filtered.length === z.cells.length) return z;
+              anyChanged = true;
+              const nextLevel = z.smoothLevel ?? 0;
+              return {
+                ...z,
+                cells: filtered,
+                smoothedPolygons:
+                  nextLevel > 0 && filtered.length > 0
+                    ? smoothZoneCellsToPolygons(
+                        filtered,
+                        prev.zones.cellSizeMm,
+                        nextLevel,
+                        z.smoothStyle ?? 'architectural',
+                      )
+                    : undefined,
+                smoothLevel: filtered.length === 0 ? 0 : nextLevel,
+              };
+            }
+            return z;
+          });
+
+          if (!anyChanged) return prev;
           return {
             ...prev,
-            zones: {
-              ...prev.zones,
-              cells: nextCells,
-            },
+            zones: { ...prev.zones, definitions: nextDefs },
           };
         },
-        false, // History-Snapshot wird einmalig bei MouseDown gesetzt (1 Strich = 1 Undo!)
+        false,
       );
+    },
+
+    smoothZone: (zoneId, level, style) => {
+      commitProject((prev) => ({
+        ...prev,
+        zones: {
+          ...prev.zones,
+          definitions: prev.zones.definitions.map((z) => {
+            if (z.id !== zoneId) return z;
+            const nextStyle: ZoneSmoothStyle = style ?? z.smoothStyle ?? 'architectural';
+            if (level <= 0 || z.cells.length === 0) {
+              return {
+                ...z,
+                smoothLevel: 0,
+                smoothStyle: nextStyle,
+                smoothedPolygons: undefined,
+              };
+            }
+            const clamped = Math.max(1, Math.min(3, level));
+            const polygons = smoothZoneCellsToPolygons(
+              z.cells,
+              prev.zones.cellSizeMm,
+              clamped,
+              nextStyle,
+            );
+            return {
+              ...z,
+              smoothLevel: clamped,
+              smoothStyle: nextStyle,
+              smoothedPolygons: polygons,
+            };
+          }),
+        },
+      }));
     },
 
     setZonesOpacity: (opacity) => {
@@ -1511,7 +1684,12 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         zones: {
           ...prev.zones,
           cellSizeMm,
-          cells: {}, // Bei Wechsel der Rastergröße sauber neu starten
+          definitions: prev.zones.definitions.map((z) => ({
+            ...z,
+            cells: [],
+            smoothedPolygons: undefined,
+            smoothLevel: 0,
+          })),
         },
       }));
     },

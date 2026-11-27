@@ -8,6 +8,7 @@ import {
   Group,
   Circle,
   Text,
+  Shape,
   Image as KonvaImage,
 } from 'react-konva';
 import type Konva from 'konva';
@@ -22,9 +23,9 @@ import {
   isLayerEffectivelyVisible,
 } from '../utils/layerTree';
 import {
-  computeZoneStats,
+  computeSingleZoneStats,
   getBrushCellsAlongSegment,
-  renderZonesToOffscreenCanvas,
+  renderRasterZoneToOffscreenCanvas,
 } from '../utils/zoneCanvas';
 import { DimensionLineShape } from './DimensionLineShape';
 
@@ -128,7 +129,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   const isZoneTool = activeTool === 'zone-paint' || activeTool === 'zone-erase';
   const isDimensionTool = activeTool === 'dimension';
   const zonesVisible = project.zones.visible ?? true;
-  const zonesOpacity = project.zones.opacity ?? 0.35;
+  const zonesOpacity = project.zones.opacity ?? 0.38;
 
   // Entwurf zurücksetzen wenn Maßlinien-Werkzeug verlassen wird
   useEffect(() => {
@@ -138,30 +139,31 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     }
   }, [isDimensionTool]);
 
-  // Offscreen-Canvas für Zonen-Overlay (performant auch für riesige Hallen)
-  const renderedZones = useMemo(() => {
-    if (!zonesVisible) return null;
-    return renderZonesToOffscreenCanvas(
-      project.zones.cells,
-      project.zones.definitions,
-      project.zones.cellSizeMm,
-    );
-  }, [
-    project.zones.cellSizeMm,
-    project.zones.cells,
-    project.zones.definitions,
-    zonesVisible,
-  ]);
-
-  const zoneStatsMap = useMemo(() => {
-    if (!zonesVisible) return new Map();
-    return computeZoneStats(project.zones.cells, project.zones.cellSizeMm);
-  }, [project.zones.cellSizeMm, project.zones.cells, zonesVisible]);
-
   const selectedSet = useMemo(() => new Set(selectedItemIds), [selectedItemIds]);
 
   // Sichtbare Items (nach Ebenen-Baum gefiltert und nach Z-Reihenfolge sortiert: oben im Baum = Vordergrund)
   const layerZOrder = useMemo(() => getLayerZOrderMap(project.layers), [project.layers]);
+
+  // Sichtbare Zonen (strikt an ihre Ebene gebunden & nach Ebenen-Z-Reihenfolge sortiert!)
+  const visibleZonesData = useMemo(() => {
+    if (!zonesVisible) return [];
+    return project.zones.definitions
+      .filter(
+        (z) => z.visible !== false && isLayerEffectivelyVisible(z.layerId, project.layers),
+      )
+      .sort((a, b) => (layerZOrder.get(a.layerId) ?? 0) - (layerZOrder.get(b.layerId) ?? 0))
+      .map((z) => {
+        const isSmoothed =
+          Boolean(z.smoothedPolygons && z.smoothedPolygons.length > 0) && (z.smoothLevel ?? 0) > 0;
+        const raster = !isSmoothed
+          ? renderRasterZoneToOffscreenCanvas(z, project.zones.cellSizeMm)
+          : null;
+        const stats = computeSingleZoneStats(z, project.zones.cellSizeMm);
+        const layerOpacity = getLayerEffectiveOpacity(z.layerId, project.layers);
+        const locked = isLayerEffectivelyLocked(z.layerId, project.layers);
+        return { zone: z, isSmoothed, raster, stats, layerOpacity, locked };
+      });
+  }, [layerZOrder, project.layers, project.zones.cellSizeMm, project.zones.definitions, zonesVisible]);
 
   const visibleItems = useMemo(
     () =>
@@ -997,19 +999,65 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
             />
           )}
 
-          {renderedZones && (
-            <KonvaImage
-              name="zones-overlay"
-              image={renderedZones.canvas}
-              x={renderedZones.originXMm}
-              y={renderedZones.originYMm}
-              width={renderedZones.widthMm}
-              height={renderedZones.heightMm}
-              opacity={zonesOpacity}
-              imageSmoothingEnabled={false}
-              listening={false}
-            />
-          )}
+          {/* Ebenen-gebundene Zonen: ungeglättet als Offscreen-Canvas, geglättet als scharfe Vektor-Polygone */}
+          {visibleZonesData.map(({ zone, isSmoothed, raster, layerOpacity }) => {
+            if (isSmoothed && zone.smoothedPolygons && zone.smoothedPolygons.length > 0) {
+              const polys = zone.smoothedPolygons;
+              return (
+                <Group key={`zone-vec-${zone.id}`} listening={false}>
+                  <Shape
+                    opacity={zonesOpacity * layerOpacity}
+                    sceneFunc={(ctx) => {
+                      ctx.beginPath();
+                      for (const flat of polys) {
+                        if (flat.length < 6) continue;
+                        ctx.moveTo(flat[0], flat[1]);
+                        for (let i = 2; i < flat.length; i += 2) {
+                          ctx.lineTo(flat[i], flat[i + 1]);
+                        }
+                        ctx.closePath();
+                      }
+                      ctx.fillStyle = zone.color;
+                      ctx.fill('evenodd');
+                    }}
+                  />
+                  <Shape
+                    opacity={Math.min(1, (zonesOpacity + 0.45) * layerOpacity)}
+                    sceneFunc={(ctx) => {
+                      ctx.beginPath();
+                      for (const flat of polys) {
+                        if (flat.length < 6) continue;
+                        ctx.moveTo(flat[0], flat[1]);
+                        for (let i = 2; i < flat.length; i += 2) {
+                          ctx.lineTo(flat[i], flat[i + 1]);
+                        }
+                        ctx.closePath();
+                      }
+                      ctx.strokeStyle = zone.color;
+                      ctx.lineWidth = 2.2 / scale;
+                      ctx.lineJoin = 'round';
+                      ctx.stroke();
+                    }}
+                  />
+                </Group>
+              );
+            }
+            if (!raster) return null;
+            return (
+              <KonvaImage
+                key={`zone-ras-${zone.id}`}
+                name="zones-overlay"
+                image={raster.canvas}
+                x={raster.originXMm}
+                y={raster.originYMm}
+                width={raster.widthMm}
+                height={raster.heightMm}
+                opacity={zonesOpacity * layerOpacity}
+                imageSmoothingEnabled={false}
+                listening={false}
+              />
+            );
+          })}
         </KonvaLayer>
 
         {/* Ebene 2: Arbeitsplatz-Umrandungen (hinter den Objekten) */}
@@ -1230,71 +1278,68 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
 
         {/* Ebene 4: Zonen-Labels, Arbeitsplatz-Beschriftungen, Maßlinien & Gruppen-Dreh-Griff */}
         <KonvaLayer listening={!isZoneTool && !isDimensionTool}>
-          {/* Zonen-Schwerpunkt-Beschriftungen (reiner Text mit feinem weißem Halo + m²) */}
-          {zonesVisible &&
-            project.zones.definitions.map((z) => {
-              if (z.visible === false) return null;
-              const stats = zoneStatsMap.get(z.id);
-              if (!stats || stats.cellCount === 0) return null;
+          {/* Zonen-Schwerpunkt-Beschriftungen (reiner Text mit feinem weißem Halo + m², ebenengebunden) */}
+          {visibleZonesData.map(({ zone: z, stats, locked }) => {
+            if (stats.cellCount === 0 && stats.areaSqm <= 0) return null;
 
-              const offset = z.labelOffset ?? { x: 0, y: 0 };
-              const lx = stats.centroidXMm + offset.x;
-              const ly = stats.centroidYMm + offset.y;
-              const titleSize = 15 / scale;
-              const subSize = 11.5 / scale;
-              const boxW = Math.max(z.name.length * 10, 120) / scale;
-              const sqmText = `${stats.areaSqm.toFixed(1).replace('.', ',')} m²`;
+            const offset = z.labelOffset ?? { x: 0, y: 0 };
+            const lx = stats.centroidXMm + offset.x;
+            const ly = stats.centroidYMm + offset.y;
+            const titleSize = 15 / scale;
+            const subSize = 11.5 / scale;
+            const boxW = Math.max(z.name.length * 10, 120) / scale;
+            const sqmText = `${stats.areaSqm.toFixed(1).replace('.', ',')} m²`;
 
-              return (
-                <Group
-                  key={`zone-label-${z.id}`}
-                  x={lx}
-                  y={ly}
-                  draggable={activeTool === 'select' && !isSpaceDown}
-                  onDragStart={(e) => {
-                    e.cancelBubble = true;
-                  }}
-                  onDragEnd={(e) => {
-                    e.cancelBubble = true;
-                    updateZoneDef(z.id, {
-                      labelOffset: {
-                        x: Math.round(e.target.x() - stats.centroidXMm),
-                        y: Math.round(e.target.y() - stats.centroidYMm),
-                      },
-                    });
-                  }}
-                >
-                  <Text
-                    x={-boxW / 2}
-                    y={-titleSize}
-                    width={boxW}
-                    align="center"
-                    text={z.name}
-                    fontSize={titleSize}
-                    fontStyle="bold"
-                    fontFamily="system-ui, sans-serif"
-                    fill="#1e293b"
-                    stroke="#ffffff"
-                    strokeWidth={4 / scale}
-                    fillAfterStrokeEnabled={true}
-                  />
-                  <Text
-                    x={-boxW / 2}
-                    y={2 / scale}
-                    width={boxW}
-                    align="center"
-                    text={sqmText}
-                    fontSize={subSize}
-                    fontStyle="bold"
-                    fontFamily="ui-monospace, monospace"
-                    fill="#334155"
-                    stroke="#ffffff"
-                    strokeWidth={3 / scale}
-                    fillAfterStrokeEnabled={true}
-                  />
-                </Group>
-              );
-            })}
+            return (
+              <Group
+                key={`zone-label-${z.id}`}
+                x={lx}
+                y={ly}
+                draggable={!locked && activeTool === 'select' && !isSpaceDown}
+                onDragStart={(e) => {
+                  e.cancelBubble = true;
+                }}
+                onDragEnd={(e) => {
+                  e.cancelBubble = true;
+                  updateZoneDef(z.id, {
+                    labelOffset: {
+                      x: Math.round(e.target.x() - stats.centroidXMm),
+                      y: Math.round(e.target.y() - stats.centroidYMm),
+                    },
+                  });
+                }}
+              >
+                <Text
+                  x={-boxW / 2}
+                  y={-titleSize}
+                  width={boxW}
+                  align="center"
+                  text={z.name}
+                  fontSize={titleSize}
+                  fontStyle="bold"
+                  fontFamily="system-ui, sans-serif"
+                  fill="#1e293b"
+                  stroke="#ffffff"
+                  strokeWidth={4 / scale}
+                  fillAfterStrokeEnabled={true}
+                />
+                <Text
+                  x={-boxW / 2}
+                  y={2 / scale}
+                  width={boxW}
+                  align="center"
+                  text={sqmText}
+                  fontSize={subSize}
+                  fontStyle="bold"
+                  fontFamily="ui-monospace, monospace"
+                  fill="#334155"
+                  stroke="#ffffff"
+                  strokeWidth={3 / scale}
+                  fillAfterStrokeEnabled={true}
+                />
+              </Group>
+            );
+          })}
 
           {/* Arbeitsplatz-Beschriftungen: reiner Text ohne Kästchen, damit Möbel sichtbar bleiben */}
           {visibleWorkstations.map(({ ws, bounds, isFullySelected, isEditing, locked }) => {

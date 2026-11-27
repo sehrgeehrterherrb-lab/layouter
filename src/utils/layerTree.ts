@@ -55,6 +55,17 @@ export function createDefaultLayerTree(): Layer[] {
       order: 1,
       collapsed: false,
     },
+    {
+      id: 'layer-zones',
+      parentId: 'layer-variant-1',
+      name: 'Bereiche / Zonen',
+      type: 'zones',
+      visible: true,
+      locked: false,
+      opacity: 1,
+      order: 2,
+      collapsed: false,
+    },
   ];
 }
 

@@ -98,11 +98,23 @@ export interface WorkstationGroup {
   showBorder: boolean;
 }
 
+export type ZoneSmoothStyle = 'architectural' | 'organic';
+
 export interface ZoneDef {
   id: string;
+  /** Zugeordnete Ebene im Ebenen-Baum (Sichtbarkeit, Sperre, Z-Reihenfolge & Varianten-Duplizierung) */
+  layerId: string;
   name: string;
   color: string;
   visible?: boolean;
+  /** Bemalte Rasterzellen dieser Zone ("gx,gy") */
+  cells: string[];
+  /** Geglättete Vektor-Konturen in mm ([x1,y1,x2,y2,...] pro Ring/Insel) */
+  smoothedPolygons?: number[][];
+  /** Aktuelle Glättungsstufe (0 = Roh-Raster, 1..3 = zunehmend geglättet) */
+  smoothLevel?: number;
+  /** Glättungsstil: gerade Architektur-Kanten vs. weiche organische Rundungen */
+  smoothStyle?: ZoneSmoothStyle;
   /** Manueller Versatz des Zonen-Labels in mm relativ zum Schwerpunkt */
   labelOffset?: { x: number; y: number };
 }
@@ -137,7 +149,8 @@ export interface Project {
     opacity?: number;
     visible?: boolean;
     definitions: ZoneDef[];
-    cells: Record<string, string>;
+    /** Veraltet (v1.0/v1.1): wird beim Laden automatisch in definitions[].cells migriert */
+    cells?: Record<string, string>;
   };
   dimensions: DimensionLine[];
 }

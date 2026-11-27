@@ -9,14 +9,20 @@ import {
   Crosshair,
   RotateCcw,
   MousePointer2,
+  Sparkles,
+  Layers,
 } from 'lucide-react';
+import type { ZoneSmoothStyle } from '../types/layout';
 import { useLayoutStore } from '../store/useLayoutStore';
-import { computeZoneStats } from '../utils/zoneCanvas';
+import { computeSingleZoneStats } from '../utils/zoneCanvas';
+import { isLayerEffectivelyLocked, isLayerEffectivelyVisible } from '../utils/layerTree';
 import { formatSmartMm } from '../utils/units';
 import { PanelBox } from './PanelBox';
 
 export const ZonesPanel: React.FC = () => {
-  const zones = useLayoutStore((s) => s.project.zones);
+  const project = useLayoutStore((s) => s.project);
+  const zones = project.zones;
+  const layers = project.layers;
   const activeTool = useLayoutStore((s) => s.activeTool);
   const activeZoneId = useLayoutStore((s) => s.activeZoneId);
   const zoneBrushRadiusCells = useLayoutStore((s) => s.zoneBrushRadiusCells);
@@ -28,29 +34,43 @@ export const ZonesPanel: React.FC = () => {
   const updateZoneDef = useLayoutStore((s) => s.updateZoneDef);
   const deleteZoneDef = useLayoutStore((s) => s.deleteZoneDef);
   const clearZoneCells = useLayoutStore((s) => s.clearZoneCells);
+  const smoothZone = useLayoutStore((s) => s.smoothZone);
   const setZonesOpacity = useLayoutStore((s) => s.setZonesOpacity);
   const toggleZonesVisible = useLayoutStore((s) => s.toggleZonesVisible);
   const setZoneCellSizeMm = useLayoutStore((s) => s.setZoneCellSizeMm);
 
   const isZoneToolActive = activeTool === 'zone-paint' || activeTool === 'zone-erase';
   const zonesVisible = zones.visible ?? true;
-  const zonesOpacity = zones.opacity ?? 0.35;
+  const zonesOpacity = zones.opacity ?? 0.38;
 
-  const statsMap = useMemo(
-    () => computeZoneStats(zones.cells, zones.cellSizeMm),
-    [zones.cells, zones.cellSizeMm],
+  const assignableLayers = useMemo(
+    () => layers.filter((l) => l.type !== 'floorplan'),
+    [layers],
   );
 
-  const totalSqm = useMemo(() => {
+  const statsMap = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof computeSingleZoneStats>>();
+    for (const z of zones.definitions) {
+      map.set(z.id, computeSingleZoneStats(z, zones.cellSizeMm));
+    }
+    return map;
+  }, [zones.cellSizeMm, zones.definitions]);
+
+  const visibleTotalSqm = useMemo(() => {
     let sum = 0;
-    for (const s of statsMap.values()) sum += s.areaSqm;
+    for (const z of zones.definitions) {
+      if (z.visible === false || !isLayerEffectivelyVisible(z.layerId, layers)) continue;
+      sum += statsMap.get(z.id)?.areaSqm ?? 0;
+    }
     return sum;
-  }, [statsMap]);
+  }, [layers, statsMap, zones.definitions]);
 
   const brushDiameterMm =
     zoneBrushRadiusCells <= 1
       ? zones.cellSizeMm
       : (zoneBrushRadiusCells * 2 - 1) * zones.cellSizeMm;
+
+  const hasAnyCells = zones.definitions.some((z) => z.cells.length > 0);
 
   return (
     <PanelBox
@@ -65,15 +85,19 @@ export const ZonesPanel: React.FC = () => {
             type="button"
             onClick={toggleZonesVisible}
             className="p-1 rounded hover:bg-rose-200/80 text-rose-900"
-            title={zonesVisible ? 'Alle Zonen ausblenden' : 'Alle Zonen einblenden'}
+            title={zonesVisible ? 'Alle Zonen global ausblenden' : 'Alle Zonen global einblenden'}
           >
-            {zonesVisible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5 opacity-50" />}
+            {zonesVisible ? (
+              <Eye className="w-3.5 h-3.5" />
+            ) : (
+              <EyeOff className="w-3.5 h-3.5 opacity-50" />
+            )}
           </button>
           <button
             type="button"
             onClick={() => addZoneDef()}
             className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded text-[11px] font-medium bg-rose-600 hover:bg-rose-700 text-white shadow-xs"
-            title="Neuen Bereich / Zone anlegen"
+            title="Neuen Bereich auf der aktiven Ebene anlegen"
           >
             <Plus className="w-3 h-3" />
             Zone
@@ -81,18 +105,20 @@ export const ZonesPanel: React.FC = () => {
         </div>
       }
     >
-      <div className="p-2.5 space-y-2.5 max-h-80 overflow-y-auto">
+      <div className="p-2.5 space-y-2.5 max-h-96 overflow-y-auto">
         {/* Pinsel / Radiergummi / Fertig */}
         <div className="grid grid-cols-3 gap-1">
           <button
             type="button"
             onClick={() => {
-              if (!activeZoneId && zones.definitions.length === 0) {
+              const visibleZones = zones.definitions.filter((z) =>
+                isLayerEffectivelyVisible(z.layerId, layers),
+              );
+              if (visibleZones.length === 0) {
                 addZoneDef();
               } else {
-                if (!activeZoneId && zones.definitions[0]) {
-                  setActiveZoneId(zones.definitions[0].id);
-                }
+                const currentOk = visibleZones.some((z) => z.id === activeZoneId);
+                if (!currentOk) setActiveZoneId(visibleZones[0].id);
                 setActiveTool('zone-paint');
               }
             }}
@@ -132,14 +158,12 @@ export const ZonesPanel: React.FC = () => {
           </button>
         </div>
 
-        {/* Pinselgröße & Deckkraft */}
+        {/* Pinselgröße, Deckkraft & Raster */}
         <div className="rounded-md bg-white/80 border border-rose-200 p-2 space-y-2">
           <div>
             <div className="flex items-center justify-between text-[11px] text-rose-950/80 mb-0.5">
               <span>Pinselgröße</span>
-              <span className="font-mono font-medium">
-                Ø {formatSmartMm(brushDiameterMm)}
-              </span>
+              <span className="font-mono font-medium">Ø {formatSmartMm(brushDiameterMm)}</span>
             </div>
             <input
               type="range"
@@ -176,7 +200,7 @@ export const ZonesPanel: React.FC = () => {
                 onChange={(e) => {
                   const next = Number(e.target.value);
                   if (
-                    Object.keys(zones.cells).length === 0 ||
+                    !hasAnyCells ||
                     confirm(
                       'Beim Ändern der Zonen-Rastergröße werden bisher bemalte Zellen zurückgesetzt. Fortfahren?',
                     )
@@ -198,32 +222,37 @@ export const ZonesPanel: React.FC = () => {
         {/* Zonen-Liste */}
         {zones.definitions.length === 0 ? (
           <p className="text-xs text-rose-900/70 text-center py-2 leading-relaxed">
-            Noch keine Bereiche angelegt. Klicke auf <strong>+ Zone</strong>, um einen Bereich
-            wie <em>„Verteilung“</em> oder <em>„Packbereich“</em> zu malen.
+            Noch keine Bereiche angelegt. Klicke auf <strong>+ Zone</strong> – die Zone wird
+            direkt der aktiven Ebene im Ebenen-Baum zugeordnet.
           </p>
         ) : (
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             {zones.definitions.map((z) => {
               const isSelected = z.id === activeZoneId;
               const stats = statsMap.get(z.id);
               const sqmLabel = stats
                 ? `${stats.areaSqm.toFixed(1).replace('.', ',')} m²`
                 : '0,0 m²';
-              const isVis = z.visible !== false;
+              const layerVis = isLayerEffectivelyVisible(z.layerId, layers);
+              const layerLocked = isLayerEffectivelyLocked(z.layerId, layers);
+              const isVis = z.visible !== false && layerVis;
+              const smoothLevel = z.smoothLevel ?? 0;
+              const smoothStyle: ZoneSmoothStyle = z.smoothStyle ?? 'architectural';
 
               return (
                 <div
                   key={z.id}
                   onClick={() => {
                     setActiveZoneId(z.id);
-                    setActiveTool('zone-paint');
+                    if (!layerLocked && layerVis) setActiveTool('zone-paint');
                   }}
-                  className={`group rounded-md border p-1.5 transition cursor-pointer ${
+                  className={`rounded-md border p-2 space-y-1.5 transition cursor-pointer ${
                     isSelected && activeTool === 'zone-paint'
                       ? 'bg-white border-rose-500 ring-2 ring-rose-300/70 shadow-xs'
-                      : 'bg-white/85 border-rose-200 hover:border-rose-400'
+                      : 'bg-white/90 border-rose-200 hover:border-rose-400'
                   } ${!isVis ? 'opacity-55' : ''}`}
                 >
+                  {/* Zeile 1: Farbe + Name + m² */}
                   <div className="flex items-center gap-1.5">
                     <input
                       type="color"
@@ -245,7 +274,109 @@ export const ZonesPanel: React.FC = () => {
                     </span>
                   </div>
 
-                  <div className="flex items-center justify-end gap-1 mt-1 pt-1 border-t border-rose-100">
+                  {/* Zeile 2: Ebenenzuordnung */}
+                  <div
+                    className="flex items-center gap-1.5"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <Layers className="w-3 h-3 text-indigo-600 shrink-0" />
+                    <select
+                      value={z.layerId}
+                      onChange={(e) => updateZoneDef(z.id, { layerId: e.target.value })}
+                      className="flex-1 min-w-0 text-[11px] rounded border border-indigo-200 bg-indigo-50/50 px-1.5 py-0.5 text-slate-700 focus:outline-none focus:border-indigo-500"
+                      title="Zugeordnete Ebene im Ebenen-Baum"
+                    >
+                      {assignableLayers.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.name}
+                        </option>
+                      ))}
+                    </select>
+                    {!layerVis && (
+                      <span className="text-[10px] text-slate-400 shrink-0" title="Ebene ausgeblendet">
+                        (versteckt)
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Zeile 3: Glätten-Steuerung (sobald bemalt) */}
+                  {z.cells.length > 0 && (
+                    <div
+                      className="pt-1.5 border-t border-rose-100 space-y-1.5"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            smoothZone(z.id, smoothLevel >= 3 ? 1 : smoothLevel + 1, smoothStyle)
+                          }
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold border transition ${
+                            smoothLevel > 0
+                              ? 'bg-rose-600 text-white border-rose-700 hover:bg-rose-700'
+                              : 'bg-rose-50 text-rose-900 border-rose-300 hover:bg-rose-100'
+                          }`}
+                          title="Bemalte Form glätten (mehrfach klicken für Stufe 1 → 2 → 3)"
+                        >
+                          <Sparkles className="w-3 h-3" />
+                          Glätten{smoothLevel > 0 ? ` (${smoothLevel})` : ''}
+                        </button>
+
+                        {/* Stufen-Schnellwahl: Roh / 1 / 2 / 3 */}
+                        <div className="flex items-center rounded border border-rose-200 bg-rose-50/60 p-0.5 text-[10px] font-mono">
+                          {[0, 1, 2, 3].map((lvl) => (
+                            <button
+                              key={lvl}
+                              type="button"
+                              onClick={() => smoothZone(z.id, lvl, smoothStyle)}
+                              className={`px-1.5 py-0.5 rounded transition ${
+                                smoothLevel === lvl
+                                  ? 'bg-white text-rose-900 font-bold shadow-2xs'
+                                  : 'text-slate-500 hover:text-slate-800'
+                              }`}
+                              title={lvl === 0 ? 'Ungeglättetes Pinsel-Raster' : `Glättungsstufe ${lvl}`}
+                            >
+                              {lvl === 0 ? 'Roh' : lvl}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Stil: Gerade (Architektur) vs Weich (Organisch) */}
+                      {smoothLevel > 0 && (
+                        <div className="flex items-center gap-1 text-[10px]">
+                          <span className="text-slate-500 mr-0.5">Stil:</span>
+                          <button
+                            type="button"
+                            onClick={() => smoothZone(z.id, smoothLevel, 'architectural')}
+                            className={`flex-1 py-0.5 rounded border font-medium ${
+                              smoothStyle === 'architectural'
+                                ? 'bg-slate-800 text-white border-slate-800'
+                                : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                            }`}
+                            title="Begradigt Kanten architektonisch (ideal für Räume & Hallen)"
+                          >
+                            Gerade
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => smoothZone(z.id, smoothLevel, 'organic')}
+                            className={`flex-1 py-0.5 rounded border font-medium ${
+                              smoothStyle === 'organic'
+                                ? 'bg-slate-800 text-white border-slate-800'
+                                : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                            }`}
+                            title="Weiche, abgerundete Konturen"
+                          >
+                            Weich
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Zeile 4: Aktions-Icons */}
+                  <div className="flex items-center justify-end gap-1 pt-1 border-t border-rose-100">
                     <button
                       type="button"
                       onClick={(e) => {
@@ -253,7 +384,7 @@ export const ZonesPanel: React.FC = () => {
                         updateZoneDef(z.id, { labelOffset: { x: 0, y: 0 } });
                       }}
                       className="p-0.5 rounded text-slate-500 hover:bg-rose-100 hover:text-rose-800"
-                      title="Beschriftung wieder im Schwerpunkt zentrieren"
+                      title="Beschriftung wieder zentrieren"
                     >
                       <Crosshair className="w-3 h-3" />
                     </button>
@@ -261,18 +392,25 @@ export const ZonesPanel: React.FC = () => {
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        updateZoneDef(z.id, { visible: !isVis });
+                        updateZoneDef(z.id, { visible: z.visible === false ? true : false });
                       }}
                       className="p-0.5 rounded text-slate-500 hover:bg-rose-100 hover:text-rose-800"
-                      title={isVis ? 'Zone ausblenden' : 'Zone einblenden'}
+                      title={z.visible === false ? 'Zone einblenden' : 'Zone ausblenden'}
                     >
-                      {isVis ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                      {z.visible === false ? (
+                        <EyeOff className="w-3 h-3" />
+                      ) : (
+                        <Eye className="w-3 h-3" />
+                      )}
                     </button>
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (stats && stats.cellCount > 0 && confirm(`Alle bemalten Flächen von „${z.name}“ leeren?`)) {
+                        if (
+                          z.cells.length > 0 &&
+                          confirm(`Alle bemalten Flächen von „${z.name}“ leeren?`)
+                        ) {
                           clearZoneCells(z.id);
                         }
                       }}
@@ -300,9 +438,9 @@ export const ZonesPanel: React.FC = () => {
             })}
 
             <div className="flex items-center justify-between text-[11px] text-rose-900/75 pt-1 px-0.5">
-              <span>Bemalte Gesamtfläche:</span>
+              <span>Sichtbare Zonenfläche:</span>
               <span className="font-mono font-semibold text-rose-950">
-                {totalSqm.toFixed(1).replace('.', ',')} m²
+                {visibleTotalSqm.toFixed(1).replace('.', ',')} m²
               </span>
             </div>
           </div>

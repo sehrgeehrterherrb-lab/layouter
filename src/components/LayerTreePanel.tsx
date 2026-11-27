@@ -28,6 +28,8 @@ import { PanelBox } from './PanelBox';
 export const LayerTreePanel: React.FC = () => {
   const layers = useLayoutStore((s) => s.project.layers);
   const items = useLayoutStore((s) => s.project.items);
+  const zoneDefs = useLayoutStore((s) => s.project.zones.definitions);
+  const dimensions = useLayoutStore((s) => s.project.dimensions);
   const activeLayerId = useLayoutStore((s) => s.activeLayerId);
 
   const setActiveLayer = useLayoutStore((s) => s.setActiveLayer);
@@ -58,11 +60,17 @@ export const LayerTreePanel: React.FC = () => {
     return map;
   }, [layers]);
 
-  // Anzahl platzierter Objekte inkl. Unterebenen zählen
+  // Anzahl platzierter Entities (Objekte + Zonen + Maßlinien) inkl. Unterebenen zählen
   const countMap = useMemo(() => {
     const direct = new Map<string, number>();
     for (const it of items) {
       direct.set(it.layerId, (direct.get(it.layerId) ?? 0) + 1);
+    }
+    for (const z of zoneDefs) {
+      direct.set(z.layerId, (direct.get(z.layerId) ?? 0) + 1);
+    }
+    for (const d of dimensions) {
+      direct.set(d.layerId, (direct.get(d.layerId) ?? 0) + 1);
     }
     const total = new Map<string, number>();
     for (const l of layers) {
@@ -74,7 +82,7 @@ export const LayerTreePanel: React.FC = () => {
       total.set(l.id, sum);
     }
     return total;
-  }, [items, layers]);
+  }, [dimensions, items, layers, zoneDefs]);
 
   const startRename = (layer: Layer) => {
     setEditingId(layer.id);
