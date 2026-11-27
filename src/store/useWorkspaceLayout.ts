@@ -5,6 +5,7 @@ export type PanelId =
   | 'library'
   | 'inspector'
   | 'zones'
+  | 'tools'
   | 'floorplan'
   | 'shortcuts';
 
@@ -75,10 +76,20 @@ export function createDefaultWorkspaceLayout(): PersistedWorkspaceLayout {
         width: 310,
         height: 380,
       },
+      tools: {
+        id: 'tools',
+        dock: 'right',
+        order: 2,
+        open: false,
+        x: 440,
+        y: 260,
+        width: 300,
+        height: 300,
+      },
       floorplan: {
         id: 'floorplan',
         dock: 'right',
-        order: 2,
+        order: 3,
         open: false,
         x: 460,
         y: 120,
@@ -88,7 +99,7 @@ export function createDefaultWorkspaceLayout(): PersistedWorkspaceLayout {
       shortcuts: {
         id: 'shortcuts',
         dock: 'right',
-        order: 3,
+        order: 4,
         open: false,
         x: 500,
         y: 160,

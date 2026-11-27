@@ -39,7 +39,6 @@ export const ExportModal: React.FC = () => {
   const project = useLayoutStore((s) => s.project);
   const exportCropRect = useLayoutStore((s) => s.exportCropRect);
   const showClearance = useLayoutStore((s) => s.showClearance);
-  const showDimensions = useLayoutStore((s) => s.showDimensions);
   const resolveTemplate = useLayoutStore((s) => s.resolveTemplate);
   const closeExportModal = useLayoutStore((s) => s.closeExportModal);
   const startExportCropSelection = useLayoutStore((s) => s.startExportCropSelection);
@@ -81,7 +80,6 @@ export const ExportModal: React.FC = () => {
     setLocation(project.meta.location ?? '');
     setAuthor(project.meta.author ?? '');
     setIncludeClearance(showClearance);
-    setIncludeDimensions(showDimensions);
     setCropMode(exportCropRect ? 'custom' : 'all');
 
     let cancelled = false;
@@ -99,7 +97,6 @@ export const ExportModal: React.FC = () => {
     project.meta.location,
     project.meta.name,
     showClearance,
-    showDimensions,
   ]);
 
   const currentOptions: ExportOptions = {

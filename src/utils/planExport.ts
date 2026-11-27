@@ -13,6 +13,10 @@ import {
 } from './layerTree';
 import { formatLengthMm, formatSmartMm } from './units';
 import { computeSingleZoneStats, renderRasterZoneToOffscreenCanvas } from './zoneCanvas';
+import {
+  estimateAnnotationBoxHeightMm,
+  resolveFontFamilyCss,
+} from '../components/AnnotationShape';
 
 export type PaperFormat = 'a4' | 'a3';
 export type PaperOrientation = 'landscape' | 'portrait';
@@ -136,11 +140,11 @@ export function computeAutoContentBoundsMm(
     expand(b.minX, b.minY, b.maxX, b.maxY);
   }
 
-  // Sichtbare Zonen
-  if (options.includeZones && (project.zones.visible ?? true)) {
+  // Sichtbare Zonen (rein über Ebenen-Sichtbarkeit!)
+  if (options.includeZones) {
     const cs = project.zones.cellSizeMm;
     for (const z of project.zones.definitions) {
-      if (z.visible === false || !isLayerEffectivelyVisible(z.layerId, project.layers)) continue;
+      if (!isLayerEffectivelyVisible(z.layerId, project.layers)) continue;
       if (z.smoothedPolygons && z.smoothedPolygons.length > 0 && (z.smoothLevel ?? 0) > 0) {
         for (const flat of z.smoothedPolygons) {
           for (let i = 0; i < flat.length; i += 2) {
@@ -164,6 +168,16 @@ export function computeAutoContentBoundsMm(
     for (const d of project.dimensions) {
       if (!isLayerEffectivelyVisible(d.layerId, project.layers)) continue;
       expand(d.x1, d.y1, d.x2, d.y2);
+    }
+  }
+
+  // Sichtbare Beschriftungen / Kommentare
+  for (const a of project.annotations ?? []) {
+    if (!isLayerEffectivelyVisible(a.layerId, project.layers)) continue;
+    const h = estimateAnnotationBoxHeightMm(a);
+    expand(a.x - a.width / 2, a.y - h / 2, a.x + a.width / 2, a.y + h / 2);
+    if (a.kind === 'callout' && a.pointerX !== undefined && a.pointerY !== undefined) {
+      expand(a.pointerX, a.pointerY, a.pointerX, a.pointerY);
     }
   }
 
@@ -233,11 +247,11 @@ export function computeExportLegendData(
     a.category === b.category ? b.count - a.count : a.category.localeCompare(b.category, 'de'),
   );
 
-  // Sichtbare Zonen im Ausschnitt
+  // Sichtbare Zonen im Ausschnitt (rein über Ebenen-Sichtbarkeit)
   const zones: LegendZoneEntry[] = [];
-  if (options.includeZones && (project.zones.visible ?? true)) {
+  if (options.includeZones) {
     for (const z of project.zones.definitions) {
-      if (z.visible === false || !isLayerEffectivelyVisible(z.layerId, project.layers)) continue;
+      if (!isLayerEffectivelyVisible(z.layerId, project.layers)) continue;
       const stats = computeSingleZoneStats(z, project.zones.cellSizeMm);
       if (stats.areaSqm <= 0.01) continue;
       if (!inRect(stats.centroidXMm, stats.centroidYMm, Math.max(worldRect.width, worldRect.height) * 0.5)) {
@@ -472,12 +486,10 @@ export function renderPlanViewportToCanvas(
 
   const layerZOrder = getLayerZOrderMap(project.layers);
 
-  // 3. Ebenen-gebundene Zonen (geglättet als Vektor oder Roh-Raster)
-  const visibleZones = options.includeZones && (project.zones.visible ?? true)
+  // 3. Ebenen-gebundene Zonen (rein über Ebenen-Sichtbarkeit!)
+  const visibleZones = options.includeZones
     ? project.zones.definitions
-        .filter(
-          (z) => z.visible !== false && isLayerEffectivelyVisible(z.layerId, project.layers),
-        )
+        .filter((z) => isLayerEffectivelyVisible(z.layerId, project.layers))
         .sort((a, b) => (layerZOrder.get(a.layerId) ?? 0) - (layerZOrder.get(b.layerId) ?? 0))
     : [];
 
@@ -675,7 +687,13 @@ export function renderPlanViewportToCanvas(
     );
   }
 
-  // 7. Arbeitsplatz-Beschriftungen (kästchenlos!)
+  // 7. Arbeitsplatz-Beschriftungen (kästchenlos!) + Einzel-Item-Beschriftungen (nur wenn ungruppiert!)
+  for (const it of visibleItems) {
+    if (it.groupId || !it.label || !it.label.trim()) continue;
+    const fontPx = Math.max(8.5, uiUnit * 10.5);
+    drawHaloText(it.label.trim(), toX(it.x), toY(it.y), fontPx, '#0f172a');
+  }
+
   for (const w of visibleWorkstations) {
     const lx = toX(w.centerX + w.ws.labelOffset.x);
     const ly = toY(w.centerY + w.ws.labelOffset.y);
@@ -683,7 +701,7 @@ export function renderPlanViewportToCanvas(
     drawHaloText(w.ws.name, lx, ly, fontPx, '#0f172a');
   }
 
-  // 8. Technische Maßlinien für Handwerker
+  // 8. Technische Maßlinien für Handwerker (rein ebenengesteuert)
   if (options.includeDimensions) {
     for (const d of project.dimensions) {
       if (!isLayerEffectivelyVisible(d.layerId, project.layers)) continue;
@@ -750,6 +768,121 @@ export function renderPlanViewportToCanvas(
         angleRad,
       );
     }
+  }
+
+  // 9. Freie Beschriftungen, Kommentare & Sprechblasen (rein ebenengesteuert)
+  const visibleAnnotations = (project.annotations ?? [])
+    .filter((a) => isLayerEffectivelyVisible(a.layerId, project.layers))
+    .sort((a, b) => (layerZOrder.get(a.layerId) ?? 0) - (layerZOrder.get(b.layerId) ?? 0));
+
+  for (const ann of visibleAnnotations) {
+    const layerOp = getLayerEffectiveOpacity(ann.layerId, project.layers);
+    const boxHMm = estimateAnnotationBoxHeightMm(ann);
+    const wPx = ann.width * pxPerMm;
+    const hPx = boxHMm * pxPerMm;
+    const cxPx = toX(ann.x);
+    const cyPx = toY(ann.y);
+    const hasBox = Boolean(ann.backgroundColor || (ann.borderColor && ann.borderWidth > 0));
+    const fontPx = Math.max(8, ann.fontSizeMm * pxPerMm);
+    const strokeW = ann.borderWidth > 0 ? Math.max(1, ann.borderWidth * uiUnit * 0.9) : 0;
+
+    ctx.save();
+    ctx.globalAlpha = layerOp;
+
+    // Sprechblasen-Zeiger
+    if (ann.kind === 'callout') {
+      const pX = toX(ann.pointerX ?? ann.x - ann.width * 0.4);
+      const pY = toY(ann.pointerY ?? ann.y + boxHMm * 0.8);
+      const dx = pX - cxPx;
+      const dy = pY - cyPx;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 1) {
+        const nx = -dy / dist;
+        const ny = dx / dist;
+        const baseHalf = Math.min(wPx * 0.18, hPx * 0.35, fontPx * 0.85);
+        ctx.beginPath();
+        ctx.moveTo(cxPx + nx * baseHalf, cyPx + ny * baseHalf);
+        ctx.lineTo(pX, pY);
+        ctx.lineTo(cxPx - nx * baseHalf, cyPx - ny * baseHalf);
+        ctx.closePath();
+        ctx.fillStyle = ann.backgroundColor ?? '#ffffff';
+        ctx.fill();
+        ctx.strokeStyle = ann.borderColor ?? '#334155';
+        ctx.lineWidth = Math.max(1, strokeW);
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+      }
+    }
+
+    // Box & Text
+    ctx.translate(cxPx, cyPx);
+    if (ann.rotation) ctx.rotate((ann.rotation * Math.PI) / 180);
+
+    if (hasBox) {
+      const r = Math.min(fontPx * 0.35, 10 * uiUnit);
+      const bx = -wPx / 2;
+      const by = -hPx / 2;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, wPx, hPx, r);
+      if (ann.backgroundColor) {
+        ctx.fillStyle = ann.backgroundColor;
+        ctx.fill();
+      }
+      if (ann.borderColor && ann.borderWidth > 0) {
+        ctx.strokeStyle = ann.borderColor;
+        ctx.lineWidth = strokeW;
+        ctx.stroke();
+      }
+    }
+
+    const padX = hasBox ? fontPx * 0.5 : 0;
+    const padY = hasBox ? fontPx * 0.4 : 0;
+    const innerW = Math.max(fontPx * 2, wPx - padX * 2);
+    const weight = ann.bold ? '700' : '400';
+    const style = ann.italic ? 'italic' : 'normal';
+    ctx.font = `${style} ${weight} ${fontPx}px ${resolveFontFamilyCss(ann.fontFamily)}`;
+    ctx.textBaseline = 'top';
+    ctx.textAlign = ann.align;
+
+    // Wortumbruch pro Absatz
+    const wrappedLines: string[] = [];
+    for (const para of (ann.text || '').split('\n')) {
+      const words = para.split(' ');
+      let current = '';
+      for (const word of words) {
+        const test = current ? `${current} ${word}` : word;
+        if (ctx.measureText(test).width > innerW && current) {
+          wrappedLines.push(current);
+          current = word;
+        } else {
+          current = test;
+        }
+      }
+      wrappedLines.push(current);
+    }
+
+    const lineH = fontPx * 1.25;
+    const textX =
+      ann.align === 'left'
+        ? -wPx / 2 + padX
+        : ann.align === 'right'
+          ? wPx / 2 - padX
+          : 0;
+    let textY = -hPx / 2 + padY;
+
+    for (const line of wrappedLines) {
+      if (!ann.backgroundColor) {
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+        ctx.lineWidth = Math.max(2, fontPx * 0.22);
+        ctx.strokeText(line, textX, textY);
+      }
+      ctx.fillStyle = ann.textColor;
+      ctx.fillText(line, textX, textY);
+      textY += lineH;
+    }
+
+    ctx.restore();
   }
 
   return canvas;

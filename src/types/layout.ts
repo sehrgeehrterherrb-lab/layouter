@@ -56,7 +56,15 @@ export interface FloorPlanData {
   offsetY: number;
 }
 
-export type LayerType = 'floorplan' | 'variant' | 'zones' | 'furniture' | 'mobile' | 'dimensions' | 'custom';
+export type LayerType =
+  | 'floorplan'
+  | 'variant'
+  | 'zones'
+  | 'furniture'
+  | 'mobile'
+  | 'dimensions'
+  | 'annotations'
+  | 'custom';
 
 /**
  * Baumartige Ebene:
@@ -84,6 +92,8 @@ export interface PlacedItem {
   y: number;
   /** Drehung in Grad (0..360) */
   rotation: number;
+  /** Optionale Einzel-Beschriftung (wird ausgeblendet, sobald das Item gruppiert ist) */
+  label?: string;
   /** Optionale Zugehörigkeit zu einer Arbeitsplatz-Gruppe (immer auf derselben Ebene) */
   groupId?: string;
 }
@@ -129,6 +139,41 @@ export interface DimensionLine {
   label?: string;
 }
 
+export type AnnotationKind = 'text' | 'callout';
+export type AnnotationFontFamily = 'sans' | 'serif' | 'mono';
+export type AnnotationAlign = 'left' | 'center' | 'right';
+
+/**
+ * Freie Beschriftung / Kommentar / Sprechblase auf dem Plan (ebenengebunden).
+ */
+export interface Annotation {
+  id: string;
+  layerId: string;
+  kind: AnnotationKind;
+  text: string;
+  /** Mittelpunkt der Textbox in mm */
+  x: number;
+  y: number;
+  /** Breite der Textbox in mm */
+  width: number;
+  /** Zielpunkt der Sprechblasen-Spitze in Welt-mm (nur bei kind === 'callout') */
+  pointerX?: number;
+  pointerY?: number;
+  fontFamily: AnnotationFontFamily;
+  /** Schriftgröße in realen mm (z. B. 220 mm ≈ gut lesbar in einer Halle) */
+  fontSizeMm: number;
+  bold: boolean;
+  italic: boolean;
+  align: AnnotationAlign;
+  textColor: string;
+  /** null = kein Hintergrund (transparent) */
+  backgroundColor: string | null;
+  /** null = kein Rahmen */
+  borderColor: string | null;
+  borderWidth: number;
+  rotation: number;
+}
+
 export interface ProjectMeta {
   name: string;
   location?: string;
@@ -153,14 +198,18 @@ export interface Project {
     cells?: Record<string, string>;
   };
   dimensions: DimensionLine[];
+  annotations: Annotation[];
 }
 
 export type ActiveTool =
   | 'select'
+  | 'pan'
   | 'calibrate'
   | 'zone-paint'
   | 'zone-erase'
   | 'dimension'
+  | 'annotation-text'
+  | 'annotation-callout'
   | 'export-area';
 
 export interface CropRectMm {

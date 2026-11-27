@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Layers,
   Eye,
@@ -15,6 +15,8 @@ import {
   Pencil,
   ArrowUp,
   ArrowDown,
+  ImagePlus,
+  Ruler,
 } from 'lucide-react';
 import type { Layer } from '../types/layout';
 import { useLayoutStore } from '../store/useLayoutStore';
@@ -25,12 +27,19 @@ import {
 } from '../utils/layerTree';
 import { PanelBox } from './PanelBox';
 
-export const LayerTreePanel: React.FC = () => {
-  const layers = useLayoutStore((s) => s.project.layers);
-  const items = useLayoutStore((s) => s.project.items);
-  const zoneDefs = useLayoutStore((s) => s.project.zones.definitions);
-  const dimensions = useLayoutStore((s) => s.project.dimensions);
+interface LayerTreePanelProps {
+  onFloorPlanImported?: () => void;
+}
+
+export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImported }) => {
+  const project = useLayoutStore((s) => s.project);
+  const layers = project.layers;
+  const items = project.items;
+  const zoneDefs = project.zones.definitions;
+  const dimensions = project.dimensions;
+  const annotations = project.annotations ?? [];
   const activeLayerId = useLayoutStore((s) => s.activeLayerId);
+  const activeTool = useLayoutStore((s) => s.activeTool);
 
   const setActiveLayer = useLayoutStore((s) => s.setActiveLayer);
   const addLayer = useLayoutStore((s) => s.addLayer);
@@ -41,9 +50,31 @@ export const LayerTreePanel: React.FC = () => {
   const moveLayerOrder = useLayoutStore((s) => s.moveLayerOrder);
   const duplicateLayerSubtree = useLayoutStore((s) => s.duplicateLayerSubtree);
   const deleteLayerSubtree = useLayoutStore((s) => s.deleteLayerSubtree);
+  const importFloorPlanImage = useLayoutStore((s) => s.importFloorPlanImage);
+  const setActiveTool = useLayoutStore((s) => s.setActiveTool);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
+  const floorPlanInputRef = useRef<HTMLInputElement>(null);
+
+  const hasFloorPlan = Boolean(project.floorPlan.imageDataUrl);
+
+  const handleFloorPlanFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = reader.result as string;
+      const img = new Image();
+      img.onload = () => {
+        importFloorPlanImage(dataUrl, img.naturalWidth, img.naturalHeight);
+        onFloorPlanImported?.();
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
 
   const childrenByParent = useMemo(() => {
     const map = new Map<string | null, Layer[]>();
@@ -70,6 +101,9 @@ export const LayerTreePanel: React.FC = () => {
     for (const d of dimensions) {
       direct.set(d.layerId, (direct.get(d.layerId) ?? 0) + 1);
     }
+    for (const a of annotations) {
+      direct.set(a.layerId, (direct.get(a.layerId) ?? 0) + 1);
+    }
     const total = new Map<string, number>();
     for (const l of layers) {
       const subIds = getSubtreeLayerIds(l.id, layers);
@@ -80,7 +114,7 @@ export const LayerTreePanel: React.FC = () => {
       total.set(l.id, sum);
     }
     return total;
-  }, [dimensions, items, layers, zoneDefs]);
+  }, [annotations, dimensions, items, layers, zoneDefs]);
 
   const activeLayer = useMemo(
     () => layers.find((l) => l.id === activeLayerId) ?? null,
@@ -130,11 +164,10 @@ export const LayerTreePanel: React.FC = () => {
             isActive
               ? 'bg-indigo-600 text-white border-indigo-700 font-medium shadow-xs'
               : isRoot
-                ? 'bg-indigo-100/80 text-indigo-950 border-indigo-200 font-semibold'
+                ? 'bg-indigo-100/85 text-indigo-950 border-indigo-300 font-semibold'
                 : 'bg-white/85 text-slate-800 border-indigo-200/60 hover:bg-indigo-100/60 cursor-pointer'
           } ${!effVisible && !isActive ? 'opacity-55' : ''}`}
         >
-          {/* Auf-/Zuklappen */}
           {hasChildren ? (
             <button
               type="button"
@@ -156,7 +189,6 @@ export const LayerTreePanel: React.FC = () => {
             <span className="w-3.5 shrink-0 inline-block" />
           )}
 
-          {/* Icon */}
           {isRoot ? (
             <MapIcon className="w-3.5 h-3.5 shrink-0 text-indigo-700" />
           ) : layer.parentId === ROOT_FLOORPLAN_LAYER_ID ? (
@@ -171,7 +203,6 @@ export const LayerTreePanel: React.FC = () => {
             />
           )}
 
-          {/* Voller, gut lesbarer Name */}
           {editingId === layer.id ? (
             <input
               type="text"
@@ -192,7 +223,6 @@ export const LayerTreePanel: React.FC = () => {
             </span>
           )}
 
-          {/* Objektanzahl */}
           {!isRoot && count > 0 && (
             <span
               className={`text-[10px] font-mono px-1 rounded shrink-0 ${
@@ -204,8 +234,40 @@ export const LayerTreePanel: React.FC = () => {
             </span>
           )}
 
-          {/* In der Zeile NUR Auge & Schloss – hält Namen maximal breit & lesbar */}
+          {/* Root-Ebene Grundriss: Grundriss laden + Kalibrieren direkt neben Auge & Schloss */}
           <div className="flex items-center gap-0.5 shrink-0">
+            {isRoot && (
+              <>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    floorPlanInputRef.current?.click();
+                  }}
+                  className="p-0.5 rounded hover:bg-indigo-200 text-sky-700"
+                  title="Grundriss-Bild laden (PNG / JPG)"
+                >
+                  <ImagePlus className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={!hasFloorPlan}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setActiveTool(activeTool === 'calibrate' ? 'select' : 'calibrate');
+                  }}
+                  className={`p-0.5 rounded disabled:opacity-30 ${
+                    activeTool === 'calibrate'
+                      ? 'bg-amber-500 text-white'
+                      : 'hover:bg-indigo-200 text-amber-700'
+                  }`}
+                  title="Grundriss kalibrieren (2-Punkt-Maßstab)"
+                >
+                  <Ruler className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
+
             <button
               type="button"
               onClick={(e) => {
@@ -275,7 +337,14 @@ export const LayerTreePanel: React.FC = () => {
         </button>
       }
     >
-      {/* Kompakte Aktionsleiste für die ausgewählte Ebene (nimmt den Namen keinen Platz weg!) */}
+      <input
+        ref={floorPlanInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        className="hidden"
+        onChange={handleFloorPlanFile}
+      />
+
       {activeLayer && activeLayer.type !== 'floorplan' && (
         <div className="px-2 py-1 border-b border-indigo-200/80 bg-indigo-100/50 flex items-center justify-between gap-1">
           <div className="flex items-center gap-0.5">
@@ -312,7 +381,7 @@ export const LayerTreePanel: React.FC = () => {
               disabled={!canMoveUp}
               onClick={() => moveLayerOrder(activeLayer.id, 'up')}
               className="p-1 rounded text-indigo-900 bg-white/80 hover:bg-white border border-indigo-200 disabled:opacity-30"
-              title="Nach oben (weiter in den Vordergrund)"
+              title="Nach oben (weiter in den Hintergrund)"
             >
               <ArrowUp className="w-3 h-3" />
             </button>
@@ -321,7 +390,7 @@ export const LayerTreePanel: React.FC = () => {
               disabled={!canMoveDown}
               onClick={() => moveLayerOrder(activeLayer.id, 'down')}
               className="p-1 rounded text-indigo-900 bg-white/80 hover:bg-white border border-indigo-200 disabled:opacity-30"
-              title="Nach unten (weiter in den Hintergrund)"
+              title="Nach unten (weiter in den Vordergrund)"
             >
               <ArrowDown className="w-3 h-3" />
             </button>
@@ -345,14 +414,14 @@ export const LayerTreePanel: React.FC = () => {
         </div>
       )}
 
-      <div className="p-2 flex-1 min-h-24 max-h-60 overflow-y-auto space-y-1">
+      <div className="p-2 flex-1 min-h-24 max-h-64 overflow-y-auto space-y-1">
         {roots.map((root) => renderNode(root, 0))}
       </div>
 
       <div className="px-2.5 py-1 border-t border-indigo-200/80 bg-indigo-100/45 text-[10px] text-indigo-900/70 flex items-center justify-between">
-        <span>↑ Vordergrund</span>
+        <span>↑ Hintergrund</span>
         <span>Doppelklick = Umbenennen</span>
-        <span>↓ Hintergrund</span>
+        <span>↓ Vordergrund</span>
       </div>
     </PanelBox>
   );

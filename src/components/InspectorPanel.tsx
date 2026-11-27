@@ -15,7 +15,13 @@ import {
   Ungroup,
   Crosshair,
   Pencil,
+  Bold,
+  Italic,
+  AlignLeft,
+  AlignCenter,
+  AlignRight,
 } from 'lucide-react';
+import type { AnnotationAlign, AnnotationFontFamily } from '../types/layout';
 import { useLayoutStore } from '../store/useLayoutStore';
 import { getPartsBounds } from '../utils/geometry';
 import { formatLengthMm, formatSmartMm } from '../utils/units';
@@ -25,6 +31,7 @@ export const ObjectInspectorPanel: React.FC = () => {
   const project = useLayoutStore((s) => s.project);
   const selectedItemIds = useLayoutStore((s) => s.selectedItemIds);
   const selectedDimensionId = useLayoutStore((s) => s.selectedDimensionId);
+  const selectedAnnotationId = useLayoutStore((s) => s.selectedAnnotationId);
   const editingGroupId = useLayoutStore((s) => s.editingGroupId);
   const hasClipboard = useLayoutStore((s) => Boolean(s.clipboard && s.clipboard.items.length > 0));
 
@@ -45,10 +52,17 @@ export const ObjectInspectorPanel: React.FC = () => {
   const selectDimension = useLayoutStore((s) => s.selectDimension);
   const updateDimension = useLayoutStore((s) => s.updateDimension);
   const deleteDimension = useLayoutStore((s) => s.deleteDimension);
+  const updateAnnotation = useLayoutStore((s) => s.updateAnnotation);
+  const deleteAnnotation = useLayoutStore((s) => s.deleteAnnotation);
 
   const selectedDimension = useMemo(
     () => project.dimensions.find((d) => d.id === selectedDimensionId) ?? null,
     [project.dimensions, selectedDimensionId],
+  );
+
+  const selectedAnnotation = useMemo(
+    () => (project.annotations ?? []).find((a) => a.id === selectedAnnotationId) ?? null,
+    [project.annotations, selectedAnnotationId],
   );
 
   const selectedItems = useMemo(
@@ -112,6 +126,27 @@ export const ObjectInspectorPanel: React.FC = () => {
                 Gruppen-Bearbeitung beenden (Esc)
               </button>
             )}
+
+            {/* Optionale Einzel-Beschriftung (wird ausgeblendet, sobald Item gruppiert ist) */}
+            <div>
+              <label className="block text-xs font-medium text-emerald-950/80 mb-1">
+                Beschriftung (optional)
+              </label>
+              <input
+                type="text"
+                value={singleItem.label ?? ''}
+                disabled={Boolean(singleItem.groupId)}
+                placeholder={
+                  singleItem.groupId
+                    ? 'In Gruppe ausgeblendet (AP-Name gilt)'
+                    : 'z. B. Drucker, Scanner, Reserve…'
+                }
+                onChange={(e) =>
+                  updateItem(singleItem.id, { label: e.target.value || undefined })
+                }
+                className="w-full rounded-md border border-emerald-300 bg-white px-2 py-1 text-xs focus:border-emerald-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+              />
+            </div>
 
             <div>
               <label className="block text-xs font-medium text-emerald-950/80 mb-1">Ebene</label>
@@ -458,8 +493,363 @@ export const ObjectInspectorPanel: React.FC = () => {
           </div>
         )}
 
+        {/* Fall D2: Freie Beschriftung / Kommentar / Sprechblase (PowerPoint-Stil) */}
+        {selectedAnnotation && selectedItems.length === 0 && !selectedDimension && (
+          <div className="space-y-3">
+            <div className="rounded-md bg-white/95 border border-sky-300 p-2.5 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-sky-700">
+                  {selectedAnnotation.kind === 'callout' ? 'Sprechblase' : 'Beschriftung'}
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => updateAnnotation(selectedAnnotation.id, { kind: 'text' })}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-medium border ${
+                      selectedAnnotation.kind === 'text'
+                        ? 'bg-sky-700 text-white border-sky-800'
+                        : 'bg-white text-slate-600 border-slate-300'
+                    }`}
+                  >
+                    Text
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateAnnotation(selectedAnnotation.id, {
+                        kind: 'callout',
+                        pointerX: selectedAnnotation.pointerX ?? selectedAnnotation.x - 1200,
+                        pointerY: selectedAnnotation.pointerY ?? selectedAnnotation.y + 1400,
+                        backgroundColor: selectedAnnotation.backgroundColor ?? '#ffffff',
+                        borderColor: selectedAnnotation.borderColor ?? '#334155',
+                        borderWidth: selectedAnnotation.borderWidth || 2,
+                      })
+                    }
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-medium border ${
+                      selectedAnnotation.kind === 'callout'
+                        ? 'bg-sky-700 text-white border-sky-800'
+                        : 'bg-white text-slate-600 border-slate-300'
+                    }`}
+                  >
+                    Sprechblase
+                  </button>
+                </div>
+              </div>
+
+              <textarea
+                rows={3}
+                value={selectedAnnotation.text}
+                onChange={(e) =>
+                  updateAnnotation(selectedAnnotation.id, { text: e.target.value })
+                }
+                placeholder="Text eingeben…"
+                className="w-full rounded border border-sky-300 bg-white px-2 py-1.5 text-xs focus:border-sky-600 focus:outline-none resize-y"
+              />
+
+              {/* Schnell-Stile */}
+              <div className="grid grid-cols-3 gap-1 text-[10px]">
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateAnnotation(selectedAnnotation.id, {
+                      kind: 'text',
+                      backgroundColor: null,
+                      borderColor: null,
+                      borderWidth: 0,
+                    })
+                  }
+                  className="py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-medium"
+                >
+                  Nur Text
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateAnnotation(selectedAnnotation.id, {
+                      backgroundColor: '#ffffff',
+                      borderColor: '#334155',
+                      borderWidth: 2,
+                    })
+                  }
+                  className="py-1 rounded border border-slate-400 bg-white hover:bg-slate-50 text-slate-800 font-medium"
+                >
+                  Rahmen
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateAnnotation(selectedAnnotation.id, {
+                      backgroundColor: '#fef3c7',
+                      borderColor: '#d97706',
+                      borderWidth: 2,
+                    })
+                  }
+                  className="py-1 rounded border border-amber-400 bg-amber-50 hover:bg-amber-100 text-amber-950 font-medium"
+                >
+                  Notiz-Box
+                </button>
+              </div>
+            </div>
+
+            {/* Schriftart, Größe, Fett/Kursiv, Ausrichtung */}
+            <div className="space-y-2 rounded-md bg-white/85 border border-emerald-200 p-2.5">
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-0.5">Schriftart</label>
+                  <select
+                    value={selectedAnnotation.fontFamily}
+                    onChange={(e) =>
+                      updateAnnotation(selectedAnnotation.id, {
+                        fontFamily: e.target.value as AnnotationFontFamily,
+                      })
+                    }
+                    className="w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-xs"
+                  >
+                    <option value="sans">Sans (Modern)</option>
+                    <option value="serif">Serif (Klassisch)</option>
+                    <option value="mono">Mono (Technisch)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-0.5">
+                    Größe ({Math.round(selectedAnnotation.fontSizeMm / 10)} cm)
+                  </label>
+                  <input
+                    type="number"
+                    min={6}
+                    max={200}
+                    step={2}
+                    value={Math.round(selectedAnnotation.fontSizeMm / 10)}
+                    onChange={(e) =>
+                      updateAnnotation(selectedAnnotation.id, {
+                        fontSizeMm: Math.max(60, Number(e.target.value) * 10),
+                      })
+                    }
+                    className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-1">
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateAnnotation(selectedAnnotation.id, { bold: !selectedAnnotation.bold })
+                    }
+                    className={`p-1.5 rounded border ${
+                      selectedAnnotation.bold
+                        ? 'bg-slate-800 text-white border-slate-800'
+                        : 'bg-white text-slate-700 border-slate-300'
+                    }`}
+                    title="Fett"
+                  >
+                    <Bold className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateAnnotation(selectedAnnotation.id, {
+                        italic: !selectedAnnotation.italic,
+                      })
+                    }
+                    className={`p-1.5 rounded border ${
+                      selectedAnnotation.italic
+                        ? 'bg-slate-800 text-white border-slate-800'
+                        : 'bg-white text-slate-700 border-slate-300'
+                    }`}
+                    title="Kursiv"
+                  >
+                    <Italic className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-0.5">
+                  {(
+                    [
+                      ['left', AlignLeft],
+                      ['center', AlignCenter],
+                      ['right', AlignRight],
+                    ] as [AnnotationAlign, typeof AlignLeft][]
+                  ).map(([al, Icon]) => (
+                    <button
+                      key={al}
+                      type="button"
+                      onClick={() => updateAnnotation(selectedAnnotation.id, { align: al })}
+                      className={`p-1.5 rounded border ${
+                        selectedAnnotation.align === al
+                          ? 'bg-slate-800 text-white border-slate-800'
+                          : 'bg-white text-slate-700 border-slate-300'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Farben */}
+              <div className="space-y-1.5 pt-1 border-t border-slate-200 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-600">Textfarbe</span>
+                  <input
+                    type="color"
+                    value={selectedAnnotation.textColor}
+                    onChange={(e) =>
+                      updateAnnotation(selectedAnnotation.id, { textColor: e.target.value })
+                    }
+                    className="w-7 h-6 rounded border border-slate-300 cursor-pointer"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-1.5 text-slate-600 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={selectedAnnotation.backgroundColor !== null}
+                      onChange={(e) =>
+                        updateAnnotation(selectedAnnotation.id, {
+                          backgroundColor: e.target.checked ? '#ffffff' : null,
+                        })
+                      }
+                      className="accent-sky-600"
+                    />
+                    Hintergrund
+                  </label>
+                  {selectedAnnotation.backgroundColor !== null && (
+                    <input
+                      type="color"
+                      value={selectedAnnotation.backgroundColor}
+                      onChange={(e) =>
+                        updateAnnotation(selectedAnnotation.id, {
+                          backgroundColor: e.target.value,
+                        })
+                      }
+                      className="w-7 h-6 rounded border border-slate-300 cursor-pointer"
+                    />
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-1.5 text-slate-600 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={
+                        selectedAnnotation.borderColor !== null &&
+                        selectedAnnotation.borderWidth > 0
+                      }
+                      onChange={(e) =>
+                        updateAnnotation(selectedAnnotation.id, {
+                          borderColor: e.target.checked ? '#334155' : null,
+                          borderWidth: e.target.checked ? 2 : 0,
+                        })
+                      }
+                      className="accent-sky-600"
+                    />
+                    Rahmen
+                  </label>
+                  {selectedAnnotation.borderColor !== null &&
+                    selectedAnnotation.borderWidth > 0 && (
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          value={selectedAnnotation.borderWidth}
+                          onChange={(e) =>
+                            updateAnnotation(selectedAnnotation.id, {
+                              borderWidth: Number(e.target.value),
+                            })
+                          }
+                          className="text-[11px] rounded border border-slate-300 bg-white px-1 py-0.5"
+                        >
+                          <option value={1}>Dünn</option>
+                          <option value={2}>Normal</option>
+                          <option value={3}>Stark</option>
+                        </select>
+                        <input
+                          type="color"
+                          value={selectedAnnotation.borderColor}
+                          onChange={(e) =>
+                            updateAnnotation(selectedAnnotation.id, {
+                              borderColor: e.target.value,
+                            })
+                          }
+                          className="w-7 h-6 rounded border border-slate-300 cursor-pointer"
+                        />
+                      </div>
+                    )}
+                </div>
+              </div>
+
+              {/* Breite & Drehung */}
+              <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-200">
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-0.5">Breite (cm)</label>
+                  <input
+                    type="number"
+                    min={40}
+                    step={20}
+                    value={Math.round(selectedAnnotation.width / 10)}
+                    onChange={(e) =>
+                      updateAnnotation(selectedAnnotation.id, {
+                        width: Math.max(400, Number(e.target.value) * 10),
+                      })
+                    }
+                    className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-600 mb-0.5">Drehung (°)</label>
+                  <input
+                    type="number"
+                    step={5}
+                    value={selectedAnnotation.rotation}
+                    onChange={(e) =>
+                      updateAnnotation(selectedAnnotation.id, {
+                        rotation: Number(e.target.value) || 0,
+                      })
+                    }
+                    className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-emerald-950/80 mb-1">Ebene</label>
+              <select
+                value={selectedAnnotation.layerId}
+                onChange={(e) =>
+                  updateAnnotation(selectedAnnotation.id, { layerId: e.target.value })
+                }
+                className="w-full rounded-md border border-emerald-300 bg-white px-2 py-1 text-xs"
+              >
+                {assignableLayers.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {selectedAnnotation.kind === 'callout' && (
+              <p className="text-[11px] text-emerald-900/75">
+                Tipp: Ziehe den <strong>gelben Punkt</strong> an der Sprechblasen-Spitze auf die
+                gewünschte Stelle im Plan.
+              </p>
+            )}
+
+            <button
+              type="button"
+              onClick={() => deleteAnnotation(selectedAnnotation.id)}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-red-50 hover:bg-red-100 border border-red-200 text-red-700"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Beschriftung löschen (Entf)
+            </button>
+          </div>
+        )}
+
         {/* Fall E: Nichts ausgewählt */}
-        {selectedItems.length === 0 && !selectedDimension && (
+        {selectedItems.length === 0 && !selectedDimension && !selectedAnnotation && (
           <div className="space-y-3">
             <p className="text-xs text-emerald-950/70 leading-relaxed">
               Klicke ein Objekt oder eine Maßlinie an – oder ziehe einen{' '}

@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import type {
   ActiveTool,
+  Annotation,
+  AnnotationKind,
   CalibrationPoint,
   CropRectMm,
   DimensionLine,
@@ -76,6 +78,7 @@ export function createEmptyProject(name = 'Neuer Stellplan'): Project {
       definitions: [],
     },
     dimensions: [],
+    annotations: [],
   };
 }
 
@@ -114,6 +117,7 @@ interface LayoutState {
   activeLayerId: string;
   selectedItemIds: string[];
   selectedDimensionId: string | null;
+  selectedAnnotationId: string | null;
   /** Wenn gesetzt, bearbeitet der Nutzer gerade einzelne Objekte innerhalb dieser Gruppe */
   editingGroupId: string | null;
 
@@ -130,7 +134,6 @@ interface LayoutState {
 
   // View settings
   showClearance: boolean;
-  showDimensions: boolean;
   snapEnabled: boolean;
   gridSizeMm: number;
   displayUnit: DisplayUnit;
@@ -223,12 +226,22 @@ interface LayoutState {
   toggleZonesVisible: () => void;
   setZoneCellSizeMm: (cellSizeMm: number) => void;
 
-  // Dimensions (Maßlinien für Handwerker)
+  // Dimensions (Maßlinien für Handwerker – Sichtbarkeit rein über Ebenen-Logik!)
   selectDimension: (dimId: string | null) => void;
   addDimension: (x1: number, y1: number, x2: number, y2: number, label?: string) => DimensionLine | null;
   updateDimension: (dimId: string, patch: Partial<DimensionLine>, recordHistory?: boolean) => void;
   deleteDimension: (dimId: string) => void;
-  toggleDimensionsVisible: () => void;
+
+  // Annotations (Beschriftungen, Kommentare & Sprechblasen – rein über Ebenen-Logik!)
+  selectAnnotation: (annId: string | null) => void;
+  addAnnotation: (
+    kind: AnnotationKind,
+    xMm: number,
+    yMm: number,
+    preset?: 'plain' | 'box' | 'filled' | 'callout',
+  ) => Annotation | null;
+  updateAnnotation: (annId: string, patch: Partial<Annotation>, recordHistory?: boolean) => void;
+  deleteAnnotation: (annId: string) => void;
 
   // View & settings
   toggleClearance: () => void;
@@ -381,6 +394,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     activeLayerId: findDefaultActiveLayerId(initialProject.layers),
     selectedItemIds: [],
     selectedDimensionId: null,
+    selectedAnnotationId: null,
     editingGroupId: null,
     clipboard: null,
 
@@ -391,7 +405,6 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     zoneBrushRadiusCells: 3,
 
     showClearance: true,
-    showDimensions: true,
     snapEnabled: true,
     gridSizeMm: 100,
     displayUnit: 'cm',
@@ -439,6 +452,10 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         dimensions: (rawProject.dimensions ?? []).map((d) => ({
           ...d,
           layerId: validLayerIds.has(d.layerId) ? d.layerId : fallbackLayerId,
+        })),
+        annotations: (rawProject.annotations ?? []).map((a) => ({
+          ...a,
+          layerId: validLayerIds.has(a.layerId) ? a.layerId : fallbackLayerId,
         })),
         zones: normalizeZones(rawProject.zones, normalizedLayers, fallbackLayerId),
       };
@@ -545,6 +562,10 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         dimensions: (incoming.dimensions ?? []).map((d) => ({
           ...d,
           layerId: validLayerIds.has(d.layerId) ? d.layerId : fallbackLayerId,
+        })),
+        annotations: (incoming.annotations ?? []).map((a) => ({
+          ...a,
+          layerId: validLayerIds.has(a.layerId) ? a.layerId : fallbackLayerId,
         })),
         zones: normalizeZones(incoming.zones, layers, fallbackLayerId),
       };
@@ -814,10 +835,11 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         };
       });
 
-      // Items, Arbeitsplätze, Maßlinien & Zonen im Teilbaum 1:1 klonen
+      // Items, Arbeitsplätze, Maßlinien, Beschriftungen & Zonen im Teilbaum 1:1 klonen
       const sourceItems = state.project.items.filter((it) => subtreeSet.has(it.layerId));
       const sourceGroups = state.project.workstations.filter((ws) => subtreeSet.has(ws.layerId));
       const sourceDims = state.project.dimensions.filter((d) => subtreeSet.has(d.layerId));
+      const sourceAnns = (state.project.annotations ?? []).filter((a) => subtreeSet.has(a.layerId));
       const sourceZones = state.project.zones.definitions.filter((z) => subtreeSet.has(z.layerId));
 
       const itemIdMap = new Map<string, string>();
@@ -851,6 +873,12 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         layerId: layerIdMap.get(d.layerId)!,
       }));
 
+      const clonedAnns: Annotation[] = sourceAnns.map((a) => ({
+        ...a,
+        id: makeId('ann'),
+        layerId: layerIdMap.get(a.layerId)!,
+      }));
+
       const clonedZones: ZoneDef[] = sourceZones.map((z) => ({
         ...z,
         id: makeId('zone'),
@@ -871,6 +899,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         items: [...prev.items, ...clonedItems],
         workstations: [...prev.workstations, ...clonedGroups],
         dimensions: [...prev.dimensions, ...clonedDims],
+        annotations: [...(prev.annotations ?? []), ...clonedAnns],
         zones: {
           ...prev.zones,
           definitions: [...prev.zones.definitions, ...clonedZones],
@@ -914,6 +943,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         items: prev.items.filter((it) => !subtreeIds.has(it.layerId)),
         workstations: prev.workstations.filter((ws) => !subtreeIds.has(ws.layerId)),
         dimensions: prev.dimensions.filter((d) => !subtreeIds.has(d.layerId)),
+        annotations: (prev.annotations ?? []).filter((a) => !subtreeIds.has(a.layerId)),
         zones: {
           ...prev.zones,
           definitions: prev.zones.definitions.filter((z) => !subtreeIds.has(z.layerId)),
@@ -990,6 +1020,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       set({
         selectedItemIds: unique,
         selectedDimensionId: unique.length > 0 ? null : get().selectedDimensionId,
+        selectedAnnotationId: unique.length > 0 ? null : get().selectedAnnotationId,
       });
     },
 
@@ -1022,7 +1053,12 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
           state.editingGroupId && item.groupId === state.editingGroupId
             ? state.editingGroupId
             : null;
-        set({ selectedItemIds: targetIds, selectedDimensionId: null, editingGroupId: nextEditing });
+        set({
+          selectedItemIds: targetIds,
+          selectedDimensionId: null,
+          selectedAnnotationId: null,
+          editingGroupId: nextEditing,
+        });
       }
     },
 
@@ -1447,14 +1483,17 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       const existing = state.project.zones.definitions;
       const nextColor = color ?? ZONE_PALETTE[existing.length % ZONE_PALETTE.length];
 
-      // Bevorzuge explizite Ebene -> aktive Ebene -> sichtbare Zonen-Ebene -> erste Arbeits-Ebene
-      let targetLayerId = explicitLayerId ?? state.activeLayerId;
+      // Bevorzuge explizite Ebene -> sichtbare Bereiche/Zonen-Ebene -> aktive Ebene
+      const defaultZoneLayer = state.project.layers.find(
+        (l) =>
+          l.type === 'zones' &&
+          isLayerEffectivelyVisible(l.id, state.project.layers) &&
+          !isLayerEffectivelyLocked(l.id, state.project.layers),
+      );
+      let targetLayerId = explicitLayerId ?? defaultZoneLayer?.id ?? state.activeLayerId;
       const activeLayer = state.project.layers.find((l) => l.id === targetLayerId);
       if (!activeLayer || activeLayer.type === 'floorplan') {
-        targetLayerId =
-          state.project.layers.find(
-            (l) => l.type === 'zones' && isLayerEffectivelyVisible(l.id, state.project.layers),
-          )?.id ?? findDefaultActiveLayerId(state.project.layers);
+        targetLayerId = findDefaultActiveLayerId(state.project.layers);
       }
 
       const newZone: ZoneDef = {
@@ -1707,11 +1746,12 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       }));
     },
 
-    // --- Bemaßung (Maßlinien für Handwerker) ---
+    // --- Bemaßung (Maßlinien für Handwerker – rein ebenengesteuert) ---
     selectDimension: (dimId) => {
       set({
         selectedDimensionId: dimId,
         selectedItemIds: dimId ? [] : get().selectedItemIds,
+        selectedAnnotationId: dimId ? null : get().selectedAnnotationId,
         editingGroupId: dimId ? null : get().editingGroupId,
       });
     },
@@ -1720,7 +1760,14 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       const state = get();
       if (Math.hypot(x2 - x1, y2 - y1) < 10) return null;
 
-      let targetLayerId = state.activeLayerId;
+      // Bevorzuge sichtbare, ungesperrte Maßlinien-Ebene oder aktive Ebene
+      const dimLayer = state.project.layers.find(
+        (l) =>
+          l.type === 'dimensions' &&
+          isLayerEffectivelyVisible(l.id, state.project.layers) &&
+          !isLayerEffectivelyLocked(l.id, state.project.layers),
+      );
+      let targetLayerId = dimLayer?.id ?? state.activeLayerId;
       if (
         !state.project.layers.some((l) => l.id === targetLayerId && l.type !== 'floorplan') ||
         isLayerEffectivelyLocked(targetLayerId, state.project.layers)
@@ -1746,7 +1793,11 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         ...prev,
         dimensions: [...prev.dimensions, newDim],
       }));
-      set({ selectedDimensionId: newDim.id, selectedItemIds: [], showDimensions: true });
+      set({
+        selectedDimensionId: newDim.id,
+        selectedItemIds: [],
+        selectedAnnotationId: null,
+      });
       return newDim;
     },
 
@@ -1770,7 +1821,117 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       }
     },
 
-    toggleDimensionsVisible: () => set((s) => ({ showDimensions: !s.showDimensions })),
+    // --- Beschriftungen, Kommentare & Sprechblasen (rein ebenengesteuert) ---
+    selectAnnotation: (annId) => {
+      set({
+        selectedAnnotationId: annId,
+        selectedItemIds: annId ? [] : get().selectedItemIds,
+        selectedDimensionId: annId ? null : get().selectedDimensionId,
+        editingGroupId: annId ? null : get().editingGroupId,
+      });
+    },
+
+    addAnnotation: (kind, xMm, yMm, preset) => {
+      const state = get();
+      // Bevorzuge sichtbare, ungesperrte Beschriftungs-Ebene, sonst aktive Ebene
+      const annLayer = state.project.layers.find(
+        (l) =>
+          l.type === 'annotations' &&
+          isLayerEffectivelyVisible(l.id, state.project.layers) &&
+          !isLayerEffectivelyLocked(l.id, state.project.layers),
+      );
+      let targetLayerId = annLayer?.id ?? state.activeLayerId;
+      if (
+        !state.project.layers.some((l) => l.id === targetLayerId && l.type !== 'floorplan') ||
+        isLayerEffectivelyLocked(targetLayerId, state.project.layers)
+      ) {
+        const unlocked = state.project.layers.find(
+          (l) => l.type !== 'floorplan' && !isLayerEffectivelyLocked(l.id, state.project.layers),
+        );
+        if (!unlocked) return null;
+        targetLayerId = unlocked.id;
+      }
+
+      const mode = preset ?? (kind === 'callout' ? 'callout' : 'plain');
+      const isCallout = kind === 'callout' || mode === 'callout';
+
+      const newAnn: Annotation = {
+        id: makeId('ann'),
+        layerId: targetLayerId,
+        kind: isCallout ? 'callout' : 'text',
+        text: isCallout ? 'Kommentar / Hinweis' : 'Beschriftung',
+        x: Math.round(xMm),
+        y: Math.round(yMm),
+        width: isCallout ? 2800 : 2400,
+        pointerX: isCallout ? Math.round(xMm - 1200) : undefined,
+        pointerY: isCallout ? Math.round(yMm + 1400) : undefined,
+        fontFamily: 'sans',
+        fontSizeMm: 280,
+        bold: mode === 'plain',
+        italic: false,
+        align: mode === 'plain' ? 'center' : 'left',
+        textColor: '#0f172a',
+        backgroundColor:
+          mode === 'plain'
+            ? null
+            : mode === 'filled'
+              ? '#fef3c7'
+              : '#ffffff',
+        borderColor:
+          mode === 'plain'
+            ? null
+            : mode === 'callout'
+              ? '#334155'
+              : mode === 'filled'
+                ? '#d97706'
+                : '#475569',
+        borderWidth: mode === 'plain' ? 0 : 2,
+        rotation: 0,
+      };
+
+      commitProject((prev) => ({
+        ...prev,
+        annotations: [...(prev.annotations ?? []), newAnn],
+      }));
+      set({
+        selectedAnnotationId: newAnn.id,
+        selectedItemIds: [],
+        selectedDimensionId: null,
+        activeTool: 'select',
+      });
+      return newAnn;
+    },
+
+    updateAnnotation: (annId, patch, recordHistory = true) => {
+      commitProject(
+        (prev) => ({
+          ...prev,
+          annotations: (prev.annotations ?? []).map((a) =>
+            a.id === annId
+              ? {
+                  ...a,
+                  ...patch,
+                  rotation:
+                    patch.rotation !== undefined
+                      ? normalizeAngleDeg(patch.rotation)
+                      : a.rotation,
+                }
+              : a,
+          ),
+        }),
+        recordHistory,
+      );
+    },
+
+    deleteAnnotation: (annId) => {
+      commitProject((prev) => ({
+        ...prev,
+        annotations: (prev.annotations ?? []).filter((a) => a.id !== annId),
+      }));
+      if (get().selectedAnnotationId === annId) {
+        set({ selectedAnnotationId: null });
+      }
+    },
 
     toggleClearance: () => set((s) => ({ showClearance: !s.showClearance })),
     toggleSnap: () => set((s) => ({ snapEnabled: !s.snapEnabled })),

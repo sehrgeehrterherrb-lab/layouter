@@ -15,6 +15,7 @@ import {
   ShortcutsPanel,
 } from './components/InspectorPanel';
 import { ZonesPanel } from './components/ZonesPanel';
+import { ToolsPanel } from './components/ToolsPanel';
 import { CanvasStage, type CanvasStageHandle } from './components/CanvasStage';
 import { CalibrationModal } from './components/CalibrationModal';
 import { EquipmentEditorModal } from './components/EquipmentEditorModal';
@@ -117,6 +118,9 @@ export const App: React.FC = () => {
   const deleteSelectedItems = useLayoutStore((s) => s.deleteSelectedItems);
   const deleteDimension = useLayoutStore((s) => s.deleteDimension);
   const selectDimension = useLayoutStore((s) => s.selectDimension);
+  const deleteAnnotation = useLayoutStore((s) => s.deleteAnnotation);
+  const selectAnnotation = useLayoutStore((s) => s.selectAnnotation);
+  const addAnnotation = useLayoutStore((s) => s.addAnnotation);
   const groupSelectedItems = useLayoutStore((s) => s.groupSelectedItems);
   const ungroupSelected = useLayoutStore((s) => s.ungroupSelected);
   const undo = useLayoutStore((s) => s.undo);
@@ -157,6 +161,7 @@ export const App: React.FC = () => {
           setActiveTool('select');
           selectItems([]);
           selectDimension(null);
+          selectAnnotation(null);
         }
         return;
       }
@@ -207,9 +212,11 @@ export const App: React.FC = () => {
 
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
-        const dimId = useLayoutStore.getState().selectedDimensionId;
-        if (dimId) {
-          deleteDimension(dimId);
+        const state = useLayoutStore.getState();
+        if (state.selectedAnnotationId) {
+          deleteAnnotation(state.selectedAnnotationId);
+        } else if (state.selectedDimensionId) {
+          deleteDimension(state.selectedDimensionId);
         } else {
           deleteSelectedItems();
         }
@@ -220,6 +227,7 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     copySelection,
+    deleteAnnotation,
     deleteDimension,
     deleteSelectedItems,
     duplicateSelection,
@@ -228,6 +236,7 @@ export const App: React.FC = () => {
     pasteClipboard,
     redo,
     rotateSelectionBy,
+    selectAnnotation,
     selectDimension,
     selectItems,
     setActiveTool,
@@ -238,6 +247,11 @@ export const App: React.FC = () => {
   const handleQuickPlace = (templateId: string) => {
     const center = canvasRef.current?.getViewportCenterMm() ?? { x: 2000, y: 2000 };
     placeItem(templateId, center.x, center.y);
+  };
+
+  const handleQuickAddAnnotation = (preset: 'plain' | 'box' | 'filled' | 'callout') => {
+    const center = canvasRef.current?.getViewportCenterMm() ?? { x: 2000, y: 2000 };
+    addAnnotation(preset === 'callout' ? 'callout' : 'text', center.x, center.y, preset);
   };
 
   const handleResetView = () => {
@@ -279,13 +293,15 @@ export const App: React.FC = () => {
   const renderPanel = (id: PanelId) => {
     switch (id) {
       case 'layers':
-        return <LayerTreePanel key="layers" />;
+        return <LayerTreePanel key="layers" onFloorPlanImported={handleResetView} />;
       case 'library':
         return <LibrarySidebar key="library" onQuickPlace={handleQuickPlace} />;
       case 'inspector':
         return <ObjectInspectorPanel key="inspector" />;
       case 'zones':
         return <ZonesPanel key="zones" />;
+      case 'tools':
+        return <ToolsPanel key="tools" onQuickAddAnnotation={handleQuickAddAnnotation} />;
       case 'floorplan':
         return <FloorPlanPanel key="floorplan" />;
       case 'shortcuts':

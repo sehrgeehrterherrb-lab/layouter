@@ -6,10 +6,10 @@
     "widthMm": 300,
     "depthMm": 350,
     "clearanceDepthMm": 1200,
-    "fill": "#fde68a",
-    "stroke": "#92400e",
-    "clearanceFill": "#fbbf24",
-    "clearanceStroke": "#d97706"
+    "fill": "#00A2E8",
+    "stroke": "#006699",
+    "clearanceFill": "#38bdf8",
+    "clearanceStroke": "#0284c7"
   },
   {
     "id": "tpl-regal-45",
@@ -18,10 +18,10 @@
     "widthMm": 450,
     "depthMm": 350,
     "clearanceDepthMm": 1200,
-    "fill": "#fde68a",
-    "stroke": "#92400e",
-    "clearanceFill": "#fbbf24",
-    "clearanceStroke": "#d97706"
+    "fill": "#00A2E8",
+    "stroke": "#006699",
+    "clearanceFill": "#38bdf8",
+    "clearanceStroke": "#0284c7"
   },
   {
     "id": "tpl-regal-60",
@@ -30,10 +30,10 @@
     "widthMm": 600,
     "depthMm": 350,
     "clearanceDepthMm": 1200,
-    "fill": "#fde68a",
-    "stroke": "#92400e",
-    "clearanceFill": "#fbbf24",
-    "clearanceStroke": "#d97706"
+    "fill": "#00A2E8",
+    "stroke": "#006699",
+    "clearanceFill": "#38bdf8",
+    "clearanceStroke": "#0284c7"
   },
   {
     "id": "tpl-regal-80",
@@ -42,10 +42,10 @@
     "widthMm": 800,
     "depthMm": 350,
     "clearanceDepthMm": 1200,
-    "fill": "#fde68a",
-    "stroke": "#92400e",
-    "clearanceFill": "#fbbf24",
-    "clearanceStroke": "#d97706"
+    "fill": "#00A2E8",
+    "stroke": "#006699",
+    "clearanceFill": "#38bdf8",
+    "clearanceStroke": "#0284c7"
   },
   {
     "id": "tpl-fos-regal-120",
@@ -54,10 +54,10 @@
     "widthMm": 1200,
     "depthMm": 500,
     "clearanceDepthMm": 1200,
-    "fill": "#fde68a",
-    "stroke": "#92400e",
-    "clearanceFill": "#fbbf24",
-    "clearanceStroke": "#d97706"
+    "fill": "#00A2E8",
+    "stroke": "#006699",
+    "clearanceFill": "#38bdf8",
+    "clearanceStroke": "#0284c7"
   },
   {
     "id": "tpl-fos-regal-150",
@@ -66,10 +66,10 @@
     "widthMm": 1500,
     "depthMm": 500,
     "clearanceDepthMm": 1200,
-    "fill": "#fde68a",
-    "stroke": "#92400e",
-    "clearanceFill": "#fbbf24",
-    "clearanceStroke": "#d97706"
+    "fill": "#00A2E8",
+    "stroke": "#006699",
+    "clearanceFill": "#38bdf8",
+    "clearanceStroke": "#0284c7"
   },
   {
     "id": "tpl-buegelwagen",

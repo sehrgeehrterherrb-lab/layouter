@@ -28,6 +28,7 @@ import {
   renderRasterZoneToOffscreenCanvas,
 } from '../utils/zoneCanvas';
 import { DimensionLineShape } from './DimensionLineShape';
+import { AnnotationShape } from './AnnotationShape';
 
 export interface CanvasStageHandle {
   resetView: () => void;
@@ -98,20 +99,22 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   const project = useLayoutStore((s) => s.project);
   const selectedItemIds = useLayoutStore((s) => s.selectedItemIds);
   const selectedDimensionId = useLayoutStore((s) => s.selectedDimensionId);
+  const selectedAnnotationId = useLayoutStore((s) => s.selectedAnnotationId);
   const editingGroupId = useLayoutStore((s) => s.editingGroupId);
   const activeTool = useLayoutStore((s) => s.activeTool);
   const activeZoneId = useLayoutStore((s) => s.activeZoneId);
   const zoneBrushRadiusCells = useLayoutStore((s) => s.zoneBrushRadiusCells);
   const calibrationPoints = useLayoutStore((s) => s.calibrationPoints);
   const showClearance = useLayoutStore((s) => s.showClearance);
-  const showDimensions = useLayoutStore((s) => s.showDimensions);
   const snapEnabled = useLayoutStore((s) => s.snapEnabled);
   const gridSizeMm = useLayoutStore((s) => s.gridSizeMm);
 
   const selectItems = useLayoutStore((s) => s.selectItems);
   const selectDimension = useLayoutStore((s) => s.selectDimension);
+  const selectAnnotation = useLayoutStore((s) => s.selectAnnotation);
   const addDimension = useLayoutStore((s) => s.addDimension);
   const updateDimension = useLayoutStore((s) => s.updateDimension);
+  const updateAnnotation = useLayoutStore((s) => s.updateAnnotation);
   const selectItemWithGroupExpansion = useLayoutStore((s) => s.selectItemWithGroupExpansion);
   const selectWorkstation = useLayoutStore((s) => s.selectWorkstation);
   const enterGroupEdit = useLayoutStore((s) => s.enterGroupEdit);
@@ -131,10 +134,10 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   const resolveTemplate = useLayoutStore((s) => s.resolveTemplate);
   const updateFloorPlanSettings = useLayoutStore((s) => s.updateFloorPlanSettings);
 
+  const isPanTool = activeTool === 'pan';
   const isZoneTool = activeTool === 'zone-paint' || activeTool === 'zone-erase';
   const isDimensionTool = activeTool === 'dimension';
   const isExportCropTool = activeTool === 'export-area';
-  const zonesVisible = project.zones.visible ?? true;
   const zonesOpacity = project.zones.opacity ?? 0.38;
 
   // Entwurf zurücksetzen wenn Maßlinien-Werkzeug verlassen wird
@@ -147,16 +150,13 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
 
   const selectedSet = useMemo(() => new Set(selectedItemIds), [selectedItemIds]);
 
-  // Sichtbare Items (nach Ebenen-Baum gefiltert und nach Z-Reihenfolge sortiert: oben im Baum = Vordergrund)
+  // Sichtbare Items (nach Ebenen-Baum gefiltert und nach Z-Reihenfolge sortiert)
   const layerZOrder = useMemo(() => getLayerZOrderMap(project.layers), [project.layers]);
 
-  // Sichtbare Zonen (strikt an ihre Ebene gebunden & nach Ebenen-Z-Reihenfolge sortiert!)
+  // Sichtbare Zonen (rein über Ebenen-Sichtbarkeit gesteuert!)
   const visibleZonesData = useMemo(() => {
-    if (!zonesVisible) return [];
     return project.zones.definitions
-      .filter(
-        (z) => z.visible !== false && isLayerEffectivelyVisible(z.layerId, project.layers),
-      )
+      .filter((z) => isLayerEffectivelyVisible(z.layerId, project.layers))
       .sort((a, b) => (layerZOrder.get(a.layerId) ?? 0) - (layerZOrder.get(b.layerId) ?? 0))
       .map((z) => {
         const isSmoothed =
@@ -169,7 +169,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         const locked = isLayerEffectivelyLocked(z.layerId, project.layers);
         return { zone: z, isSmoothed, raster, stats, layerOpacity, locked };
       });
-  }, [layerZOrder, project.layers, project.zones.cellSizeMm, project.zones.definitions, zonesVisible]);
+  }, [layerZOrder, project.layers, project.zones.cellSizeMm, project.zones.definitions]);
 
   const visibleItems = useMemo(
     () =>
@@ -179,13 +179,19 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     [layerZOrder, project.items, project.layers],
   );
 
-  // Sichtbare Maßlinien
+  // Sichtbare Maßlinien (rein über Ebenen-Logik!)
   const visibleDimensions = useMemo(() => {
-    if (!showDimensions) return [];
-    return project.dimensions.filter((d) =>
-      isLayerEffectivelyVisible(d.layerId, project.layers),
-    );
-  }, [project.dimensions, project.layers, showDimensions]);
+    return project.dimensions
+      .filter((d) => isLayerEffectivelyVisible(d.layerId, project.layers))
+      .sort((a, b) => (layerZOrder.get(a.layerId) ?? 0) - (layerZOrder.get(b.layerId) ?? 0));
+  }, [layerZOrder, project.dimensions, project.layers]);
+
+  // Sichtbare Beschriftungen / Kommentare / Sprechblasen (rein über Ebenen-Logik!)
+  const visibleAnnotations = useMemo(() => {
+    return (project.annotations ?? [])
+      .filter((a) => isLayerEffectivelyVisible(a.layerId, project.layers))
+      .sort((a, b) => (layerZOrder.get(a.layerId) ?? 0) - (layerZOrder.get(b.layerId) ?? 0));
+  }, [layerZOrder, project.annotations, project.layers]);
 
   // Punkt-Snapping für Maßlinien (Ecken & Kantenmittelpunkte aller sichtbaren Objekte + Shift-Ortho + Raster)
   const snapPointForDimension = useCallback(
@@ -413,8 +419,8 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
 
   const handleStageMouseDown = (e: Konva.KonvaEventObject<MouseEvent>) => {
     const isMiddle = e.evt.button === 1;
-    const isSpaceLeft = isSpaceDown && e.evt.button === 0;
-    if (isMiddle || isSpaceLeft) {
+    const isPanLeft = (isSpaceDown || isPanTool) && e.evt.button === 0;
+    if (isMiddle || isPanLeft) {
       e.evt.preventDefault();
       setIsPanning(true);
       panStartRef.current = {
@@ -492,6 +498,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       if (!e.evt.shiftKey) {
         selectItems([]);
         selectDimension(null);
+        selectAnnotation(null);
       }
       setMarquee({ x1: xMm, y1: yMm, x2: xMm, y2: yMm });
     }
@@ -903,7 +910,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
 
   const cursorClass = isPanning
     ? 'cursor-grabbing'
-    : isSpaceDown
+    : isSpaceDown || isPanTool
       ? 'cursor-grab'
       : activeTool === 'calibrate' || isZoneTool || isDimensionTool || isExportCropTool
         ? 'cursor-crosshair'
@@ -1132,8 +1139,8 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
           })}
         </KonvaLayer>
 
-        {/* Ebene 3: Platzierte Betriebsmittel (im Zonen-/Maßlinien-/Ausschnitt-Modus nicht klickbar) */}
-        <KonvaLayer listening={!isZoneTool && !isDimensionTool && !isExportCropTool}>
+        {/* Ebene 3: Platzierte Betriebsmittel (im Hand-/Zonen-/Maßlinien-/Ausschnitt-Modus nicht klickbar) */}
+        <KonvaLayer listening={!isPanTool && !isZoneTool && !isDimensionTool && !isExportCropTool}>
           {visibleItems.map((item) => {
             const tpl = resolveTemplate(item.templateId);
             if (!tpl) return null;
@@ -1261,6 +1268,26 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                   );
                 })}
 
+                {/* Optionale Einzel-Beschriftung: verschwindet automatisch sobald das Item gruppiert ist! */}
+                {!item.groupId && item.label && item.label.trim() && (
+                  <Group x={0} y={0} rotation={-item.rotation} listening={false}>
+                    <Text
+                      x={-Math.max(item.label.length * 8.5, 90) / (2 * scale)}
+                      y={-(11.5 / scale) / 2}
+                      width={Math.max(item.label.length * 8.5, 90) / scale}
+                      align="center"
+                      text={item.label}
+                      fontSize={11.5 / scale}
+                      fontStyle="bold"
+                      fontFamily="system-ui, sans-serif"
+                      fill="#0f172a"
+                      stroke="#ffffff"
+                      strokeWidth={3 / scale}
+                      fillAfterStrokeEnabled={true}
+                    />
+                  </Group>
+                )}
+
                 {/* Einzelobjekt Dreh-Griff */}
                 {showSingleRotateHandle && (
                   <>
@@ -1319,8 +1346,8 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
           })}
         </KonvaLayer>
 
-        {/* Ebene 4: Zonen-Labels, Arbeitsplatz-Beschriftungen, Maßlinien & Gruppen-Dreh-Griff */}
-        <KonvaLayer listening={!isZoneTool && !isDimensionTool && !isExportCropTool}>
+        {/* Ebene 4: Zonen-Labels, Arbeitsplatz-Beschriftungen, Maßlinien, Beschriftungen & Gruppen-Dreh-Griff */}
+        <KonvaLayer listening={!isPanTool && !isZoneTool && !isDimensionTool && !isExportCropTool}>
           {/* Zonen-Schwerpunkt-Beschriftungen (reiner Text mit feinem weißem Halo + m², ebenengebunden) */}
           {visibleZonesData.map(({ zone: z, stats, locked }) => {
             if (stats.cellCount === 0 && stats.areaSqm <= 0) return null;
@@ -1478,6 +1505,34 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                     false,
                   );
                 }}
+              />
+            );
+          })}
+
+          {/* Freie Beschriftungen, Kommentare & Sprechblasen (rein ebenengesteuert!) */}
+          {visibleAnnotations.map((ann) => {
+            const locked = isLayerEffectivelyLocked(ann.layerId, project.layers);
+            const layerOpacity = getLayerEffectiveOpacity(ann.layerId, project.layers);
+            return (
+              <AnnotationShape
+                key={ann.id}
+                annotation={ann}
+                scale={scale}
+                layerOpacity={layerOpacity}
+                selected={ann.id === selectedAnnotationId}
+                locked={locked}
+                draggable={activeTool === 'select' && !isSpaceDown}
+                onSelect={() => {
+                  if (activeTool === 'select') selectAnnotation(ann.id);
+                }}
+                onDragEnd={(x, y) => updateAnnotation(ann.id, { x, y }, true)}
+                onPointerDragStart={() => pushHistorySnapshot()}
+                onPointerDragMove={(px, py) =>
+                  updateAnnotation(ann.id, { pointerX: px, pointerY: py }, false)
+                }
+                onPointerDragEnd={(px, py) =>
+                  updateAnnotation(ann.id, { pointerX: px, pointerY: py }, false)
+                }
               />
             );
           })}

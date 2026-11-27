@@ -1,8 +1,7 @@
 import React, { useRef } from 'react';
 import {
-  ImagePlus,
-  Ruler,
   MousePointer2,
+  Hand,
   Eye,
   EyeOff,
   Magnet,
@@ -18,9 +17,6 @@ import {
   Ungroup,
   Copy,
   ClipboardPaste,
-  Paintbrush,
-  Eraser,
-  MoveHorizontal,
   LayoutGrid,
   Printer,
 } from 'lucide-react';
@@ -28,7 +24,6 @@ import type { Project } from '../types/layout';
 import { useLayoutStore } from '../store/useLayoutStore';
 import { useWorkspaceLayout } from '../store/useWorkspaceLayout';
 import { downloadJsonFile, readJsonFile } from '../utils/storage';
-import { isLayerEffectivelyVisible } from '../utils/layerTree';
 
 interface ToolbarProps {
   onResetView: () => void;
@@ -42,17 +37,14 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
   const hasClipboard = useLayoutStore((s) => Boolean(s.clipboard && s.clipboard.items.length > 0));
   const activeTool = useLayoutStore((s) => s.activeTool);
   const showClearance = useLayoutStore((s) => s.showClearance);
-  const showDimensions = useLayoutStore((s) => s.showDimensions);
   const snapEnabled = useLayoutStore((s) => s.snapEnabled);
   const gridSizeMm = useLayoutStore((s) => s.gridSizeMm);
 
   const setProjectMeta = useLayoutStore((s) => s.setProjectMeta);
   const newProject = useLayoutStore((s) => s.newProject);
   const loadProject = useLayoutStore((s) => s.loadProject);
-  const importFloorPlanImage = useLayoutStore((s) => s.importFloorPlanImage);
   const setActiveTool = useLayoutStore((s) => s.setActiveTool);
   const toggleClearance = useLayoutStore((s) => s.toggleClearance);
-  const toggleDimensionsVisible = useLayoutStore((s) => s.toggleDimensionsVisible);
   const toggleSnap = useLayoutStore((s) => s.toggleSnap);
   const setGridSizeMm = useLayoutStore((s) => s.setGridSizeMm);
   const rotateSelectionBy = useLayoutStore((s) => s.rotateSelectionBy);
@@ -60,40 +52,18 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
   const redo = useLayoutStore((s) => s.redo);
   const groupSelectedItems = useLayoutStore((s) => s.groupSelectedItems);
   const ungroupSelected = useLayoutStore((s) => s.ungroupSelected);
-  const activeZoneId = useLayoutStore((s) => s.activeZoneId);
-  const addZoneDef = useLayoutStore((s) => s.addZoneDef);
-  const setActiveZoneId = useLayoutStore((s) => s.setActiveZoneId);
   const copySelection = useLayoutStore((s) => s.copySelection);
   const pasteClipboard = useLayoutStore((s) => s.pasteClipboard);
   const openExportModal = useLayoutStore((s) => s.openExportModal);
   const resetGuiLayout = useWorkspaceLayout((s) => s.resetGuiLayout);
 
-  const floorPlanInputRef = useRef<HTMLInputElement>(null);
   const projectInputRef = useRef<HTMLInputElement>(null);
 
-  const hasFloorPlan = Boolean(project.floorPlan.imageDataUrl);
   const hasSelection = selectedItemIds.length > 0;
   const canGroup = selectedItemIds.length >= 2;
   const hasGroupedInSelection = project.items.some(
     (it) => selectedItemIds.includes(it.id) && Boolean(it.groupId),
   );
-
-  const handleFloorPlanFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = reader.result as string;
-      const img = new Image();
-      img.onload = () => {
-        importFloorPlanImage(dataUrl, img.naturalWidth, img.naturalHeight);
-        onResetView();
-      };
-      img.src = dataUrl;
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
-  };
 
   const handleExportProject = () => {
     const safeName =
@@ -124,7 +94,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
 
   return (
     <header className="h-12 shrink-0 bg-slate-200 border-b-2 border-slate-400/70 px-2.5 flex items-center justify-between gap-2 z-20 shadow-xs">
-      {/* Links: Projekt & Datei */}
+      {/* Links: Projekt, Datei, Export & Undo/Redo */}
       <div className="flex items-center gap-1.5 min-w-0">
         <div className="w-7 h-7 rounded-md bg-slate-800 text-amber-300 font-bold text-xs flex items-center justify-center shrink-0 border border-slate-900 shadow-xs">
           2D
@@ -212,7 +182,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
         </div>
       </div>
 
-      {/* Mitte: Werkzeuge, Gruppen, Drehen, Copy/Paste */}
+      {/* Mitte: Nur Auswählen + Hand-Verschieben + Objekt-Bearbeitung */}
       <div className="flex items-center gap-1.5">
         <div className="flex items-center bg-slate-100 rounded-md border border-slate-300 p-0.5 gap-0.5">
           <button
@@ -223,103 +193,27 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
                 ? 'bg-slate-800 text-white shadow-xs'
                 : 'text-slate-700 hover:bg-slate-200'
             }`}
-            title="Auswahl-Werkzeug (Esc)"
+            title="Auswählen & Bearbeiten (Esc)"
           >
             <MousePointer2 className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">Auswählen</span>
           </button>
           <button
             type="button"
-            onClick={() => {
-              if (activeTool === 'zone-paint') {
-                setActiveTool('select');
-                return;
-              }
-              const visibleZones = project.zones.definitions.filter((z) =>
-                isLayerEffectivelyVisible(z.layerId, project.layers),
-              );
-              if (visibleZones.length === 0) {
-                addZoneDef();
-              } else {
-                const currentOk = visibleZones.some((z) => z.id === activeZoneId);
-                if (!currentOk) setActiveZoneId(visibleZones[0].id);
-                setActiveTool('zone-paint');
-              }
-            }}
+            onClick={() => setActiveTool(activeTool === 'pan' ? 'select' : 'pan')}
             className={`inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition ${
-              activeTool === 'zone-paint'
-                ? 'bg-rose-600 text-white shadow-xs'
-                : 'text-rose-800 hover:bg-rose-100'
-            }`}
-            title="Zonen-Pinsel (Bereiche malen · Shift+Mausrad = Pinselgröße)"
-          >
-            <Paintbrush className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">Zonen</span>
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              setActiveTool(activeTool === 'zone-erase' ? 'select' : 'zone-erase')
-            }
-            className={`p-1 rounded text-xs font-medium transition ${
-              activeTool === 'zone-erase'
+              activeTool === 'pan'
                 ? 'bg-slate-800 text-white shadow-xs'
                 : 'text-slate-700 hover:bg-slate-200'
             }`}
-            title="Zonen-Radiergummi"
+            title="Hand-Werkzeug: Plan mit linker Maustaste greifen & verschieben (wie Leertaste)"
           >
-            <Eraser className="w-3.5 h-3.5" />
-          </button>
-          <div className="w-px h-4 bg-slate-300 mx-0.5" />
-          <button
-            type="button"
-            onClick={() =>
-              setActiveTool(activeTool === 'dimension' ? 'select' : 'dimension')
-            }
-            className={`inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition ${
-              activeTool === 'dimension'
-                ? 'bg-sky-700 text-white shadow-xs'
-                : 'text-sky-900 hover:bg-sky-100'
-            }`}
-            title="Maßlinie für Handwerker zeichnen (2 Punkte anklicken · Shift = waagerecht/senkrecht)"
-          >
-            <MoveHorizontal className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">Maßlinie</span>
-          </button>
-          <div className="w-px h-4 bg-slate-300 mx-0.5" />
-          <button
-            type="button"
-            onClick={() => floorPlanInputRef.current?.click()}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-slate-700 hover:bg-slate-200"
-            title="Grundriss importieren (PNG / JPG)"
-          >
-            <ImagePlus className="w-3.5 h-3.5 text-sky-700" />
-            <span className="hidden lg:inline">Grundriss</span>
-          </button>
-          <button
-            type="button"
-            disabled={!hasFloorPlan}
-            onClick={() => setActiveTool(activeTool === 'calibrate' ? 'select' : 'calibrate')}
-            className={`inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition disabled:opacity-35 ${
-              activeTool === 'calibrate'
-                ? 'bg-amber-600 text-white'
-                : 'text-slate-700 hover:bg-slate-200'
-            }`}
-            title="2-Punkt-Maßstabskalibrierung"
-          >
-            <Ruler className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">Kalibrieren</span>
+            <Hand className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">Verschieben</span>
           </button>
         </div>
 
-        <input
-          ref={floorPlanInputRef}
-          type="file"
-          accept="image/png,image/jpeg,image/webp"
-          className="hidden"
-          onChange={handleFloorPlanFile}
-        />
-
-        {/* Arbeitsplatz-Gruppierung & Copy/Paste */}
+        {/* Arbeitsplatz-Gruppierung, Copy/Paste & Drehen */}
         <div className="flex items-center bg-slate-100 rounded-md border border-slate-300 p-0.5 gap-0.5">
           <button
             type="button"
@@ -381,34 +275,20 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
         </div>
       </div>
 
-      {/* Rechts: Ansicht & Snapping */}
+      {/* Rechts: Arbeitsbereich, Snapping, Ansicht & GUI-Reset */}
       <div className="flex items-center gap-1.5">
         <button
           type="button"
           onClick={toggleClearance}
           className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-xs font-medium border transition ${
             showClearance
-              ? 'bg-amber-100 border-amber-400 text-amber-950'
+              ? 'bg-sky-100 border-sky-400 text-sky-950'
               : 'bg-slate-100 border-slate-300 text-slate-500 hover:bg-white'
           }`}
           title="Arbeitsbereiche ein-/ausblenden"
         >
           {showClearance ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
           <span className="hidden xl:inline">Arbeitsbereich</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={toggleDimensionsVisible}
-          className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-xs font-medium border transition ${
-            showDimensions
-              ? 'bg-sky-100 border-sky-400 text-sky-950'
-              : 'bg-slate-100 border-slate-300 text-slate-500 hover:bg-white'
-          }`}
-          title="Maßlinien global ein-/ausblenden"
-        >
-          <MoveHorizontal className="w-3.5 h-3.5" />
-          <span className="hidden xl:inline">Maße</span>
         </button>
 
         <button

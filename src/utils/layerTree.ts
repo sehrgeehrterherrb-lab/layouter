@@ -3,11 +3,14 @@ import type { Layer } from '../types/layout';
 export const ROOT_FLOORPLAN_LAYER_ID = 'layer-floorplan';
 
 /**
- * Erstellt die Standard-Baumstruktur:
+ * Standard-Baumstruktur (von Hintergrund oben nach Vordergrund unten):
  * Grundriss (Root)
  * └── Variante 1
- *     ├── Regale & Möbel
- *     └── Transportmittel
+ *     ├── Bereiche/Zonen
+ *     ├── Transportmittel
+ *     ├── Betriebsmittel
+ *     ├── Maßlinien
+ *     └── Beschriftungen
  */
 export function createDefaultLayerTree(): Layer[] {
   return [
@@ -34,10 +37,10 @@ export function createDefaultLayerTree(): Layer[] {
       collapsed: false,
     },
     {
-      id: 'layer-furniture',
+      id: 'layer-zones',
       parentId: 'layer-variant-1',
-      name: 'Regale & Möbel',
-      type: 'furniture',
+      name: 'Bereiche/Zonen',
+      type: 'zones',
       visible: true,
       locked: false,
       opacity: 1,
@@ -56,22 +59,43 @@ export function createDefaultLayerTree(): Layer[] {
       collapsed: false,
     },
     {
-      id: 'layer-zones',
+      id: 'layer-furniture',
       parentId: 'layer-variant-1',
-      name: 'Bereiche / Zonen',
-      type: 'zones',
+      name: 'Betriebsmittel',
+      type: 'furniture',
       visible: true,
       locked: false,
       opacity: 1,
       order: 2,
       collapsed: false,
     },
+    {
+      id: 'layer-dimensions',
+      parentId: 'layer-variant-1',
+      name: 'Maßlinien',
+      type: 'dimensions',
+      visible: true,
+      locked: false,
+      opacity: 1,
+      order: 3,
+      collapsed: false,
+    },
+    {
+      id: 'layer-annotations',
+      parentId: 'layer-variant-1',
+      name: 'Beschriftungen',
+      type: 'annotations',
+      visible: true,
+      locked: false,
+      opacity: 1,
+      order: 4,
+      collapsed: false,
+    },
   ];
 }
 
 /**
- * Migriert flache Phase-1-Ebenen (ohne parentId) automatisch in die Baumstruktur,
- * sodass ältere JSON-Projektdateien nahtlos weiter funktionieren.
+ * Migriert ältere flache Ebenen automatisch in die Baumstruktur.
  */
 export function normalizeLayerTree(layers: Layer[] | undefined): Layer[] {
   if (!layers || layers.length === 0) {
@@ -80,12 +104,12 @@ export function normalizeLayerTree(layers: Layer[] | undefined): Layer[] {
 
   const hasParentField = layers.some((l) => l.parentId !== undefined);
   if (hasParentField) {
-    // Sicherstellen, dass eine Root-Grundriss-Ebene existiert
-    const hasRoot = layers.some((l) => l.type === 'floorplan' || l.id === ROOT_FLOORPLAN_LAYER_ID);
+    const hasRoot = layers.some(
+      (l) => l.type === 'floorplan' || l.id === ROOT_FLOORPLAN_LAYER_ID,
+    );
     if (hasRoot) return layers;
   }
 
-  // Migration flacher Ebenen unter "Grundriss -> Variante 1"
   const root: Layer = {
     id: ROOT_FLOORPLAN_LAYER_ID,
     parentId: null,
@@ -129,17 +153,11 @@ export function getLayerMap(layers: Layer[]): Map<string, Layer> {
   return new Map(layers.map((l) => [l.id, l]));
 }
 
-/**
- * Prüft vererbte Sichtbarkeit entlang der Elternkette bis zur Root-Ebene.
- * Hinweis: Das Ausblenden der Root-Grundriss-Ebene blendet nur das Grundrissbild aus,
- * nicht die darunter liegenden Stellplan-Varianten!
- */
 export function isLayerEffectivelyVisible(layerId: string, layers: Layer[]): boolean {
   const map = getLayerMap(layers);
   let curr = map.get(layerId);
   while (curr) {
     if (curr.type === 'floorplan') {
-      // Nur wenn direkt nach der Grundriss-Ebene gefragt wird, zählt deren Sichtbarkeit
       return layerId === curr.id ? curr.visible : true;
     }
     if (!curr.visible) return false;
@@ -148,9 +166,6 @@ export function isLayerEffectivelyVisible(layerId: string, layers: Layer[]): boo
   return true;
 }
 
-/**
- * Prüft vererbte Sperre entlang der Elternkette (ohne Root-Grundriss-Sperre zu vererben).
- */
 export function isLayerEffectivelyLocked(layerId: string, layers: Layer[]): boolean {
   const map = getLayerMap(layers);
   let curr = map.get(layerId);
@@ -164,9 +179,6 @@ export function isLayerEffectivelyLocked(layerId: string, layers: Layer[]): bool
   return false;
 }
 
-/**
- * Berechnet kombinierte Deckkraft entlang der Elternkette (ohne Grundriss-Ebene).
- */
 export function getLayerEffectiveOpacity(layerId: string, layers: Layer[]): number {
   const map = getLayerMap(layers);
   let opacity = 1;
@@ -181,9 +193,6 @@ export function getLayerEffectiveOpacity(layerId: string, layers: Layer[]): numb
   return opacity;
 }
 
-/**
- * Liefert alle IDs eines Teilbaums (inkl. der Start-Ebene selbst).
- */
 export function getSubtreeLayerIds(rootId: string, layers: Layer[]): string[] {
   const result: string[] = [];
   const visit = (id: string) => {
@@ -200,10 +209,10 @@ export function getSubtreeLayerIds(rootId: string, layers: Layer[]): string[] {
 }
 
 /**
- * Berechnet die Zeichen-Reihenfolge (Z-Index) für alle Ebenen:
+ * Zeichen-Reihenfolge (Painter's Order passend zum Ebenen-Baum):
  * - Grundriss-Root liegt immer ganz hinten (-1).
- * - Innerhalb der Geschwister gilt die übliche Grafik-/CAD-Konvention:
- *   Weiter OBEN in der Liste (kleinere `order`) = weiter im VORDERGRUND (höherer Z-Index).
+ * - Weiter OBEN im Baum (kleinere `order`, z. B. Bereiche/Zonen) = weiter HINTEN (Hintergrund).
+ * - Weiter UNTEN im Baum (größere `order`, z. B. Maßlinien & Beschriftungen) = weiter VORNE (Vordergrund).
  */
 export function getLayerZOrderMap(layers: Layer[]): Map<string, number> {
   const zMap = new Map<string, number>();
@@ -213,10 +222,9 @@ export function getLayerZOrderMap(layers: Layer[]): Map<string, number> {
   const visitChildren = (parentId: string) => {
     const children = layers
       .filter((l) => l.parentId === parentId)
-      .sort((a, b) => b.order - a.order); // rückwärts: unterste Ebene zuerst (= Hintergrund)
+      .sort((a, b) => a.order - b.order);
 
     for (const child of children) {
-      // Erst Kinder (falls vorhanden) oder Ebene selbst? Ebene selbst zuerst, dann Unterebenen darüber
       zMap.set(child.id, z++);
       visitChildren(child.id);
     }
@@ -227,17 +235,23 @@ export function getLayerZOrderMap(layers: Layer[]): Map<string, number> {
 }
 
 /**
- * Findet eine gültige Arbeits-Ebene (bevorzugt erste Blatt-Ebene unter einer Variante).
+ * Standard aktive Arbeitsebene (bevorzugt "Betriebsmittel" falls vorhanden & sichtbar).
  */
 export function findDefaultActiveLayerId(layers: Layer[]): string {
   const nonFloorplan = layers.filter((l) => l.type !== 'floorplan');
   if (nonFloorplan.length === 0) return ROOT_FLOORPLAN_LAYER_ID;
-  // Bevorzuge eine sichtbare Blatt-Ebene
+
+  const furniture = nonFloorplan.find(
+    (l) => l.type === 'furniture' && isLayerEffectivelyVisible(l.id, layers),
+  );
+  if (furniture) return furniture.id;
+
   const parentIds = new Set(layers.map((l) => l.parentId).filter(Boolean));
   const visibleLeaf = nonFloorplan.find(
     (l) => !parentIds.has(l.id) && isLayerEffectivelyVisible(l.id, layers),
   );
   if (visibleLeaf) return visibleLeaf.id;
+
   const anyVisible = nonFloorplan.find((l) => isLayerEffectivelyVisible(l.id, layers));
   return anyVisible?.id ?? nonFloorplan[0].id;
 }
