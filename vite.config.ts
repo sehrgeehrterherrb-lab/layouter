@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite';
 import { viteSingleFile } from 'vite-plugin-singlefile';
 
 export default defineConfig(({ mode }) => ({
+  base: './',
   plugins: [
     react(),
     tailwindcss(),
