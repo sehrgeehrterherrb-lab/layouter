@@ -25,6 +25,7 @@ import {
   getSubtreeLayerIds,
   isLayerEffectivelyVisible,
 } from '../utils/layerTree';
+import { formatLengthMm } from '../utils/units';
 import { PanelBox } from './PanelBox';
 
 interface LayerTreePanelProps {
@@ -51,13 +52,25 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
   const duplicateLayerSubtree = useLayoutStore((s) => s.duplicateLayerSubtree);
   const deleteLayerSubtree = useLayoutStore((s) => s.deleteLayerSubtree);
   const importFloorPlanImage = useLayoutStore((s) => s.importFloorPlanImage);
+  const updateFloorPlanSettings = useLayoutStore((s) => s.updateFloorPlanSettings);
+  const removeFloorPlan = useLayoutStore((s) => s.removeFloorPlan);
   const setActiveTool = useLayoutStore((s) => s.setActiveTool);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
+  const [showFloorPlanBar, setShowFloorPlanBar] = useState(false);
   const floorPlanInputRef = useRef<HTMLInputElement>(null);
 
-  const hasFloorPlan = Boolean(project.floorPlan.imageDataUrl);
+  const floorPlan = project.floorPlan;
+  const hasFloorPlan = Boolean(floorPlan.imageDataUrl);
+  const fpWidthMm =
+    floorPlan.imageWidthPx && floorPlan.pxPerMm
+      ? floorPlan.imageWidthPx / floorPlan.pxPerMm
+      : null;
+  const fpHeightMm =
+    floorPlan.imageHeightPx && floorPlan.pxPerMm
+      ? floorPlan.imageHeightPx / floorPlan.pxPerMm
+      : null;
 
   const handleFloorPlanFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -154,7 +167,12 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
       <div key={layer.id}>
         <div
           onClick={() => {
-            if (!isRoot) setActiveLayer(layer.id);
+            if (isRoot) {
+              if (hasFloorPlan) setShowFloorPlanBar((v) => !v);
+            } else {
+              setActiveLayer(layer.id);
+              setShowFloorPlanBar(false);
+            }
           }}
           onDoubleClick={() => {
             if (!isRoot) startRename(layer);
@@ -164,9 +182,10 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
             isActive
               ? 'bg-indigo-600 text-white border-indigo-700 font-medium shadow-xs'
               : isRoot
-                ? 'bg-indigo-100/85 text-indigo-950 border-indigo-300 font-semibold'
+                ? 'bg-indigo-100/85 text-indigo-950 border-indigo-300 font-semibold cursor-pointer hover:bg-indigo-200/70'
                 : 'bg-white/85 text-slate-800 border-indigo-200/60 hover:bg-indigo-100/60 cursor-pointer'
           } ${!effVisible && !isActive ? 'opacity-55' : ''}`}
+          title={isRoot && hasFloorPlan ? 'Klicken für Grundriss-Deckkraft & Entfernen' : undefined}
         >
           {hasChildren ? (
             <button
@@ -344,6 +363,46 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
         className="hidden"
         onChange={handleFloorPlanFile}
       />
+
+      {/* Kompakte Grundriss-Leiste (Deckkraft, Maße & Entfernen – ersetzt separate Grundriss-Toolbox!) */}
+      {hasFloorPlan && showFloorPlanBar && (
+        <div className="px-2.5 py-1.5 border-b border-indigo-200 bg-sky-50/90 flex items-center gap-2 text-[11px]">
+          <span className="text-sky-900 font-medium shrink-0">Deckkraft</span>
+          <input
+            type="range"
+            min={0.15}
+            max={1}
+            step={0.05}
+            value={floorPlan.opacity}
+            onChange={(e) => updateFloorPlanSettings({ opacity: Number(e.target.value) })}
+            className="flex-1 min-w-0 accent-sky-700"
+          />
+          <span className="font-mono text-sky-900 w-8 text-right shrink-0">
+            {Math.round(floorPlan.opacity * 100)}%
+          </span>
+          {fpWidthMm && fpHeightMm && (
+            <span
+              className="font-mono text-[10px] text-slate-600 hidden sm:inline shrink-0"
+              title="Kalibrierte Grundriss-Größe"
+            >
+              {formatLengthMm(fpWidthMm, 'm')}×{formatLengthMm(fpHeightMm, 'm')}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              if (confirm('Grundriss-Bild wirklich entfernen?')) {
+                removeFloorPlan();
+                setShowFloorPlanBar(false);
+              }
+            }}
+            className="p-0.5 rounded text-red-700 hover:bg-red-100 shrink-0"
+            title="Grundriss-Bild entfernen"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {activeLayer && activeLayer.type !== 'floorplan' && (
         <div className="px-2 py-1 border-b border-indigo-200/80 bg-indigo-100/50 flex items-center justify-between gap-1">

@@ -136,6 +136,10 @@ interface LayoutState {
   showClearance: boolean;
   snapEnabled: boolean;
   gridSizeMm: number;
+  /** Visuelles Raster über dem Grundriss */
+  showGrid: boolean;
+  gridOpacity: number; // 0..1
+  gridLineStepMm: number; // z. B. 250, 500, 1000, 2000, 5000
   displayUnit: DisplayUnit;
 
   editorModal: {
@@ -247,6 +251,9 @@ interface LayoutState {
   toggleClearance: () => void;
   toggleSnap: () => void;
   setGridSizeMm: (mm: number) => void;
+  toggleGrid: () => void;
+  setGridOpacity: (opacity: number) => void;
+  setGridLineStepMm: (mm: number) => void;
   setDisplayUnit: (unit: DisplayUnit) => void;
 
   // Equipment builder modal
@@ -407,6 +414,9 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     showClearance: true,
     snapEnabled: true,
     gridSizeMm: 100,
+    showGrid: true,
+    gridOpacity: 0.45,
+    gridLineStepMm: 1000,
     displayUnit: 'cm',
 
     editorModal: { open: false },
@@ -1936,6 +1946,10 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     toggleClearance: () => set((s) => ({ showClearance: !s.showClearance })),
     toggleSnap: () => set((s) => ({ snapEnabled: !s.snapEnabled })),
     setGridSizeMm: (mm) => set({ gridSizeMm: mm }),
+    toggleGrid: () => set((s) => ({ showGrid: !s.showGrid })),
+    setGridOpacity: (opacity) =>
+      set({ gridOpacity: Math.max(0, Math.min(1, opacity)) }),
+    setGridLineStepMm: (mm) => set({ gridLineStepMm: Math.max(50, mm) }),
     setDisplayUnit: (unit) => set({ displayUnit: unit }),
 
     openEquipmentEditor: (baseTemplate) =>

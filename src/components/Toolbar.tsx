@@ -19,6 +19,7 @@ import {
   ClipboardPaste,
   LayoutGrid,
   Printer,
+  Grid3x3,
 } from 'lucide-react';
 import type { Project } from '../types/layout';
 import { useLayoutStore } from '../store/useLayoutStore';
@@ -39,6 +40,9 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
   const showClearance = useLayoutStore((s) => s.showClearance);
   const snapEnabled = useLayoutStore((s) => s.snapEnabled);
   const gridSizeMm = useLayoutStore((s) => s.gridSizeMm);
+  const showGrid = useLayoutStore((s) => s.showGrid);
+  const gridOpacity = useLayoutStore((s) => s.gridOpacity);
+  const gridLineStepMm = useLayoutStore((s) => s.gridLineStepMm);
 
   const setProjectMeta = useLayoutStore((s) => s.setProjectMeta);
   const newProject = useLayoutStore((s) => s.newProject);
@@ -47,6 +51,9 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
   const toggleClearance = useLayoutStore((s) => s.toggleClearance);
   const toggleSnap = useLayoutStore((s) => s.toggleSnap);
   const setGridSizeMm = useLayoutStore((s) => s.setGridSizeMm);
+  const toggleGrid = useLayoutStore((s) => s.toggleGrid);
+  const setGridOpacity = useLayoutStore((s) => s.setGridOpacity);
+  const setGridLineStepMm = useLayoutStore((s) => s.setGridLineStepMm);
   const rotateSelectionBy = useLayoutStore((s) => s.rotateSelectionBy);
   const undo = useLayoutStore((s) => s.undo);
   const redo = useLayoutStore((s) => s.redo);
@@ -291,30 +298,83 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
           <span className="hidden xl:inline">Arbeitsbereich</span>
         </button>
 
-        <button
-          type="button"
-          onClick={toggleSnap}
-          className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-xs font-medium border transition ${
-            snapEnabled
-              ? 'bg-emerald-100 border-emerald-400 text-emerald-950'
-              : 'bg-slate-100 border-slate-300 text-slate-500 hover:bg-white'
-          }`}
-          title="Snapping ein-/ausschalten (Alt pausiert temporär)"
-        >
-          <Magnet className="w-3.5 h-3.5" />
-          <span className="hidden xl:inline">Snap</span>
-        </button>
+        {/* Snap-Steuerung */}
+        <div className="flex items-center bg-slate-100 rounded-md border border-slate-300 p-0.5 gap-0.5">
+          <button
+            type="button"
+            onClick={toggleSnap}
+            className={`inline-flex items-center gap-1 px-1.5 py-1 rounded text-xs font-medium transition ${
+              snapEnabled
+                ? 'bg-emerald-600 text-white shadow-2xs'
+                : 'text-slate-500 hover:bg-slate-200'
+            }`}
+            title="Snapping ein-/ausschalten (Alt pausiert temporär)"
+          >
+            <Magnet className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">Snap</span>
+          </button>
+          <select
+            value={gridSizeMm}
+            onChange={(e) => setGridSizeMm(Number(e.target.value))}
+            className="text-[11px] rounded bg-white border border-slate-300 px-1 py-0.5 text-slate-800 font-mono focus:outline-none"
+            title="Snap-Schrittweite"
+          >
+            <option value={50}>5 cm</option>
+            <option value={100}>10 cm</option>
+            <option value={250}>25 cm</option>
+          </select>
+        </div>
 
-        <select
-          value={gridSizeMm}
-          onChange={(e) => setGridSizeMm(Number(e.target.value))}
-          className="text-xs rounded-md border border-slate-300 bg-white px-1.5 py-1.5 text-slate-800 font-medium focus:outline-none"
-          title="Rastergröße"
-        >
-          <option value={50}>5 cm</option>
-          <option value={100}>10 cm</option>
-          <option value={250}>25 cm</option>
-        </select>
+        {/* Visuelles Raster über dem Grundriss: An/Aus + Abstand + Deckkraft 0–100 % */}
+        <div className="flex items-center bg-slate-100 rounded-md border border-slate-300 p-0.5 gap-1">
+          <button
+            type="button"
+            onClick={toggleGrid}
+            className={`inline-flex items-center gap-1 px-1.5 py-1 rounded text-xs font-medium transition ${
+              showGrid
+                ? 'bg-slate-800 text-white shadow-2xs'
+                : 'text-slate-500 hover:bg-slate-200'
+            }`}
+            title={showGrid ? 'Raster ausblenden' : 'Raster über Grundriss einblenden'}
+          >
+            <Grid3x3 className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">Raster</span>
+          </button>
+
+          {showGrid && (
+            <>
+              <select
+                value={gridLineStepMm}
+                onChange={(e) => setGridLineStepMm(Number(e.target.value))}
+                className="text-[11px] rounded bg-white border border-slate-300 px-1 py-0.5 text-slate-800 font-mono focus:outline-none"
+                title="Linienabstand des sichtbaren Rasters"
+              >
+                <option value={250}>25 cm</option>
+                <option value={500}>50 cm</option>
+                <option value={1000}>1 m</option>
+                <option value={2000}>2 m</option>
+                <option value={5000}>5 m</option>
+              </select>
+              <div
+                className="flex items-center gap-1 px-1"
+                title={`Raster-Sichtbarkeit: ${Math.round(gridOpacity * 100)} %`}
+              >
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={gridOpacity}
+                  onChange={(e) => setGridOpacity(Number(e.target.value))}
+                  className="w-14 accent-slate-700 cursor-pointer"
+                />
+                <span className="text-[10px] font-mono text-slate-600 w-7 text-right">
+                  {Math.round(gridOpacity * 100)}%
+                </span>
+              </div>
+            </>
+          )}
+        </div>
 
         <button
           type="button"

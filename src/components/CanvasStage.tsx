@@ -108,6 +108,9 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   const showClearance = useLayoutStore((s) => s.showClearance);
   const snapEnabled = useLayoutStore((s) => s.snapEnabled);
   const gridSizeMm = useLayoutStore((s) => s.gridSizeMm);
+  const showGrid = useLayoutStore((s) => s.showGrid);
+  const gridOpacity = useLayoutStore((s) => s.gridOpacity);
+  const gridLineStepMm = useLayoutStore((s) => s.gridLineStepMm);
 
   const selectItems = useLayoutStore((s) => s.selectItems);
   const selectDimension = useLayoutStore((s) => s.selectDimension);
@@ -634,22 +637,19 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     placeItem(templateId, xMm, yMm);
   };
 
-  // Dynamisches Raster
+  // Dynamisches Raster (über dem Grundriss, komplett abschaltbar, mit wählbarem Abstand & Deckkraft)
   const gridLines = useMemo(() => {
+    if (!showGrid || gridOpacity <= 0.001) return [];
+
     const worldLeft = -stagePos.x / scale;
     const worldTop = -stagePos.y / scale;
     const worldRight = (stageSize.width - stagePos.x) / scale;
     const worldBottom = (stageSize.height - stagePos.y) / scale;
 
-    let step = gridSizeMm;
-    while (step * scale < 16) {
-      if (step < 100) step = 100;
-      else if (step < 250) step = 250;
-      else if (step < 500) step = 500;
-      else if (step < 1000) step = 1000;
-      else if (step < 2000) step = 2000;
-      else if (step < 5000) step = 5000;
-      else step *= 2;
+    // Nutzer-Abstand respektieren; nur vergröbern, falls extrem weit herausgezoomt (< 10 px Linienabstand)
+    let step = gridLineStepMm;
+    while (step * scale < 10) {
+      step *= 2;
     }
 
     const majorStep = step < 1000 ? 1000 : step * 5;
@@ -672,7 +672,16 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       });
     }
     return lines;
-  }, [gridSizeMm, scale, stagePos.x, stagePos.y, stageSize.height, stageSize.width]);
+  }, [
+    gridLineStepMm,
+    gridOpacity,
+    scale,
+    showGrid,
+    stagePos.x,
+    stagePos.y,
+    stageSize.height,
+    stageSize.width,
+  ]);
 
   // Snapping (Entscheidung 2a.1: moderat an Body- & Clearance-Kanten anderer nicht-mitbewegter Objekte + Raster)
   const computeSnappedPosition = useCallback(
@@ -1018,18 +1027,8 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         onMouseUp={handleStageMouseUp}
         onMouseLeave={handleStageMouseUp}
       >
-        {/* Ebene 1: Raster + Grundriss + Zonen-Overlay (Offscreen-Canvas) */}
+        {/* Ebene 1: Grundriss -> darüber Raster -> darüber Zonen-Overlay */}
         <KonvaLayer>
-          {gridLines.map((line, idx) => (
-            <Line
-              key={idx}
-              points={line.points}
-              stroke={line.major ? '#cbd5e1' : '#e2e8f0'}
-              strokeWidth={(line.major ? 1.2 : 0.75) / scale}
-              listening={false}
-            />
-          ))}
-
           {fpVisible && floorPlanImg && fpWidthMm > 0 && fpHeightMm > 0 && (
             <KonvaImage
               name="floorplan-image"
@@ -1047,6 +1046,20 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                 });
               }}
             />
+          )}
+
+          {/* Raster liegt ÜBER dem Grundriss mit frei einstellbarer Deckkraft (0–100 %) */}
+          {showGrid && gridOpacity > 0.001 && (
+            <Group opacity={gridOpacity} listening={false}>
+              {gridLines.map((line, idx) => (
+                <Line
+                  key={idx}
+                  points={line.points}
+                  stroke={line.major ? '#64748b' : '#94a3b8'}
+                  strokeWidth={(line.major ? 1.25 : 0.75) / scale}
+                />
+              ))}
+            </Group>
           )}
 
           {/* Ebenen-gebundene Zonen: ungeglättet als Offscreen-Canvas, geglättet als scharfe Vektor-Polygone */}

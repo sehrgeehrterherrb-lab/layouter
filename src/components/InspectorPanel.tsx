@@ -6,11 +6,7 @@ import {
   Copy,
   ClipboardPaste,
   Trash2,
-  Lock,
-  Unlock,
-  Ruler,
   Keyboard,
-  Map as MapIcon,
   Group as GroupIcon,
   Ungroup,
   Crosshair,
@@ -24,7 +20,7 @@ import {
 import type { AnnotationAlign, AnnotationFontFamily } from '../types/layout';
 import { useLayoutStore } from '../store/useLayoutStore';
 import { getPartsBounds } from '../utils/geometry';
-import { formatLengthMm, formatSmartMm } from '../utils/units';
+import { formatSmartMm } from '../utils/units';
 import { PanelBox } from './PanelBox';
 
 export const ObjectInspectorPanel: React.FC = () => {
@@ -919,112 +915,6 @@ export const ObjectInspectorPanel: React.FC = () => {
               </span>
             </div>
           </div>
-        )}
-      </div>
-    </PanelBox>
-  );
-};
-
-export const FloorPlanPanel: React.FC = () => {
-  const floorPlan = useLayoutStore((s) => s.project.floorPlan);
-  const updateFloorPlanSettings = useLayoutStore((s) => s.updateFloorPlanSettings);
-  const removeFloorPlan = useLayoutStore((s) => s.removeFloorPlan);
-  const setActiveTool = useLayoutStore((s) => s.setActiveTool);
-
-  const hasFloorPlan = Boolean(floorPlan.imageDataUrl);
-  const fpWidthMm =
-    floorPlan.imageWidthPx && floorPlan.pxPerMm
-      ? floorPlan.imageWidthPx / floorPlan.pxPerMm
-      : null;
-  const fpHeightMm =
-    floorPlan.imageHeightPx && floorPlan.pxPerMm
-      ? floorPlan.imageHeightPx / floorPlan.pxPerMm
-      : null;
-
-  return (
-    <PanelBox
-      panelId="floorplan"
-      title="Grundriss-Einstellungen"
-      icon={<MapIcon className="w-3.5 h-3.5 text-sky-800" />}
-      tone="sky"
-    >
-      <div className="p-3 space-y-2.5 overflow-y-auto">
-        {hasFloorPlan ? (
-          <>
-            {fpWidthMm && fpHeightMm && (
-              <div className="rounded-md bg-white/90 border border-sky-200 px-2.5 py-1.5 text-xs">
-                <div className="text-slate-500 text-[11px]">Kalibrierte Fläche:</div>
-                <div className="font-mono font-semibold text-slate-800">
-                  {formatLengthMm(fpWidthMm, 'm')} × {formatLengthMm(fpHeightMm, 'm')}
-                </div>
-              </div>
-            )}
-
-            <div>
-              <div className="flex items-center justify-between text-xs text-sky-950/80 mb-1">
-                <span>Deckkraft</span>
-                <span className="font-mono">{Math.round(floorPlan.opacity * 100)} %</span>
-              </div>
-              <input
-                type="range"
-                min={0.15}
-                max={1}
-                step={0.05}
-                value={floorPlan.opacity}
-                onChange={(e) =>
-                  updateFloorPlanSettings({ opacity: Number(e.target.value) })
-                }
-                className="w-full accent-sky-700"
-              />
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => updateFloorPlanSettings({ locked: !floorPlan.locked })}
-                className={`flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-md text-xs font-medium border ${
-                  floorPlan.locked
-                    ? 'bg-white border-sky-300 text-slate-700'
-                    : 'bg-amber-100 border-amber-400 text-amber-900'
-                }`}
-              >
-                {floorPlan.locked ? (
-                  <>
-                    <Lock className="w-3.5 h-3.5" /> Gesperrt
-                  </>
-                ) : (
-                  <>
-                    <Unlock className="w-3.5 h-3.5" /> Entsperrt
-                  </>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTool('calibrate')}
-                className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-md text-xs font-medium border border-sky-300 bg-white hover:bg-sky-100 text-slate-800"
-              >
-                <Ruler className="w-3.5 h-3.5" />
-                Kalibrieren
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (confirm('Grundriss-Bild wirklich entfernen?')) {
-                  removeFloorPlan();
-                }
-              }}
-              className="w-full text-xs text-red-700 hover:bg-red-100/70 rounded-md py-1"
-            >
-              Grundriss entfernen
-            </button>
-          </>
-        ) : (
-          <p className="text-xs text-sky-900/70 leading-relaxed">
-            Noch kein Grundriss geladen. Importiere ein PNG/JPG über <strong>„Grundriss“</strong>{' '}
-            in der oberen Werkzeugleiste.
-          </p>
         )}
       </div>
     </PanelBox>

@@ -6,7 +6,6 @@ export type PanelId =
   | 'inspector'
   | 'zones'
   | 'tools'
-  | 'floorplan'
   | 'shortcuts';
 
 export type PanelDock = 'left' | 'right' | 'floating';
@@ -86,20 +85,10 @@ export function createDefaultWorkspaceLayout(): PersistedWorkspaceLayout {
         width: 300,
         height: 300,
       },
-      floorplan: {
-        id: 'floorplan',
-        dock: 'right',
-        order: 3,
-        open: false,
-        x: 460,
-        y: 120,
-        width: 300,
-        height: 260,
-      },
       shortcuts: {
         id: 'shortcuts',
         dock: 'right',
-        order: 4,
+        order: 3,
         open: false,
         x: 500,
         y: 160,

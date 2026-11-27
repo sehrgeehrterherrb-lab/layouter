@@ -11,7 +11,6 @@ import { LayerTreePanel } from './components/LayerTreePanel';
 import { LibrarySidebar } from './components/LibrarySidebar';
 import {
   ObjectInspectorPanel,
-  FloorPlanPanel,
   ShortcutsPanel,
 } from './components/InspectorPanel';
 import { ZonesPanel } from './components/ZonesPanel';
@@ -302,8 +301,6 @@ export const App: React.FC = () => {
         return <ZonesPanel key="zones" />;
       case 'tools':
         return <ToolsPanel key="tools" onQuickAddAnnotation={handleQuickAddAnnotation} />;
-      case 'floorplan':
-        return <FloorPlanPanel key="floorplan" />;
       case 'shortcuts':
         return <ShortcutsPanel key="shortcuts" />;
     }
