@@ -26,7 +26,9 @@ import {
   isLayerEffectivelyVisible,
 } from '../utils/layerTree';
 import { formatLengthMm } from '../utils/units';
+import { loadImageOrSvgFile, loadPdfFile, type LoadedPdfHandle } from '../utils/floorPlanImport';
 import { PanelBox } from './PanelBox';
+import { PdfPagePickerModal } from './PdfPagePickerModal';
 
 interface LayerTreePanelProps {
   onFloorPlanImported?: () => void;
@@ -59,6 +61,7 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
   const [showFloorPlanBar, setShowFloorPlanBar] = useState(false);
+  const [pendingPdf, setPendingPdf] = useState<LoadedPdfHandle | null>(null);
   const floorPlanInputRef = useRef<HTMLInputElement>(null);
 
   const floorPlan = project.floorPlan;
@@ -72,21 +75,27 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
       ? floorPlan.imageHeightPx / floorPlan.pxPerMm
       : null;
 
-  const handleFloorPlanFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFloorPlanFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = reader.result as string;
-      const img = new Image();
-      img.onload = () => {
-        importFloorPlanImage(dataUrl, img.naturalWidth, img.naturalHeight);
-        onFloorPlanImported?.();
-      };
-      img.src = dataUrl;
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+    if (!file) return;
+
+    const isPdf =
+      file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+
+    try {
+      if (isPdf) {
+        const handle = await loadPdfFile(file);
+        setPendingPdf(handle);
+        return;
+      }
+      const { dataUrl, widthPx, heightPx } = await loadImageOrSvgFile(file);
+      importFloorPlanImage(dataUrl, widthPx, heightPx);
+      onFloorPlanImported?.();
+    } catch (err) {
+      console.error(err);
+      alert('Der Grundriss konnte nicht geladen werden (unterstützt: PNG, JPG, SVG, PDF).');
+    }
   };
 
   const childrenByParent = useMemo(() => {
@@ -264,7 +273,7 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
                     floorPlanInputRef.current?.click();
                   }}
                   className="p-0.5 rounded hover:bg-indigo-200 text-sky-700"
-                  title="Grundriss-Bild laden (PNG / JPG)"
+                  title="Grundriss laden (PNG / JPG / SVG / PDF)"
                 >
                   <ImagePlus className="w-3.5 h-3.5" />
                 </button>
@@ -359,9 +368,18 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
       <input
         ref={floorPlanInputRef}
         type="file"
-        accept="image/png,image/jpeg,image/webp"
+        accept="image/png,image/jpeg,image/webp,image/svg+xml,.svg,application/pdf,.pdf"
         className="hidden"
         onChange={handleFloorPlanFile}
+      />
+
+      <PdfPagePickerModal
+        pdfHandle={pendingPdf}
+        onClose={() => setPendingPdf(null)}
+        onConfirmPage={(dataUrl, widthPx, heightPx) => {
+          importFloorPlanImage(dataUrl, widthPx, heightPx);
+          onFloorPlanImported?.();
+        }}
       />
 
       {/* Kompakte Grundriss-Leiste (Deckkraft, Maße & Entfernen – ersetzt separate Grundriss-Toolbox!) */}

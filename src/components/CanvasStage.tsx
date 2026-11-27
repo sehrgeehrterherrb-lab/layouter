@@ -13,7 +13,11 @@ import {
 } from 'react-konva';
 import type Konva from 'konva';
 import { useLayoutStore } from '../store/useLayoutStore';
-import { getPartsBounds, getWorldBoundsForParts } from '../utils/geometry';
+import {
+  getPartsBounds,
+  getPolygonTransformedPoints,
+  getWorldBoundsForParts,
+} from '../utils/geometry';
 import { formatLengthMm, normalizeAngleDeg } from '../utils/units';
 import {
   ROOT_FLOORPLAN_LAYER_ID,
@@ -240,17 +244,24 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         const sin = Math.sin(rad);
 
         for (const p of partsToSnap) {
-          // 4 Ecken + 4 Kantenmittelpunkte der Teilform (inkl. Item-Rotation)
-          const ptsLocal = [
-            [p.x, p.y],
-            [p.x + p.width, p.y],
-            [p.x + p.width, p.y + p.height],
-            [p.x, p.y + p.height],
-            [p.x + p.width / 2, p.y],
-            [p.x + p.width / 2, p.y + p.height],
-            [p.x, p.y + p.height / 2],
-            [p.x + p.width, p.y + p.height / 2],
-          ];
+          const ptsLocal: [number, number][] = [];
+          if (p.kind === 'polygon' && p.points && p.points.length >= 6) {
+            const tPts = getPolygonTransformedPoints(p);
+            for (let i = 0; i < tPts.length; i += 2) {
+              ptsLocal.push([tPts[i], tPts[i + 1]]);
+            }
+          } else {
+            ptsLocal.push(
+              [p.x, p.y],
+              [p.x + p.width, p.y],
+              [p.x + p.width, p.y + p.height],
+              [p.x, p.y + p.height],
+              [p.x + p.width / 2, p.y],
+              [p.x + p.width / 2, p.y + p.height],
+              [p.x, p.y + p.height / 2],
+              [p.x + p.width, p.y + p.height / 2],
+            );
+          }
           for (const [lx, ly] of ptsLocal) {
             const wx = it.x + lx * cos - ly * sin;
             const wy = it.y + lx * sin + ly * cos;
@@ -1246,6 +1257,22 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                 {sortedParts.map((part) => {
                   const isClearance = part.role === 'clearance';
                   if (isClearance && !showClearance) return null;
+
+                  if (part.kind === 'polygon' && part.points && part.points.length >= 6) {
+                    const polyPts = getPolygonTransformedPoints(part);
+                    return (
+                      <Line
+                        key={part.id}
+                        points={polyPts}
+                        closed
+                        fill={part.fill}
+                        opacity={isClearance ? 0.22 : 0.94}
+                        stroke={isSelected && !isClearance ? '#2563eb' : part.stroke}
+                        strokeWidth={(isSelected && !isClearance ? 2.2 : 1.3) / scale}
+                        dash={isClearance ? [6 / scale, 4 / scale] : undefined}
+                      />
+                    );
+                  }
 
                   const cx = part.x + part.width / 2;
                   const cy = part.y + part.height / 2;

@@ -4,7 +4,11 @@ import type {
   EquipmentTemplate,
   Project,
 } from '../types/layout';
-import { getPartsBounds, getWorldBoundsForParts } from './geometry';
+import {
+  getPartsBounds,
+  getPolygonTransformedPoints,
+  getWorldBoundsForParts,
+} from './geometry';
 import {
   ROOT_FLOORPLAN_LAYER_ID,
   getLayerEffectiveOpacity,
@@ -610,6 +614,27 @@ export function renderPlanViewportToCanvas(
     for (const p of sortedParts) {
       const isClear = p.role === 'clearance';
       if (isClear && !options.includeClearance) continue;
+
+      if (p.kind === 'polygon' && p.points && p.points.length >= 6) {
+        const polyPts = getPolygonTransformedPoints(p);
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(polyPts[0] * pxPerMm, polyPts[1] * pxPerMm);
+        for (let i = 2; i < polyPts.length; i += 2) {
+          ctx.lineTo(polyPts[i] * pxPerMm, polyPts[i + 1] * pxPerMm);
+        }
+        ctx.closePath();
+        ctx.globalAlpha = (isClear ? 0.22 : 0.94) * layerOp;
+        ctx.fillStyle = p.fill;
+        ctx.fill();
+        ctx.globalAlpha = (isClear ? 0.75 : 1) * layerOp;
+        ctx.strokeStyle = p.stroke;
+        ctx.lineWidth = Math.max(0.8, uiUnit * 1.1);
+        if (isClear) ctx.setLineDash([uiUnit * 4.5, uiUnit * 3]);
+        ctx.stroke();
+        ctx.restore();
+        continue;
+      }
 
       const cx = (p.x + p.width / 2) * pxPerMm;
       const cy = (p.y + p.height / 2) * pxPerMm;

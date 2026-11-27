@@ -115,5 +115,65 @@
     "depthMm": 800,
     "fill": "#cbd5e1",
     "stroke": "#334155"
+  },
+  {
+    "id": "tpl-bau-saeule-40",
+    "name": "Säule 40×40",
+    "category": "Bauelemente",
+    "widthMm": 400,
+    "depthMm": 400,
+    "fill": "#475569",
+    "stroke": "#0f172a"
+  },
+  {
+    "id": "tpl-bau-saeule-60",
+    "name": "Säule 60×60",
+    "category": "Bauelemente",
+    "widthMm": 600,
+    "depthMm": 600,
+    "fill": "#475569",
+    "stroke": "#0f172a"
+  },
+  {
+    "id": "tpl-bau-wand-100",
+    "name": "Trennwand 100",
+    "category": "Bauelemente",
+    "widthMm": 1000,
+    "depthMm": 150,
+    "fill": "#64748b",
+    "stroke": "#1e293b"
+  },
+  {
+    "id": "tpl-bau-wand-200",
+    "name": "Trennwand 200",
+    "category": "Bauelemente",
+    "widthMm": 2000,
+    "depthMm": 150,
+    "fill": "#64748b",
+    "stroke": "#1e293b"
+  },
+  {
+    "id": "tpl-bau-tuer-100",
+    "name": "Tür 100",
+    "category": "Bauelemente",
+    "widthMm": 1000,
+    "depthMm": 150,
+    "clearanceDepthMm": 1000,
+    "fill": "#92400e",
+    "stroke": "#451a03",
+    "clearanceFill": "#f59e0b",
+    "clearanceStroke": "#b45309"
+  },
+  {
+    "id": "tpl-bau-tor-300",
+    "name": "Hallentor 300",
+    "category": "Bauelemente",
+    "widthMm": 3000,
+    "depthMm": 250,
+    "clearanceDepthMm": 2000,
+    "fill": "#334155",
+    "stroke": "#0f172a",
+    "clearanceFill": "#fb923c",
+    "clearanceStroke": "#c2410c"
   }
 ]

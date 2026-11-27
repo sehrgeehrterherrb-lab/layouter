@@ -5,6 +5,7 @@ import {
   Plus,
   Square,
   Circle as CircleIcon,
+  Pentagon,
   Trash2,
   Copy,
   Save,
@@ -12,27 +13,49 @@ import {
 } from 'lucide-react';
 import type { ShapeKind, ShapePart, ShapeRole } from '../types/layout';
 import { useLayoutStore } from '../store/useLayoutStore';
-import { centerPartsOnBody, getPartsBounds } from '../utils/geometry';
+import {
+  centerPartsOnBody,
+  getPartsBounds,
+  getPolygonTransformedPoints,
+} from '../utils/geometry';
 import { formatSmartMm } from '../utils/units';
 
-const CATEGORIES = ['Regale', 'Transportmittel', 'Tische', 'Möbel', 'Allgemein'];
+const CATEGORIES = ['Regale', 'Transportmittel', 'Tische', 'Bauelemente', 'Möbel', 'Allgemein'];
 
 function makePartId(): string {
   return `part-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-const DEFAULT_NEW_PART = (kind: ShapeKind, role: ShapeRole): ShapePart => ({
-  id: makePartId(),
-  kind,
-  role,
-  x: role === 'clearance' ? 0 : 0,
-  y: role === 'clearance' ? 800 : 0,
-  width: role === 'clearance' ? 1200 : 1200,
-  height: role === 'clearance' ? 900 : 800,
-  rotation: 0,
-  fill: role === 'clearance' ? '#38bdf8' : '#cbd5e1',
-  stroke: role === 'clearance' ? '#0284c7' : '#334155',
-});
+const DEFAULT_NEW_PART = (kind: ShapeKind, role: ShapeRole): ShapePart => {
+  if (kind === 'polygon') {
+    return {
+      id: makePartId(),
+      kind: 'polygon',
+      role,
+      x: 0,
+      y: 0,
+      width: 1400,
+      height: 1000,
+      // Standard L-/Trapez-Startform in mm (6 Eckpunkte für einfaches Verformen)
+      points: [0, 0, 1400, 0, 1400, 600, 600, 600, 600, 1000, 0, 1000],
+      rotation: 0,
+      fill: role === 'clearance' ? '#38bdf8' : '#00A2E8',
+      stroke: role === 'clearance' ? '#0284c7' : '#006699',
+    };
+  }
+  return {
+    id: makePartId(),
+    kind,
+    role,
+    x: 0,
+    y: role === 'clearance' ? 800 : 0,
+    width: 1200,
+    height: role === 'clearance' ? 900 : 800,
+    rotation: 0,
+    fill: role === 'clearance' ? '#38bdf8' : '#cbd5e1',
+    stroke: role === 'clearance' ? '#0284c7' : '#334155',
+  };
+};
 
 export const EquipmentEditorModal: React.FC = () => {
   const editorModal = useLayoutStore((s) => s.editorModal);
@@ -40,7 +63,7 @@ export const EquipmentEditorModal: React.FC = () => {
   const addTemplateToLibrary = useLayoutStore((s) => s.addTemplateToLibrary);
 
   const [name, setName] = useState('');
-  const [category, setCategory] = useState('Möbel');
+  const [category, setCategory] = useState('Regale');
   const [parts, setParts] = useState<ShapePart[]>([]);
   const [selectedPartId, setSelectedPartId] = useState<string | null>(null);
 
@@ -52,13 +75,14 @@ export const EquipmentEditorModal: React.FC = () => {
       const cloned = editorModal.baseTemplate.parts.map((p) => ({
         ...p,
         id: makePartId(),
+        points: p.points ? [...p.points] : undefined,
       }));
       setParts(cloned);
       setSelectedPartId(cloned[0]?.id ?? null);
     } else {
       const initial = DEFAULT_NEW_PART('rect', 'body');
       setName('Neues Betriebsmittel');
-      setCategory('Möbel');
+      setCategory('Regale');
       setParts([initial]);
       setSelectedPartId(initial.id);
     }
@@ -69,7 +93,6 @@ export const EquipmentEditorModal: React.FC = () => {
     [parts, selectedPartId],
   );
 
-  // Vorschau-Geometrie: skaliert alle Teilformen sauber in die 460×360 Vorschau
   const preview = useMemo(() => {
     const PREVIEW_W = 460;
     const PREVIEW_H = 360;
@@ -82,7 +105,6 @@ export const EquipmentEditorModal: React.FC = () => {
     const originX = PREVIEW_W / 2 - bounds.centerX * scale;
     const originY = PREVIEW_H / 2 - bounds.centerY * scale;
 
-    // Body-Mitte im aktuellen unzentrierten Koordinatensystem (für Drag-Offset)
     const bodyParts = parts.filter((p) => p.role === 'body');
     const rawBodyBounds = getPartsBounds(bodyParts.length > 0 ? bodyParts : parts);
 
@@ -111,6 +133,62 @@ export const EquipmentEditorModal: React.FC = () => {
     setParts((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)));
   };
 
+  const updatePolygonVertex = (partId: string, vertexIndex: number, newXMm: number, newYMm: number) => {
+    setParts((prev) =>
+      prev.map((p) => {
+        if (p.id !== partId || !p.points) return p;
+        const nextPts = [...p.points];
+        nextPts[vertexIndex * 2] = Math.round(newXMm);
+        nextPts[vertexIndex * 2 + 1] = Math.round(newYMm);
+        return { ...p, points: nextPts };
+      }),
+    );
+  };
+
+  const addPolygonVertex = (partId: string) => {
+    setParts((prev) =>
+      prev.map((p) => {
+        if (p.id !== partId || !p.points || p.points.length < 6) return p;
+        const pts = p.points;
+        const n = pts.length / 2;
+        // Neuen Punkt auf der Mitte der längsten Kante einfügen
+        let bestEdge = 0;
+        let bestLen = -1;
+        for (let i = 0; i < n; i++) {
+          const j = (i + 1) % n;
+          const d = Math.hypot(pts[j * 2] - pts[i * 2], pts[j * 2 + 1] - pts[i * 2 + 1]);
+          if (d > bestLen) {
+            bestLen = d;
+            bestEdge = i;
+          }
+        }
+        const j = (bestEdge + 1) % n;
+        const mx = Math.round((pts[bestEdge * 2] + pts[j * 2]) / 2);
+        const my = Math.round((pts[bestEdge * 2 + 1] + pts[j * 2 + 1]) / 2);
+        const nextPts = [
+          ...pts.slice(0, (bestEdge + 1) * 2),
+          mx,
+          my,
+          ...pts.slice((bestEdge + 1) * 2),
+        ];
+        return { ...p, points: nextPts };
+      }),
+    );
+  };
+
+  const removePolygonVertex = (partId: string, vertexIndex: number) => {
+    setParts((prev) =>
+      prev.map((p) => {
+        if (p.id !== partId || !p.points || p.points.length <= 6) return p; // Mindestens 3 Eckpunkte
+        const nextPts = [
+          ...p.points.slice(0, vertexIndex * 2),
+          ...p.points.slice((vertexIndex + 1) * 2),
+        ];
+        return { ...p, points: nextPts };
+      }),
+    );
+  };
+
   const duplicateSelectedPart = () => {
     if (!selectedPart) return;
     const copy: ShapePart = {
@@ -118,6 +196,7 @@ export const EquipmentEditorModal: React.FC = () => {
       id: makePartId(),
       x: selectedPart.x + 200,
       y: selectedPart.y + 200,
+      points: selectedPart.points ? [...selectedPart.points] : undefined,
     };
     setParts((prev) => [...prev, copy]);
     setSelectedPartId(copy.id);
@@ -154,7 +233,7 @@ export const EquipmentEditorModal: React.FC = () => {
                 : 'Neues Betriebsmittel erstellen'}
             </h2>
             <p className="text-xs text-slate-500">
-              Maße in cm eingeben (intern mm). Der Drehpunkt liegt automatisch in der Mitte des physischen Bodys.
+              Rechtecke, Kreise &amp; freie Polygone in cm zusammensetzen. Der Drehpunkt liegt automatisch in der Mitte des Bodys.
             </p>
           </div>
           <button
@@ -167,9 +246,9 @@ export const EquipmentEditorModal: React.FC = () => {
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto grid grid-cols-1 lg:grid-cols-[1fr_320px] divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
+        <div className="flex-1 overflow-y-auto grid grid-cols-1 lg:grid-cols-[1fr_330px] divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
           {/* Links: Name + Konva Live-Vorschau */}
-          <div className="p-5 flex flex-col gap-4">
+          <div className="p-5 flex flex-col gap-3.5">
             <div className="grid grid-cols-1 sm:grid-cols-[1fr_170px] gap-3">
               <div>
                 <label className="block text-xs font-medium text-slate-600 mb-1">
@@ -179,7 +258,7 @@ export const EquipmentEditorModal: React.FC = () => {
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="z. B. Eckschreibtisch 160×120"
+                  placeholder="z. B. Sonder-Verteiltisch"
                   className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                 />
               </div>
@@ -202,39 +281,50 @@ export const EquipmentEditorModal: React.FC = () => {
             </div>
 
             {/* Teilform-Buttons */}
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-medium text-slate-500 mr-1">Hinzufügen:</span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-medium text-slate-500 mr-0.5">Body:</span>
               <button
                 type="button"
                 onClick={() => addPart('rect', 'body')}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300"
               >
                 <Square className="w-3.5 h-3.5" />
-                Rechteck (Body)
+                Rechteck
               </button>
               <button
                 type="button"
                 onClick={() => addPart('circle', 'body')}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300"
               >
                 <CircleIcon className="w-3.5 h-3.5" />
-                Kreis/Ellipse (Body)
+                Kreis
               </button>
+              <button
+                type="button"
+                onClick={() => addPart('polygon', 'body')}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-300"
+              >
+                <Pentagon className="w-3.5 h-3.5" />
+                Polygon
+              </button>
+
+              <span className="text-xs font-medium text-slate-400 mx-1">|</span>
+              <span className="text-xs font-medium text-slate-500 mr-0.5">Arbeitsbereich:</span>
               <button
                 type="button"
                 onClick={() => addPart('rect', 'clearance')}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-300 border-dashed"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-300 border-dashed"
               >
-                <Plus className="w-3.5 h-3.5" />
-                Bewegungsfläche (Rechteck)
+                <Plus className="w-3 h-3" />
+                Rechteck
               </button>
               <button
                 type="button"
-                onClick={() => addPart('circle', 'clearance')}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-300 border-dashed"
+                onClick={() => addPart('polygon', 'clearance')}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-300 border-dashed"
               >
-                <Plus className="w-3.5 h-3.5" />
-                Bewegungsfläche (Kreis)
+                <Plus className="w-3 h-3" />
+                Polygon
               </button>
             </div>
 
@@ -256,12 +346,75 @@ export const EquipmentEditorModal: React.FC = () => {
                     dash={[4, 4]}
                   />
 
-                  {/* Erst Bewegungsflächen, dann physische Bodys rendern */}
                   {[...preview.centered]
                     .sort((a, b) => (a.role === 'clearance' && b.role === 'body' ? -1 : 1))
                     .map((cPart) => {
                       const isSel = cPart.id === selectedPartId;
                       const isClearance = cPart.role === 'clearance';
+
+                      if (cPart.kind === 'polygon' && cPart.points && cPart.points.length >= 6) {
+                        const tPts = getPolygonTransformedPoints(cPart);
+                        const screenPts: number[] = [];
+                        for (let i = 0; i < tPts.length; i += 2) {
+                          screenPts.push(
+                            preview.originX + tPts[i] * preview.scale,
+                            preview.originY + tPts[i + 1] * preview.scale,
+                          );
+                        }
+                        const rawPart = parts.find((p) => p.id === cPart.id);
+
+                        return (
+                          <Group key={cPart.id}>
+                            <Line
+                              points={screenPts}
+                              closed
+                              fill={cPart.fill}
+                              opacity={isClearance ? 0.25 : 0.94}
+                              stroke={isSel ? '#2563eb' : cPart.stroke}
+                              strokeWidth={isSel ? 2.5 : 1.5}
+                              dash={isClearance ? [6, 4] : undefined}
+                              onClick={() => setSelectedPartId(cPart.id)}
+                              onTap={() => setSelectedPartId(cPart.id)}
+                            />
+
+                            {/* Ziehbarer Eckpunkt-Griff pro Vertex (wenn Polygon ausgewählt & unrotiert) */}
+                            {isSel &&
+                              rawPart &&
+                              rawPart.points &&
+                              rawPart.rotation === 0 &&
+                              Array.from({ length: rawPart.points.length / 2 }).map((_, vIdx) => {
+                                const vx = screenPts[vIdx * 2];
+                                const vy = screenPts[vIdx * 2 + 1];
+                                return (
+                                  <Circle
+                                    key={vIdx}
+                                    x={vx}
+                                    y={vy}
+                                    radius={5.5}
+                                    fill="#ffffff"
+                                    stroke="#2563eb"
+                                    strokeWidth={2}
+                                    draggable
+                                    onDragMove={(e) => {
+                                      const mmX =
+                                        (e.target.x() - preview.originX) / preview.scale +
+                                        preview.rawBodyCenterX -
+                                        rawPart.x;
+                                      const mmY =
+                                        (e.target.y() - preview.originY) / preview.scale +
+                                        preview.rawBodyCenterY -
+                                        rawPart.y;
+                                      const snapX = Math.round(mmX / 50) * 50;
+                                      const snapY = Math.round(mmY / 50) * 50;
+                                      updatePolygonVertex(rawPart.id, vIdx, snapX, snapY);
+                                    }}
+                                  />
+                                );
+                              })}
+                          </Group>
+                        );
+                      }
+
                       const cx = preview.originX + (cPart.x + cPart.width / 2) * preview.scale;
                       const cy = preview.originY + (cPart.y + cPart.height / 2) * preview.scale;
                       const wPx = Math.max(4, cPart.width * preview.scale);
@@ -280,7 +433,6 @@ export const EquipmentEditorModal: React.FC = () => {
                           onDragEnd={(e) => {
                             const newCxMm = (e.target.x() - preview.originX) / preview.scale;
                             const newCyMm = (e.target.y() - preview.originY) / preview.scale;
-                            // Auf 50 mm (5 cm) Raster einrasten im Baukasten
                             const snappedX =
                               Math.round((newCxMm - cPart.width / 2 + preview.rawBodyCenterX) / 50) *
                               50;
@@ -319,7 +471,7 @@ export const EquipmentEditorModal: React.FC = () => {
                       );
                     })}
 
-                  {/* Drehpunkt-Markierung (Mitte des Body) */}
+                  {/* Drehpunkt-Markierung */}
                   <Circle
                     x={preview.originX}
                     y={preview.originY}
@@ -335,7 +487,7 @@ export const EquipmentEditorModal: React.FC = () => {
               <div className="w-full flex items-center justify-between px-2 pt-1 text-[11px] text-slate-500">
                 <span className="inline-flex items-center gap-1">
                   <Crosshair className="w-3.5 h-3.5 text-red-500" />
-                  Roter Punkt = Drehpunkt (Mitte Body)
+                  Rot = Drehpunkt · Blaue Punkte (Polygon) direkt ziehbar
                 </span>
                 <span>
                   Gesamt: {formatSmartMm(preview.totalBounds.width)} ×{' '}
@@ -352,12 +504,12 @@ export const EquipmentEditorModal: React.FC = () => {
           </div>
 
           {/* Rechts: Teilformen-Liste & Eigenschaften */}
-          <div className="p-4 flex flex-col gap-4 bg-slate-50/50">
+          <div className="p-4 flex flex-col gap-3.5 bg-slate-50/50 overflow-y-auto">
             <div>
               <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
                 Teilformen ({parts.length})
               </div>
-              <div className="space-y-1 max-h-36 overflow-y-auto">
+              <div className="space-y-1 max-h-32 overflow-y-auto">
                 {parts.map((p, idx) => (
                   <button
                     key={p.id}
@@ -379,7 +531,12 @@ export const EquipmentEditorModal: React.FC = () => {
                         }}
                       />
                       <span>
-                        #{idx + 1} {p.kind === 'circle' ? 'Kreis' : 'Rechteck'}
+                        #{idx + 1}{' '}
+                        {p.kind === 'circle'
+                          ? 'Kreis'
+                          : p.kind === 'polygon'
+                            ? `Polygon (${(p.points?.length ?? 0) / 2} Pkt)`
+                            : 'Rechteck'}
                       </span>
                     </span>
                     <span
@@ -389,7 +546,7 @@ export const EquipmentEditorModal: React.FC = () => {
                           : 'bg-slate-100 text-slate-600'
                       }`}
                     >
-                      {p.role === 'clearance' ? 'Bewegung' : 'Body'}
+                      {p.role === 'clearance' ? 'Arbeitsbereich' : 'Body'}
                     </span>
                   </button>
                 ))}
@@ -424,97 +581,164 @@ export const EquipmentEditorModal: React.FC = () => {
                 </div>
 
                 {/* Rolle */}
-                <div>
-                  <label className="block text-xs text-slate-600 mb-1">Rolle</label>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => updatePart(selectedPart.id, { role: 'body' })}
-                      className={`py-1.5 text-xs rounded-md border font-medium ${
-                        selectedPart.role === 'body'
-                          ? 'bg-slate-800 text-white border-slate-800'
-                          : 'bg-white text-slate-700 border-slate-300'
-                      }`}
-                    >
-                      Physisch (Body)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => updatePart(selectedPart.id, { role: 'clearance' })}
-                      className={`py-1.5 text-xs rounded-md border font-medium ${
-                        selectedPart.role === 'clearance'
-                          ? 'bg-sky-600 text-white border-sky-600'
-                          : 'bg-white text-slate-700 border-slate-300'
-                      }`}
-                    >
-                      Bewegungsfläche
-                    </button>
-                  </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => updatePart(selectedPart.id, { role: 'body' })}
+                    className={`py-1.5 text-xs rounded-md border font-medium ${
+                      selectedPart.role === 'body'
+                        ? 'bg-slate-800 text-white border-slate-800'
+                        : 'bg-white text-slate-700 border-slate-300'
+                    }`}
+                  >
+                    Physisch (Body)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updatePart(selectedPart.id, { role: 'clearance' })}
+                    className={`py-1.5 text-xs rounded-md border font-medium ${
+                      selectedPart.role === 'clearance'
+                        ? 'bg-sky-600 text-white border-sky-600'
+                        : 'bg-white text-slate-700 border-slate-300'
+                    }`}
+                  >
+                    Arbeitsbereich
+                  </button>
                 </div>
 
-                {/* Breite & Höhe in cm */}
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-xs text-slate-600 mb-1">Breite (cm)</label>
-                    <input
-                      type="number"
-                      min={1}
-                      step={5}
-                      value={Math.round(selectedPart.width / 10)}
-                      onChange={(e) =>
-                        updatePart(selectedPart.id, {
-                          width: Math.max(10, Number(e.target.value) * 10),
-                        })
-                      }
-                      className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-sm font-mono"
-                    />
+                {/* Geometrie je nach Typ: Polygon-Punkte ODER Breite/Höhe/X/Y */}
+                {selectedPart.kind === 'polygon' && selectedPart.points ? (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium text-slate-600">
+                        Eckpunkte (X / Y in cm)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => addPolygonVertex(selectedPart.id)}
+                        className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded text-[11px] font-medium bg-indigo-600 hover:bg-indigo-700 text-white"
+                      >
+                        <Plus className="w-3 h-3" />
+                        Punkt
+                      </button>
+                    </div>
+                    <div className="space-y-1 max-h-36 overflow-y-auto pr-0.5">
+                      {Array.from({ length: selectedPart.points.length / 2 }).map((_, vIdx) => {
+                        const vxCm = Math.round(selectedPart.points![vIdx * 2] / 10);
+                        const vyCm = Math.round(selectedPart.points![vIdx * 2 + 1] / 10);
+                        return (
+                          <div key={vIdx} className="flex items-center gap-1 text-xs">
+                            <span className="w-5 text-[10px] font-mono text-slate-400">
+                              P{vIdx + 1}
+                            </span>
+                            <input
+                              type="number"
+                              step={5}
+                              value={vxCm}
+                              onChange={(e) =>
+                                updatePolygonVertex(
+                                  selectedPart.id,
+                                  vIdx,
+                                  Number(e.target.value) * 10,
+                                  selectedPart.points![vIdx * 2 + 1],
+                                )
+                              }
+                              className="flex-1 min-w-0 rounded border border-slate-300 bg-white px-1.5 py-0.5 font-mono text-xs"
+                              title="X (cm)"
+                            />
+                            <input
+                              type="number"
+                              step={5}
+                              value={vyCm}
+                              onChange={(e) =>
+                                updatePolygonVertex(
+                                  selectedPart.id,
+                                  vIdx,
+                                  selectedPart.points![vIdx * 2],
+                                  Number(e.target.value) * 10,
+                                )
+                              }
+                              className="flex-1 min-w-0 rounded border border-slate-300 bg-white px-1.5 py-0.5 font-mono text-xs"
+                              title="Y (cm)"
+                            />
+                            <button
+                              type="button"
+                              disabled={selectedPart.points!.length <= 6}
+                              onClick={() => removePolygonVertex(selectedPart.id, vIdx)}
+                              className="p-0.5 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-25"
+                              title="Eckpunkt entfernen"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-xs text-slate-600 mb-1">Tiefe/Höhe (cm)</label>
-                    <input
-                      type="number"
-                      min={1}
-                      step={5}
-                      value={Math.round(selectedPart.height / 10)}
-                      onChange={(e) =>
-                        updatePart(selectedPart.id, {
-                          height: Math.max(10, Number(e.target.value) * 10),
-                        })
-                      }
-                      className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-sm font-mono"
-                    />
-                  </div>
-                </div>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-xs text-slate-600 mb-1">Breite (cm)</label>
+                        <input
+                          type="number"
+                          min={1}
+                          step={5}
+                          value={Math.round(selectedPart.width / 10)}
+                          onChange={(e) =>
+                            updatePart(selectedPart.id, {
+                              width: Math.max(10, Number(e.target.value) * 10),
+                            })
+                          }
+                          className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-sm font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-600 mb-1">Tiefe/Höhe (cm)</label>
+                        <input
+                          type="number"
+                          min={1}
+                          step={5}
+                          value={Math.round(selectedPart.height / 10)}
+                          onChange={(e) =>
+                            updatePart(selectedPart.id, {
+                              height: Math.max(10, Number(e.target.value) * 10),
+                            })
+                          }
+                          className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-sm font-mono"
+                        />
+                      </div>
+                    </div>
 
-                {/* X & Y Offset in cm */}
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-xs text-slate-600 mb-1">X-Position (cm)</label>
-                    <input
-                      type="number"
-                      step={5}
-                      value={Math.round(selectedPart.x / 10)}
-                      onChange={(e) =>
-                        updatePart(selectedPart.id, { x: Number(e.target.value) * 10 })
-                      }
-                      className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-sm font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs text-slate-600 mb-1">Y-Position (cm)</label>
-                    <input
-                      type="number"
-                      step={5}
-                      value={Math.round(selectedPart.y / 10)}
-                      onChange={(e) =>
-                        updatePart(selectedPart.id, { y: Number(e.target.value) * 10 })
-                      }
-                      className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-sm font-mono"
-                    />
-                  </div>
-                </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-xs text-slate-600 mb-1">X-Position (cm)</label>
+                        <input
+                          type="number"
+                          step={5}
+                          value={Math.round(selectedPart.x / 10)}
+                          onChange={(e) =>
+                            updatePart(selectedPart.id, { x: Number(e.target.value) * 10 })
+                          }
+                          className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-sm font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-600 mb-1">Y-Position (cm)</label>
+                        <input
+                          type="number"
+                          step={5}
+                          value={Math.round(selectedPart.y / 10)}
+                          onChange={(e) =>
+                            updatePart(selectedPart.id, { y: Number(e.target.value) * 10 })
+                          }
+                          className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-sm font-mono"
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
 
-                {/* Rotation */}
                 <div>
                   <label className="block text-xs text-slate-600 mb-1">Drehung (°)</label>
                   <input
@@ -567,7 +791,7 @@ export const EquipmentEditorModal: React.FC = () => {
         {/* Footer */}
         <div className="flex items-center justify-between px-5 py-3 bg-slate-50 border-t border-slate-200">
           <span className="text-xs text-slate-500">
-            Vorlagen sind unveränderlich – bestehende Projekte bleiben unberührt.
+            Eigene Vorlagen landen lokal in „Eigene“ – bestehende Projekte bleiben unberührt.
           </span>
           <div className="flex items-center gap-2">
             <button
@@ -584,7 +808,7 @@ export const EquipmentEditorModal: React.FC = () => {
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-40"
             >
               <Save className="w-4 h-4" />
-              In Bibliothek speichern
+              In „Eigene“ speichern
             </button>
           </div>
         </div>

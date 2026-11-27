@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import type { EquipmentTemplate } from '../types/layout';
 import { useLayoutStore } from '../store/useLayoutStore';
-import { getPartsBounds } from '../utils/geometry';
+import { getPartsBounds, getPolygonTransformedPoints } from '../utils/geometry';
 import { formatSmartMm } from '../utils/units';
 import { downloadJsonFile, readJsonFile } from '../utils/storage';
 import { PanelBox } from './PanelBox';
@@ -36,6 +36,25 @@ const TemplateThumb: React.FC<{ template: EquipmentTemplate }> = ({ template }) 
     >
       {sorted.map((p) => {
         const isClear = p.role === 'clearance';
+        if (p.kind === 'polygon' && p.points && p.points.length >= 6) {
+          const pts = getPolygonTransformedPoints(p);
+          const pairs: string[] = [];
+          for (let i = 0; i < pts.length; i += 2) {
+            pairs.push(`${pts[i]},${pts[i + 1]}`);
+          }
+          return (
+            <polygon
+              key={p.id}
+              points={pairs.join(' ')}
+              fill={p.fill}
+              fillOpacity={isClear ? 0.25 : 0.9}
+              stroke={p.stroke}
+              strokeWidth={Math.max(vbW, vbH) * 0.025}
+              strokeDasharray={isClear ? `${vbW * 0.06} ${vbW * 0.04}` : undefined}
+            />
+          );
+        }
+
         const cx = p.x + p.width / 2;
         const cy = p.y + p.height / 2;
         const transform = p.rotation ? `rotate(${p.rotation} ${cx} ${cy})` : undefined;
