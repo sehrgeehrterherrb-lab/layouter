@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   SlidersHorizontal,
   RotateCcw,
@@ -29,10 +29,126 @@ import {
   getPartsBounds,
   isTemplateResizable,
 } from '../utils/geometry';
-import { formatSmartMm } from '../utils/units';
+import { formatSmartMm, normalizeAngleDeg } from '../utils/units';
 import { PanelBox } from './PanelBox';
 import { DecimalInput } from './DecimalInput';
 import { DIMENSION_COLOR_SWATCHES } from './ToolsPanel';
+
+/**
+ * Einheitliche Leiste für gradgenaue Drehung (inkl. Eingabefeld, -90°/+90°/0°) & Spiegeln (H/V),
+ * nutzbar für Arbeitsplätze (Gruppen) und Mehrfachauswahlen.
+ */
+const GroupTransformControls: React.FC<{
+  angleDeg: number;
+  onSetAngle: (targetDeg: number) => void;
+  onRotateBy: (deltaDeg: number) => void;
+  onFlip: (axis: 'x' | 'y') => void;
+}> = ({ angleDeg, onSetAngle, onRotateBy, onFlip }) => {
+  const [focused, setFocused] = useState(false);
+  const [draft, setDraft] = useState(() => String(Math.round(angleDeg * 10) / 10).replace('.', ','));
+
+  useEffect(() => {
+    if (!focused) {
+      setDraft(String(Math.round(angleDeg * 10) / 10).replace('.', ','));
+    }
+  }, [angleDeg, focused]);
+
+  const commit = (raw: string) => {
+    const cleaned = raw.trim().replace(',', '.');
+    const parsed = Number(cleaned);
+    if (cleaned !== '' && Number.isFinite(parsed)) {
+      onSetAngle(parsed);
+      const norm = Math.round(normalizeAngleDeg(parsed) * 10) / 10;
+      setDraft(String(norm).replace('.', ','));
+    } else {
+      setDraft(String(Math.round(angleDeg * 10) / 10).replace('.', ','));
+    }
+  };
+
+  return (
+    <div className="space-y-1.5">
+      <label className="block text-xs font-medium text-emerald-950/80">
+        Drehung (°) &amp; Spiegeln
+      </label>
+      <div className="flex items-center gap-1">
+        <input
+          type="text"
+          inputMode="decimal"
+          value={draft}
+          onFocus={(e) => {
+            setFocused(true);
+            e.target.select();
+          }}
+          onChange={(e) => {
+            const val = e.target.value;
+            if (!/^-?[0-9.,\s]*$/.test(val)) return;
+            setDraft(val);
+          }}
+          onBlur={() => {
+            setFocused(false);
+            commit(draft);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              commit(draft);
+              (e.target as HTMLInputElement).blur();
+            } else if (e.key === 'Escape') {
+              setDraft(String(Math.round(angleDeg * 10) / 10).replace('.', ','));
+              (e.target as HTMLInputElement).blur();
+            } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+              e.preventDefault();
+              const step = e.shiftKey ? 15 : 1;
+              const delta = e.key === 'ArrowUp' ? step : -step;
+              onRotateBy(delta);
+            }
+          }}
+          title="Gradgenaue Drehung eintippen + Enter (z. B. 37 oder -15 · ↑/↓ = 1°, Shift+↑/↓ = 15°)"
+          className="flex-1 min-w-0 rounded-md border border-emerald-300 bg-white px-2 py-1 text-sm font-mono focus:border-emerald-600 focus:outline-none"
+        />
+        <button
+          type="button"
+          onClick={() => onRotateBy(-90)}
+          className="p-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-slate-700"
+          title="-90° drehen (Shift+R)"
+        >
+          <RotateCcw className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => onRotateBy(90)}
+          className="p-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-slate-700"
+          title="+90° drehen (R)"
+        >
+          <RotateCw className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => onFlip('x')}
+          className="p-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-slate-700"
+          title="Horizontal spiegeln (links ↔ rechts)"
+        >
+          <FlipHorizontal2 className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => onFlip('y')}
+          className="p-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-slate-700"
+          title="Vertikal spiegeln (oben ↕ unten)"
+        >
+          <FlipVertical2 className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => onSetAngle(0)}
+          className="px-1.5 py-1 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-xs font-mono text-slate-700"
+          title="Auf 0° zurückdrehen"
+        >
+          0°
+        </button>
+      </div>
+    </div>
+  );
+};
 
 export const ObjectInspectorPanel: React.FC = () => {
   const project = useLayoutStore((s) => s.project);
@@ -111,6 +227,35 @@ export const ObjectInspectorPanel: React.FC = () => {
   const isMultiShapeOrMixed =
     selectedPolygons.length >= 2 ||
     (selectedPolygons.length >= 1 && selectedItems.length >= 1);
+
+  // Laufender Referenzwinkel für ungruppierte Mehrfachauswahlen (reset bei Auswahlwechsel)
+  const selectionKey = `${selectedItemIds.join(',')}|${selectedPolygonIds.join(',')}`;
+  const [multiAngle, setMultiAngle] = useState(0);
+  useEffect(() => {
+    // Falls alle gewählten Betriebsmittel denselben Winkel haben, diesen anzeigen – sonst 0°
+    if (selectedItems.length > 0 && selectedPolygons.length === 0) {
+      const firstRot = selectedItems[0].rotation;
+      const allSame = selectedItems.every((i) => Math.abs(i.rotation - firstRot) < 0.01);
+      setMultiAngle(allSame ? firstRot : 0);
+    } else {
+      setMultiAngle(0);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectionKey]);
+
+  const rotateMultiBy = (delta: number) => {
+    if (Math.abs(delta) < 1e-4) return;
+    rotateSelectionBy(delta);
+    setMultiAngle((prev) => normalizeAngleDeg(prev + delta));
+  };
+
+  const setMultiToAngle = (targetDeg: number) => {
+    const normTarget = normalizeAngleDeg(targetDeg);
+    const delta = normTarget - multiAngle;
+    if (Math.abs(delta) < 1e-4) return;
+    rotateSelectionBy(delta);
+    setMultiAngle(normTarget);
+  };
 
   // Alle Ebenen inkl. Grundriss auswählbar (z. B. für Wände, Bauelemente & Polygone!)
   const assignableLayers = project.layers;
@@ -445,40 +590,16 @@ export const ObjectInspectorPanel: React.FC = () => {
               </select>
             </div>
 
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => rotateSelectionBy(-90)}
-                className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-xs font-medium text-slate-700"
-                title="-90° drehen (Shift+R)"
-              >
-                <RotateCcw className="w-3.5 h-3.5" /> -90°
-              </button>
-              <button
-                type="button"
-                onClick={() => rotateSelectionBy(90)}
-                className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-xs font-medium text-slate-700"
-                title="+90° drehen (R)"
-              >
-                <RotateCw className="w-3.5 h-3.5" /> +90°
-              </button>
-              <button
-                type="button"
-                onClick={() => flipSelection('x')}
-                className="p-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-slate-700"
-                title="Horizontal spiegeln (links ↔ rechts)"
-              >
-                <FlipHorizontal2 className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => flipSelection('y')}
-                className="p-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-slate-700"
-                title="Vertikal spiegeln (oben ↕ unten)"
-              >
-                <FlipVertical2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            <GroupTransformControls
+              angleDeg={activeWorkstation.rotation ?? 0}
+              onRotateBy={(delta) => rotateSelectionBy(delta)}
+              onSetAngle={(targetDeg) => {
+                const cur = activeWorkstation.rotation ?? 0;
+                const delta = normalizeAngleDeg(targetDeg) - cur;
+                if (Math.abs(delta) > 1e-4) rotateSelectionBy(delta);
+              }}
+              onFlip={flipSelection}
+            />
 
             <button
               type="button"
@@ -512,40 +633,12 @@ export const ObjectInspectorPanel: React.FC = () => {
               Als Arbeitsplatz gruppieren (Strg+G)
             </button>
 
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => rotateSelectionBy(-90)}
-                className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-xs font-medium text-slate-700"
-                title="-90° drehen (Shift+R)"
-              >
-                <RotateCcw className="w-3.5 h-3.5" /> -90°
-              </button>
-              <button
-                type="button"
-                onClick={() => rotateSelectionBy(90)}
-                className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-xs font-medium text-slate-700"
-                title="+90° drehen (R)"
-              >
-                <RotateCw className="w-3.5 h-3.5" /> +90°
-              </button>
-              <button
-                type="button"
-                onClick={() => flipSelection('x')}
-                className="p-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-slate-700"
-                title="Horizontal spiegeln (links ↔ rechts)"
-              >
-                <FlipHorizontal2 className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => flipSelection('y')}
-                className="p-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-slate-700"
-                title="Vertikal spiegeln (oben ↕ unten)"
-              >
-                <FlipVertical2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            <GroupTransformControls
+              angleDeg={multiAngle}
+              onRotateBy={rotateMultiBy}
+              onSetAngle={setMultiToAngle}
+              onFlip={flipSelection}
+            />
           </div>
         )}
 
@@ -1546,40 +1639,12 @@ export const ObjectInspectorPanel: React.FC = () => {
               In Bibliothek speichern
             </button>
 
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => rotateSelectionBy(-90)}
-                className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-xs font-medium text-slate-700"
-                title="-90° drehen (Shift+R)"
-              >
-                <RotateCcw className="w-3.5 h-3.5" /> -90°
-              </button>
-              <button
-                type="button"
-                onClick={() => rotateSelectionBy(90)}
-                className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-xs font-medium text-slate-700"
-                title="+90° drehen (R)"
-              >
-                <RotateCw className="w-3.5 h-3.5" /> +90°
-              </button>
-              <button
-                type="button"
-                onClick={() => flipSelection('x')}
-                className="p-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-slate-700"
-                title="Horizontal spiegeln (links ↔ rechts)"
-              >
-                <FlipHorizontal2 className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => flipSelection('y')}
-                className="p-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-slate-700"
-                title="Vertikal spiegeln (oben ↕ unten)"
-              >
-                <FlipVertical2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            <GroupTransformControls
+              angleDeg={multiAngle}
+              onRotateBy={rotateMultiBy}
+              onSetAngle={setMultiToAngle}
+              onFlip={flipSelection}
+            />
 
             <div>
               <label className="block text-xs font-medium text-emerald-950/80 mb-1">

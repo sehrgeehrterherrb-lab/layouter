@@ -154,6 +154,8 @@ export interface WorkstationGroup {
   itemIds: string[];
   /** Manueller Versatz des Beschriftungs-Etiketts in mm relativ zum Gruppenzentrum */
   labelOffset: { x: number; y: number };
+  /** Gespeicherte Gesamtdrehung des Arbeitsplatzes in Grad (0..360) */
+  rotation?: number;
   showBorder: boolean;
 }
 

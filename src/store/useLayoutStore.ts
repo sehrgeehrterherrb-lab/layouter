@@ -1429,6 +1429,21 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
             }
             return { ...p, points: rotPts };
           }),
+          workstations: prev.workstations.map((ws) => {
+            if (ws.itemIds.length === 0 || !ws.itemIds.every((id) => itemIdSet.has(id))) {
+              return ws;
+            }
+            const lox = ws.labelOffset.x;
+            const loy = ws.labelOffset.y;
+            return {
+              ...ws,
+              rotation: normalizeAngleDeg((ws.rotation ?? 0) + deltaDeg),
+              labelOffset: {
+                x: Math.round(lox * cos - loy * sin),
+                y: Math.round(lox * sin + loy * cos),
+              },
+            };
+          }),
         }),
         recordHistory,
       );
@@ -1512,6 +1527,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
           if (ws.itemIds.length === 0 || !ws.itemIds.every((id) => itemIdSet.has(id))) return ws;
           return {
             ...ws,
+            rotation: normalizeAngleDeg(-(ws.rotation ?? 0)),
             labelOffset: {
               x: axis === 'x' ? -ws.labelOffset.x : ws.labelOffset.x,
               y: axis === 'y' ? -ws.labelOffset.y : ws.labelOffset.y,
