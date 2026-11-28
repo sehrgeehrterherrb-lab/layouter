@@ -1,6 +1,7 @@
 # Projektpflichtenheft: 2D-Betriebs-Layout-Planer
 
-> **Zweck dieses Dokuments:** Vollständige Architektur- und Funktionsspezifikation zum direkten Start der Entwicklung (z. B. lokal mit Antigravity + GitHub).
+> **Historisches Ausgangsdokument (Projektstart):** Dieses Dokument beschreibt die ursprüngliche Spezifikation zu Beginn der Entwicklung (einzelne Ideen wie ein separater Grundrisszeichner-Dialog wurden zugunsten des direkten Zeichnens auf dem Haupt-Canvas verworfen; zahlreiche Features wie das PowerToys-Lineal, PDF/SVG-Import, `.layouter`-Dateiformat und die Panel-Registry kamen hinzu).  
+> Für den **aktuellen technischen Stand** siehe **[ARCHITECTURE.md](ARCHITECTURE.md)** und **[AGENTS.md](AGENTS.md)**.
 
 ---
 

@@ -1,0 +1,55 @@
+# AGENTS.md – Leitfaden für KI-Coding-Agents
+
+Dieses Repository enthält den **2D-Betriebs-Layout-Planer** (React 19 + TypeScript + Vite 6 + Tailwind 4 + Konva + Zustand, 100 % offline/local-first).
+
+## Schnellstart-Befehle
+
+```bash
+npm test                 # Vitest Unit-Tests (muss grün sein)
+npm run build            # tsc -b && vite build (Web-Bundle)
+npm run build:singlefile # tsc -b && vite build --mode singlefile (Einzel-HTML dist/index.html)
+```
+
+> Hinweis für Deployments: Immer **sowohl** `npm test` als auch `npm run build` und `npm run build:singlefile` prüfen, da Nutzer die App sowohl über GitHub Pages als auch als einzelne Offline-HTML-Datei (`dist/index.html`) verwenden.
+
+---
+
+## Zentrale Architektur-Invarianten (unbedingt beachten!)
+
+1. **Alle Koordinaten & Maße intern in Millimetern (`mm`):**
+   - Niemals Pixel als gespeicherte Fachwerte verwenden. Bildschirm-Abstände im Konva-Canvas immer über `/ scale` bzw. `* (1 / scale)` skalieren.
+2. **Zero-Render bei hochfrequenten Canvas-Events:**
+   - In `CanvasStage.tsx` dürfen `onMouseMove`, `onDragMove` (Multi-Drag, Einzel-/Gruppen-Rotation), Cursor-Koordinaten, Zonen-Pinselvorschau und das PowerToys-Lineal **keinen** React-`useState` pro Frame triggern.
+   - Stattdessen Konva-Node-Refs (`itemNodeRefs`, `polyNodeRefs`, `wsBorderNodeRefs`, `wsLabelNodeRefs`, `pivotGroupRef`, `rulerShapeRef`, `zoneCursorRef`) bzw. DOM-Refs (`coordTextRef`) direkt aktualisieren + `.batchDraw()`, und erst in `onDragEnd` einmalig in `useLayoutStore` committen.
+3. **Grundrissbild nie in Undo/Redo duplizieren:**
+   - In `src/store/useLayoutStore.ts` für History-Snapshots immer `cloneProjectForHistory(project)` verwenden (nicht rohes `structuredClone(project)`), damit `floorPlan.imageDataUrl` (Base64, mehrere MB) als unveränderliche String-Referenz geteilt bleibt.
+4. **Modals immer per React-Portal rendern:**
+   - `PanelBox.tsx` nutzt `backdrop-blur-[2px]`, was einen CSS Containing Block erzeugt. Vollbild-Modals (`PdfPagePickerModal`, `SaveToLibraryModal`, `CalibrationModal`, `ExportModal`) müssen daher per `createPortal(..., document.body)` mit hohem `z-index` (z. B. `z-[100]`) gerendert werden, damit sie nie im Seitenpanel abgeschnitten werden.
+5. **Ebenen-Vererbung & Grundriss-Root:**
+   - `ROOT_FLOORPLAN_LAYER_ID` (`layer-floorplan`) ist der Baum-Root, aber seine Sichtbarkeit, Sperre und Deckkraft gelten nur für den Grundriss selbst – **nicht** vererbend auf die darunterliegenden Varianten (siehe `src/utils/layerTree.ts` + Tests).
+   - Sichtbarkeit von Objekten, Zonen, Maßlinien, Texten und Formen wird konsequent über die Ebenen-Logik gesteuert.
+6. **Zahlenfelder mit Dezimaleingabe:**
+   - Für Meter-/Zentimeter-/Grad-Eingaben `DecimalInput` (`src/components/DecimalInput.tsx`) verwenden, damit Zwischenstände wie `0`, `0,` oder leeres Feld beim Tippen nicht sofort von der Validierung überschrieben werden.
+7. **Toolboxes über die Panel-Registry:**
+   - Neue andockbare Panels in `src/registry/panels.tsx` (und Standard-Layout in `src/registry/defaultPanelLayouts.ts` bzw. dynamisch über `registerPanel()`) eintragen – keine Hardcodierung mehr in `App.tsx`.
+   - Trennung beachten: **Obere Toolbar** = Maus-Modi & Orientierungshilfen (`Auswählen`, `Verschieben`, `Lineal`, `Snap`, `Raster`); **Toolboxes** = Werkzeuge, die Plan-Inhalte erzeugen.
+8. **100 % Offline / Keine externen Requests:**
+   - Keine CDN-Skripte, Google Fonts oder Telemetrie hinzufügen. PDF.js-Worker muss lokal gebündelt bleiben (`src/utils/floorPlanImport.ts`).
+
+---
+
+## Dateikarte (Wo finde ich was?)
+
+| Aufgabe | Dateien |
+| :--- | :--- |
+| Datenmodell & Typen | `src/types/layout.ts`, `docs/FILE_FORMATS.md` |
+| State, Aktionen, Undo/Redo | `src/store/useLayoutStore.ts` |
+| Panel-Docking & Toolbox-API | `src/registry/panels.tsx`, `src/registry/defaultPanelLayouts.ts`, `src/store/useWorkspaceLayout.ts`, `src/components/PanelBox.tsx` |
+| Canvas, Drag/Rotate, Snap, Lineal | `src/components/CanvasStage.tsx`, `src/components/FreePolygonShape.tsx` |
+| Geometrie & PowerToys-Raycasting | `src/utils/geometry.ts`, `src/utils/rulerGeometry.ts` |
+| Ebenen-Baum & Z-Order | `src/utils/layerTree.ts` |
+| Standardbibliothek | `src/data/standardLibrary.json`, `src/data/defaultTemplates.ts` |
+| PDF / PNG / CSV Export | `src/utils/planExport.ts`, `src/components/ExportModal.tsx` |
+| Unit-Tests (Vitest) | `src/utils/__tests__/*.test.ts` |
+
+Ausführliche Architekturerklärungen stehen in [ARCHITECTURE.md](ARCHITECTURE.md).

@@ -1,27 +1,13 @@
 import { create } from 'zustand';
+import {
+  createDefaultPanelLayouts,
+  type BuiltInPanelId,
+  type PanelDock,
+  type PanelId,
+  type PanelLayoutConfig,
+} from '../registry/defaultPanelLayouts';
 
-export type PanelId =
-  | 'layers'
-  | 'library'
-  | 'inspector'
-  | 'zones'
-  | 'shapes'
-  | 'tools'
-  | 'shortcuts';
-
-export type PanelDock = 'left' | 'right' | 'floating';
-
-export interface PanelLayoutConfig {
-  id: PanelId;
-  dock: PanelDock;
-  order: number;
-  open: boolean;
-  /** Position & Größe im schwebenden (floating) Zustand */
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
+export type { BuiltInPanelId, PanelDock, PanelId, PanelLayoutConfig };
 
 interface PersistedWorkspaceLayout {
   leftWidth: number;
@@ -31,82 +17,20 @@ interface PersistedWorkspaceLayout {
 
 const STORAGE_KEY = 'betriebs-layout-planer-gui-v1';
 
+/** Zusätzliche per `registerPanel()` dynamisch registrierte Standard-Layouts (für GUI-Reset) */
+const customPanelDefaults = new Map<PanelId, PanelLayoutConfig>();
+
 export function createDefaultWorkspaceLayout(): PersistedWorkspaceLayout {
+  const panels: Record<PanelId, PanelLayoutConfig> = {
+    ...createDefaultPanelLayouts(),
+  };
+  for (const [id, cfg] of customPanelDefaults.entries()) {
+    panels[id] = { ...cfg };
+  }
   return {
     leftWidth: 304,
     rightWidth: 304,
-    panels: {
-      layers: {
-        id: 'layers',
-        dock: 'left',
-        order: 0,
-        open: true,
-        x: 32,
-        y: 72,
-        width: 310,
-        height: 290,
-      },
-      library: {
-        id: 'library',
-        dock: 'left',
-        order: 1,
-        open: true,
-        x: 32,
-        y: 380,
-        width: 310,
-        height: 400,
-      },
-      inspector: {
-        id: 'inspector',
-        dock: 'right',
-        order: 0,
-        open: true,
-        x: 420,
-        y: 72,
-        width: 310,
-        height: 360,
-      },
-      zones: {
-        id: 'zones',
-        dock: 'right',
-        order: 1,
-        open: false,
-        x: 420,
-        y: 220,
-        width: 310,
-        height: 380,
-      },
-      shapes: {
-        id: 'shapes',
-        dock: 'right',
-        order: 2,
-        open: false,
-        x: 430,
-        y: 240,
-        width: 300,
-        height: 320,
-      },
-      tools: {
-        id: 'tools',
-        dock: 'right',
-        order: 3,
-        open: false,
-        x: 440,
-        y: 260,
-        width: 300,
-        height: 300,
-      },
-      shortcuts: {
-        id: 'shortcuts',
-        dock: 'right',
-        order: 4,
-        open: false,
-        x: 500,
-        y: 160,
-        width: 280,
-        height: 240,
-      },
-    },
+    panels,
   };
 }
 
@@ -116,12 +40,14 @@ function loadInitialLayout(): PersistedWorkspaceLayout {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<PersistedWorkspaceLayout>;
-    const mergedPanels = { ...defaults.panels };
+    const mergedPanels: Record<PanelId, PanelLayoutConfig> = { ...defaults.panels };
     if (parsed.panels) {
-      for (const key of Object.keys(defaults.panels) as PanelId[]) {
-        if (parsed.panels[key]) {
-          mergedPanels[key] = { ...defaults.panels[key], ...parsed.panels[key], id: key };
-        }
+      for (const [key, savedCfg] of Object.entries(parsed.panels)) {
+        if (!savedCfg) continue;
+        const base = defaults.panels[key];
+        mergedPanels[key] = base
+          ? { ...base, ...savedCfg, id: key }
+          : { ...savedCfg, id: key };
       }
     }
     return {
@@ -166,6 +92,8 @@ interface WorkspaceLayoutState extends PersistedWorkspaceLayout {
   ) => void;
   bringFloatingToFront: (id: PanelId) => void;
   setDraggingPanelId: (id: PanelId | null) => void;
+  /** Meldet ein dynamisch registriertes Panel im Workspace-Layout an (bewahrt gespeicherte Nutzerpositionen). */
+  registerPanelLayout: (defaultConfig: PanelLayoutConfig) => void;
   resetGuiLayout: () => void;
 }
 
@@ -298,6 +226,20 @@ export const useWorkspaceLayout = create<WorkspaceLayoutState>((set) => {
       set((state) => ({
         floatingZOrder: [...state.floatingZOrder.filter((fid) => fid !== id), id],
       })),
+
+    registerPanelLayout: (defaultConfig) => {
+      customPanelDefaults.set(defaultConfig.id, { ...defaultConfig });
+      set((state) => {
+        if (state.panels[defaultConfig.id]) return state;
+        const nextPanels = {
+          ...state.panels,
+          [defaultConfig.id]: { ...defaultConfig },
+        };
+        const next = { ...state, panels: nextPanels };
+        save(next);
+        return { panels: nextPanels };
+      });
+    },
 
     setDraggingPanelId: (id) => set({ draggingPanelId: id }),
 

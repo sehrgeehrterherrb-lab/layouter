@@ -1,0 +1,143 @@
+# Dateiformate – `.layouter`, `.layouter-bib` & `standardLibrary.json`
+
+Alle Dateien des 2D-Betriebs-Layout-Planers sind intern lesbares **UTF-8 JSON** mit eindeutiger `fileType`-Signatur. Alle Maße und Koordinaten sind in **Millimetern (`mm`)** angegeben; Winkel in **Grad (`0–360`, im Uhrzeigersinn)**.
+
+---
+
+## 1. Projektdatei (`.layouter`)
+
+Speichert einen kompletten, eigenständigen Stellplan inkl. Grundrissbild, Ebenen-Baum, Varianten, platzierten Objekten, eingebetteten Vorlagen, Arbeitsplätzen, Zonen, Maßlinien, Beschriftungen und freien Formen.
+
+### Top-Level-Struktur (`Project` in `src/types/layout.ts`)
+
+```json
+{
+  "fileType": "layouter-project",
+  "version": "2.1",
+  "meta": {
+    "name": "Halle Nord – Montage",
+    "location": "Werk 1",
+    "author": "Max Mustermann",
+    "updatedAt": "2026-11-28T12:00:00.000Z"
+  },
+  "floorPlan": {
+    "imageDataUrl": "data:image/png;base64,...",
+    "imageWidthPx": 2400,
+    "imageHeightPx": 1600,
+    "pxPerMm": 0.12,
+    "offsetX": 0,
+    "offsetY": 0,
+    "opacity": 0.85,
+    "locked": false
+  },
+  "layers": [],
+  "embeddedTemplates": {},
+  "items": [],
+  "workstations": [],
+  "zones": {
+    "cellSizeMm": 200,
+    "opacity": 0.38,
+    "definitions": []
+  },
+  "dimensions": [],
+  "annotations": [],
+  "polygons": []
+}
+```
+
+### Validierung & Rückwärtskompatibilität
+- Beim Import prüft `Toolbar.tsx` auf `fileType === "layouter-project"`.
+- Ältere `.json`-Projektdateien ohne `fileType` werden aus Kompatibilitätsgründen weiterhin akzeptiert, sofern `meta`, `items`, `layers` und `floorPlan` vorhanden sind.
+- Bibliotheksdateien (`fileType === "layouter-library"`) werden beim Projekt-Import mit einer klaren Hinweismeldung abgewiesen.
+
+---
+
+## 2. Bibliotheksdatei (`.layouter-bib`)
+
+Exportiert oder importiert eigene Betriebsmittel-Vorlagen (`EquipmentTemplate[]`), um sie zwischen Kollegen oder Projekten auszutauschen.
+
+```json
+{
+  "fileType": "layouter-library",
+  "version": "2.1",
+  "exportedAt": "2026-11-28T12:00:00.000Z",
+  "templates": [
+    {
+      "id": "tpl-custom-1",
+      "name": "Packtisch Spezial",
+      "category": "Tische",
+      "scope": "local",
+      "resizable": false,
+      "parts": [
+        {
+          "id": "p-body",
+          "role": "body",
+          "kind": "rect",
+          "x": -800,
+          "y": -400,
+          "width": 1600,
+          "height": 800,
+          "rotation": 0,
+          "fill": "#fde68a",
+          "stroke": "#92400e"
+        },
+        {
+          "id": "p-clear",
+          "role": "clearance",
+          "kind": "rect",
+          "x": -800,
+          "y": 400,
+          "width": 1600,
+          "height": 900,
+          "rotation": 0,
+          "fill": "#93c5fd",
+          "stroke": "#2563eb"
+        }
+      ]
+    }
+  ]
+}
+```
+
+### Konventionen für `ShapePart`
+- `role`: `"body"` (physischer Körper) oder `"clearance"` (gestrichelter Arbeits-/Schwenkbereich, über den Toolbar-Schalter ein-/ausblendbar).
+- `kind`: `"rect"`, `"circle"`, `"polygon"` oder `"line"`.
+- Koordinaten in `parts[]` sind **lokal zum Körper-Mittelpunkt `(0, 0)`** des Betriebsmittels.
+
+---
+
+## 3. Standardbibliothek (`src/data/standardLibrary.json`)
+
+Die mitgelieferte, im UI schreibgeschützte Standardbibliothek unterstützt zwei Formate pro Eintrag (konvertiert in `src/data/defaultTemplates.ts`):
+
+### Kurzform (Rechteck-Möbel / Bauelemente)
+```json
+{
+  "id": "tpl-tuer-100",
+  "name": "Tür",
+  "category": "Bauelemente",
+  "widthMm": 1000,
+  "depthMm": 180,
+  "clearanceDepthMm": 1000,
+  "resizable": true,
+  "clearanceScalesWithWidth": true,
+  "fill": "#78350f",
+  "stroke": "#451a03",
+  "clearanceFill": "#fde68a",
+  "clearanceStroke": "#d97706"
+}
+```
+
+### Zusammengesetzte Form (`parts[]`)
+Beliebige Kombinationen aus Rechtecken, Kreisen und Polygonen (identisch zu `EquipmentTemplate.parts`).
+
+| Feld | Typ | Bedeutung |
+| :--- | :--- | :--- |
+| `id` | `string` | Stabile eindeutige ID (nicht ändern, wenn Bestandsprojekte darauf verweisen) |
+| `name` | `string` | Anzeigename in Bibliothek & Stückliste |
+| `category` | `string` | Kategorie-Filter (z. B. `"Regale"`, `"Tische"`, `"Transportmittel"`, `"Bauelemente"`) |
+| `resizable` | `boolean?` | `true` erlaubt grüne Zieh-Griffe & individuelle Breite/Tiefe pro Exemplar |
+| `clearanceScalesWithWidth` | `boolean?` | `true` skaliert den `clearance`-Bereich proportional zur Breite (z. B. Tür-Schwenkbereich) |
+| `widthMm`, `depthMm` | `number?` | Physische Maße für die Kurzform (in `mm`) |
+| `clearanceDepthMm` | `number?` | Optionaler Arbeits-/Freiraum vor dem Objekt (in `mm`) |
+| `parts` | `ShapePart[]?` | Optional für mehrteilige oder runde/polygonale Standard-Vorlagen |

@@ -7,15 +7,12 @@ import {
 } from './store/useWorkspaceLayout';
 import { PANEL_DRAG_MIME } from './components/PanelBox';
 import { Toolbar } from './components/Toolbar';
-import { LayerTreePanel } from './components/LayerTreePanel';
-import { LibrarySidebar } from './components/LibrarySidebar';
 import {
-  ObjectInspectorPanel,
-  ShortcutsPanel,
-} from './components/InspectorPanel';
-import { ZonesPanel } from './components/ZonesPanel';
-import { ShapesPanel } from './components/ShapesPanel';
-import { ToolsPanel } from './components/ToolsPanel';
+  getPanelRegistration,
+  isGrowingPanel,
+  renderRegisteredPanel,
+  type PanelRenderContext,
+} from './registry/panels';
 import { CanvasStage, type CanvasStageHandle } from './components/CanvasStage';
 import { CalibrationModal } from './components/CalibrationModal';
 import { SaveToLibraryModal } from './components/SaveToLibraryModal';
@@ -27,8 +24,6 @@ interface DockColumnProps {
   panelIds: PanelId[];
   renderPanel: (id: PanelId) => React.ReactNode;
 }
-
-const GROWING_PANELS = new Set<PanelId>(['library', 'inspector']);
 
 const DockColumn: React.FC<DockColumnProps> = ({ side, width, panelIds, renderPanel }) => {
   const panels = useWorkspaceLayout((s) => s.panels);
@@ -77,7 +72,7 @@ const DockColumn: React.FC<DockColumnProps> = ({ side, width, panelIds, renderPa
         <span>Hier {side === 'left' ? 'links' : 'rechts'} andocken</span>
       ) : (
         panelIds.map((id, idx) => {
-          const shouldGrow = panels[id].open && GROWING_PANELS.has(id);
+          const shouldGrow = panels[id]?.open && isGrowingPanel(id);
           return (
             <div
               key={id}
@@ -304,7 +299,9 @@ export const App: React.FC = () => {
   };
 
   const { leftIds, rightIds, floatingIds } = useMemo(() => {
-    const all = Object.values(panels) as PanelLayoutConfig[];
+    const all = (Object.values(panels) as PanelLayoutConfig[]).filter((p) =>
+      Boolean(getPanelRegistration(p.id)),
+    );
     return {
       leftIds: all
         .filter((p) => p.dock === 'left')
@@ -318,30 +315,14 @@ export const App: React.FC = () => {
     };
   }, [panels]);
 
-  const renderPanel = (id: PanelId) => {
-    switch (id) {
-      case 'layers':
-        return <LayerTreePanel key="layers" onFloorPlanImported={handleResetView} />;
-      case 'library':
-        return (
-          <LibrarySidebar
-            key="library"
-            onQuickPlace={handleQuickPlace}
-            onEditTemplateAsShapes={handleEditTemplateAsShapes}
-          />
-        );
-      case 'inspector':
-        return <ObjectInspectorPanel key="inspector" />;
-      case 'zones':
-        return <ZonesPanel key="zones" />;
-      case 'shapes':
-        return <ShapesPanel key="shapes" />;
-      case 'tools':
-        return <ToolsPanel key="tools" onQuickAddAnnotation={handleQuickAddAnnotation} />;
-      case 'shortcuts':
-        return <ShortcutsPanel key="shortcuts" />;
-    }
+  const panelContext: PanelRenderContext = {
+    onFloorPlanImported: handleResetView,
+    onQuickPlace: handleQuickPlace,
+    onEditTemplateAsShapes: handleEditTemplateAsShapes,
+    onQuickAddAnnotation: handleQuickAddAnnotation,
   };
+
+  const renderPanel = (id: PanelId) => renderRegisteredPanel(id, panelContext);
 
   if (!hydrated) {
     return (
