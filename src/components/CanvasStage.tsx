@@ -138,6 +138,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   const selectedPolygonIds = useLayoutStore((s) => s.selectedPolygonIds);
   const editingGroupId = useLayoutStore((s) => s.editingGroupId);
   const activeTool = useLayoutStore((s) => s.activeTool);
+  const dimensionColor = useLayoutStore((s) => s.dimensionColor);
   const activeZoneId = useLayoutStore((s) => s.activeZoneId);
   const zoneBrushRadiusCells = useLayoutStore((s) => s.zoneBrushRadiusCells);
   const calibrationPoints = useLayoutStore((s) => s.calibrationPoints);
@@ -2159,6 +2160,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                 x2={dim.x2}
                 y2={dim.y2}
                 label={dim.label}
+                color={dim.color}
                 scale={scale}
                 selected={dim.id === selectedDimensionId}
                 locked={locked}
@@ -2652,6 +2654,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                   y1={dimDraftStart.y}
                   x2={dimHoverSnap.x}
                   y2={dimHoverSnap.y}
+                  color={dimensionColor}
                   scale={scale}
                   isPreview={true}
                 />

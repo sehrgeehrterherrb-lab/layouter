@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { useWorkspaceLayout, type PanelId } from '../store/useWorkspaceLayout';
 
-export type PanelTone = 'indigo' | 'amber' | 'emerald' | 'rose' | 'sky' | 'stone';
+export type PanelTone = 'indigo' | 'amber' | 'emerald' | 'rose' | 'violet' | 'sky' | 'stone';
 
 const TONE_STYLES: Record<
   PanelTone,
@@ -43,6 +43,12 @@ const TONE_STYLES: Record<
     header: 'bg-rose-100/95 border-b border-rose-200/90 hover:bg-rose-200/55',
     title: 'text-rose-950',
     body: 'bg-rose-50/45',
+  },
+  violet: {
+    wrapper: 'border-violet-300 bg-violet-50/70 shadow-xs',
+    header: 'bg-violet-100/95 border-b border-violet-200/90 hover:bg-violet-200/55',
+    title: 'text-violet-950',
+    body: 'bg-violet-50/45',
   },
   sky: {
     wrapper: 'border-sky-300 bg-sky-50/70 shadow-xs',

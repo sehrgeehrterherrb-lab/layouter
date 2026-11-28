@@ -186,6 +186,8 @@ export interface DimensionLine {
   x2: number;
   y2: number;
   label?: string;
+  /** Farbe der Maßlinie & Beschriftung (Standard: '#0369a1') */
+  color?: string;
 }
 
 export type AnnotationKind = 'text' | 'callout';

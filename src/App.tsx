@@ -14,6 +14,7 @@ import {
   ShortcutsPanel,
 } from './components/InspectorPanel';
 import { ZonesPanel } from './components/ZonesPanel';
+import { ShapesPanel } from './components/ShapesPanel';
 import { ToolsPanel } from './components/ToolsPanel';
 import { CanvasStage, type CanvasStageHandle } from './components/CanvasStage';
 import { CalibrationModal } from './components/CalibrationModal';
@@ -326,6 +327,8 @@ export const App: React.FC = () => {
         return <ObjectInspectorPanel key="inspector" />;
       case 'zones':
         return <ZonesPanel key="zones" />;
+      case 'shapes':
+        return <ShapesPanel key="shapes" />;
       case 'tools':
         return <ToolsPanel key="tools" onQuickAddAnnotation={handleQuickAddAnnotation} />;
       case 'shortcuts':

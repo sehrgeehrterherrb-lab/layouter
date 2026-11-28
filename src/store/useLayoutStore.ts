@@ -130,6 +130,7 @@ interface LayoutState {
   selectedAnnotationId: string | null;
   selectedPolygonIds: string[];
   polygonPreset: PolygonPreset;
+  dimensionColor: string;
   /** Wenn gesetzt, bearbeitet der Nutzer gerade einzelne Objekte innerhalb dieser Gruppe */
   editingGroupId: string | null;
 
@@ -242,6 +243,7 @@ interface LayoutState {
   setZoneCellSizeMm: (cellSizeMm: number) => void;
 
   // Dimensions (Maßlinien für Handwerker – Sichtbarkeit rein über Ebenen-Logik!)
+  setDimensionColor: (color: string) => void;
   selectDimension: (dimId: string | null) => void;
   addDimension: (x1: number, y1: number, x2: number, y2: number, label?: string) => DimensionLine | null;
   updateDimension: (dimId: string, patch: Partial<DimensionLine>, recordHistory?: boolean) => void;
@@ -457,6 +459,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     selectedAnnotationId: null,
     selectedPolygonIds: [],
     polygonPreset: 'shape',
+    dimensionColor: '#0369a1',
     editingGroupId: null,
     clipboard: null,
 
@@ -1952,6 +1955,8 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     },
 
     // --- Bemaßung (Maßlinien für Handwerker – rein ebenengesteuert) ---
+    setDimensionColor: (color) => set({ dimensionColor: color }),
+
     selectDimension: (dimId) => {
       set({
         selectedDimensionId: dimId,
@@ -1993,6 +1998,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         x2: Math.round(x2),
         y2: Math.round(y2),
         label: label?.trim() || undefined,
+        color: state.dimensionColor,
       };
 
       commitProject((prev) => ({

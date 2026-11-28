@@ -8,6 +8,7 @@ interface DimensionLineShapeProps {
   x2: number;
   y2: number;
   label?: string;
+  color?: string;
   scale: number;
   selected?: boolean;
   locked?: boolean;
@@ -24,6 +25,7 @@ export const DimensionLineShape: React.FC<DimensionLineShapeProps> = ({
   x2,
   y2,
   label,
+  color: customColor,
   scale,
   selected = false,
   locked = false,
@@ -37,8 +39,9 @@ export const DimensionLineShape: React.FC<DimensionLineShapeProps> = ({
   const dy = y2 - y1;
   const lenMm = Math.hypot(dx, dy);
 
-  const color = selected ? '#2563eb' : isPreview ? '#0284c7' : '#0369a1';
-  const strokeW = (selected ? 2.2 : 1.6) / scale;
+  const baseColor = customColor || '#0369a1';
+  const color = baseColor;
+  const strokeW = (selected ? 2.4 : 1.6) / scale;
 
   // Einheitsvektoren entlang & senkrecht zur Maßlinie
   const ux = lenMm > 0.001 ? dx / lenMm : 1;
@@ -152,7 +155,7 @@ export const DimensionLineShape: React.FC<DimensionLineShapeProps> = ({
             fontSize={fontSize}
             fontStyle="bold"
             fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-            fill={selected ? '#1d4ed8' : '#0c4a6e'}
+            fill={baseColor}
             stroke="#ffffff"
             strokeWidth={3.5 / scale}
             fillAfterStrokeEnabled={true}

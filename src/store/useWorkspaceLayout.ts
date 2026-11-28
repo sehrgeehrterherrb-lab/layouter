@@ -5,6 +5,7 @@ export type PanelId =
   | 'library'
   | 'inspector'
   | 'zones'
+  | 'shapes'
   | 'tools'
   | 'shortcuts';
 
@@ -75,10 +76,20 @@ export function createDefaultWorkspaceLayout(): PersistedWorkspaceLayout {
         width: 310,
         height: 380,
       },
+      shapes: {
+        id: 'shapes',
+        dock: 'right',
+        order: 2,
+        open: false,
+        x: 430,
+        y: 240,
+        width: 300,
+        height: 320,
+      },
       tools: {
         id: 'tools',
         dock: 'right',
-        order: 2,
+        order: 3,
         open: false,
         x: 440,
         y: 260,
@@ -88,7 +99,7 @@ export function createDefaultWorkspaceLayout(): PersistedWorkspaceLayout {
       shortcuts: {
         id: 'shortcuts',
         dock: 'right',
-        order: 3,
+        order: 4,
         open: false,
         x: 500,
         y: 160,

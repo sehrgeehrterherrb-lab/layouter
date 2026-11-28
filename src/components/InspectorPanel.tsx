@@ -31,6 +31,7 @@ import {
 } from '../utils/geometry';
 import { formatSmartMm } from '../utils/units';
 import { PanelBox } from './PanelBox';
+import { DIMENSION_COLOR_SWATCHES } from './ToolsPanel';
 
 export const ObjectInspectorPanel: React.FC = () => {
   const project = useLayoutStore((s) => s.project);
@@ -649,6 +650,43 @@ export const ObjectInspectorPanel: React.FC = () => {
                     {preset}
                   </button>
                 ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-emerald-950/80 mb-1">Farbe</label>
+              <div className="flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md bg-white border border-emerald-300">
+                <div className="flex items-center gap-1.5">
+                  {DIMENSION_COLOR_SWATCHES.map((sw) => {
+                    const cur = (selectedDimension.color || '#0369a1').toLowerCase();
+                    const active = cur === sw.color.toLowerCase();
+                    return (
+                      <button
+                        key={sw.color}
+                        type="button"
+                        onClick={() =>
+                          updateDimension(selectedDimension.id, { color: sw.color })
+                        }
+                        title={sw.label}
+                        className={`w-5 h-5 rounded-full border transition ${
+                          active
+                            ? 'ring-2 ring-offset-1 ring-emerald-600 border-white'
+                            : 'border-black/20 hover:scale-110'
+                        }`}
+                        style={{ backgroundColor: sw.color }}
+                      />
+                    );
+                  })}
+                </div>
+                <input
+                  type="color"
+                  value={selectedDimension.color || '#0369a1'}
+                  onChange={(e) =>
+                    updateDimension(selectedDimension.id, { color: e.target.value })
+                  }
+                  className="w-7 h-6 rounded border border-slate-300 cursor-pointer"
+                  title="Eigene Farbe wählen"
+                />
               </div>
             </div>
 
@@ -1291,7 +1329,7 @@ export const ObjectInspectorPanel: React.FC = () => {
                   }
                   className="py-1 px-1 rounded text-[10px] font-medium bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800"
                 >
-                  Sonderform
+                  Frei
                 </button>
                 <button
                   type="button"

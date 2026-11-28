@@ -926,8 +926,9 @@ export function renderPlanViewportToCanvas(
       const sx = (ux + nx) * 0.7071 * slashHalf;
       const sy = (uy + ny) * 0.7071 * slashHalf;
 
+      const dimColor = d.color || '#0369a1';
       ctx.save();
-      ctx.strokeStyle = '#0369a1';
+      ctx.strokeStyle = dimColor;
       ctx.lineWidth = Math.max(1, uiUnit * 1.4);
       ctx.beginPath();
       ctx.moveTo(x1, y1);
@@ -966,7 +967,7 @@ export function renderPlanViewportToCanvas(
         tx,
         ty,
         Math.max(9, uiUnit * 11.5),
-        '#0c4a6e',
+        dimColor,
         'ui-monospace, Consolas, monospace',
         angleRad,
       );
