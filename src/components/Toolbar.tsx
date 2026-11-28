@@ -2,6 +2,7 @@ import React, { useRef } from 'react';
 import {
   MousePointer2,
   Hand,
+  Ruler,
   Eye,
   EyeOff,
   Magnet,
@@ -250,6 +251,19 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
           >
             <Hand className="w-3.5 h-3.5" />
             <span className="hidden lg:inline">Verschieben</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTool(activeTool === 'ruler' ? 'select' : 'ruler')}
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition ${
+              activeTool === 'ruler'
+                ? 'bg-rose-600 text-white shadow-xs'
+                : 'text-slate-700 hover:bg-slate-200'
+            }`}
+            title="Lineal (M): Automatische Abstände zu Nachbarelementen beim Drüberfahren & Punkt-zu-Punkt messen per Ziehen"
+          >
+            <Ruler className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">Lineal</span>
           </button>
         </div>
 

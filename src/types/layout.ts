@@ -260,6 +260,7 @@ export interface Project {
 export type ActiveTool =
   | 'select'
   | 'pan'
+  | 'ruler'
   | 'calibrate'
   | 'zone-paint'
   | 'zone-erase'

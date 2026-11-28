@@ -220,6 +220,13 @@ export const App: React.FC = () => {
         return;
       }
 
+      if (!mod && (e.key === 'm' || e.key === 'M')) {
+        e.preventDefault();
+        const curTool = useLayoutStore.getState().activeTool;
+        setActiveTool(curTool === 'ruler' ? 'select' : 'ruler');
+        return;
+      }
+
       if (e.key === 'Delete' || e.key === 'Backspace') {
         const state = useLayoutStore.getState();
         // Während des Polygon-Zeichnens nimmt Backspace im Canvas den letzten Punkt zurück

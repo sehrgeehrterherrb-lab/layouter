@@ -1784,6 +1784,12 @@ export const ShortcutsPanel: React.FC = () => {
       <ul className="p-2.5 text-[11px] text-stone-700 space-y-1 overflow-y-auto">
         <li>
           <kbd className="px-1 py-0.5 bg-white border border-stone-300 rounded font-mono text-[10px]">
+            M
+          </kbd>{' '}
+          Lineal &amp; Auto-Abstände an/aus
+        </li>
+        <li>
+          <kbd className="px-1 py-0.5 bg-white border border-stone-300 rounded font-mono text-[10px]">
             Strg+Z / Y
           </kbd>{' '}
           Rückgängig / Wiederholen
