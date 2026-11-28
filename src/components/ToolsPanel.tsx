@@ -45,12 +45,14 @@ export const ToolsPanel: React.FC<ToolsPanelProps> = ({ onQuickAddAnnotation }) 
   const project = useLayoutStore((s) => s.project);
   const activeTool = useLayoutStore((s) => s.activeTool);
   const polygonPreset = useLayoutStore((s) => s.polygonPreset);
+  const polygonAngleSnap = useLayoutStore((s) => s.polygonAngleSnap);
   const selectedDimensionId = useLayoutStore((s) => s.selectedDimensionId);
   const selectedAnnotationId = useLayoutStore((s) => s.selectedAnnotationId);
   const selectedPolygonId = useLayoutStore((s) => s.selectedPolygonId);
 
   const setActiveTool = useLayoutStore((s) => s.setActiveTool);
   const setPolygonPreset = useLayoutStore((s) => s.setPolygonPreset);
+  const togglePolygonAngleSnap = useLayoutStore((s) => s.togglePolygonAngleSnap);
   const selectDimension = useLayoutStore((s) => s.selectDimension);
   const selectAnnotation = useLayoutStore((s) => s.selectAnnotation);
   const selectPolygon = useLayoutStore((s) => s.selectPolygon);
@@ -172,6 +174,22 @@ export const ToolsPanel: React.FC<ToolsPanelProps> = ({ onQuickAddAnnotation }) 
               </button>
             ))}
           </div>
+
+          <label
+            className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-white/80 border border-sky-200 text-[11px] text-slate-700 cursor-pointer"
+            title="Rastet beim Polygon-Zeichnen automatisch nahe 0° / 45° / 90° / 135° / 180° ein (Alt pausiert temporär)"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={polygonAngleSnap}
+                onChange={togglePolygonAngleSnap}
+                className="accent-emerald-700"
+              />
+              <span>Winkel-Snap (45° / 90°)</span>
+            </span>
+            <span className="font-mono text-[10px] text-slate-400">±4,5°</span>
+          </label>
         </div>
 
         {/* Maßlinien-Werkzeug */}

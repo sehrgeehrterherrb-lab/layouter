@@ -140,6 +140,7 @@ interface LayoutState {
   // View settings
   showClearance: boolean;
   snapEnabled: boolean;
+  polygonAngleSnap: boolean;
   gridSizeMm: number;
   /** Visuelles Raster über dem Grundriss */
   showGrid: boolean;
@@ -283,6 +284,7 @@ interface LayoutState {
   // View & settings
   toggleClearance: () => void;
   toggleSnap: () => void;
+  togglePolygonAngleSnap: () => void;
   setGridSizeMm: (mm: number) => void;
   toggleGrid: () => void;
   setGridOpacity: (opacity: number) => void;
@@ -448,6 +450,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
 
     showClearance: true,
     snapEnabled: true,
+    polygonAngleSnap: true,
     gridSizeMm: 100,
     showGrid: true,
     gridOpacity: 0.45,
@@ -2380,6 +2383,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
 
     toggleClearance: () => set((s) => ({ showClearance: !s.showClearance })),
     toggleSnap: () => set((s) => ({ snapEnabled: !s.snapEnabled })),
+    togglePolygonAngleSnap: () => set((s) => ({ polygonAngleSnap: !s.polygonAngleSnap })),
     setGridSizeMm: (mm) => set({ gridSizeMm: mm }),
     toggleGrid: () => set((s) => ({ showGrid: !s.showGrid })),
     setGridOpacity: (opacity) =>

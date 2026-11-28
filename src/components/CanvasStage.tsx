@@ -7,6 +7,7 @@ import {
   Line,
   Group,
   Circle,
+  Arc,
   Text,
   Shape,
   Image as KonvaImage,
@@ -104,6 +105,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     y: number;
     closeToStart: boolean;
     snappedToObj: boolean;
+    angleSnapped?: boolean;
   } | null>(null);
 
   // Direktes Rechteck / Kreis im Aufziehen
@@ -134,6 +136,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   const calibrationPoints = useLayoutStore((s) => s.calibrationPoints);
   const showClearance = useLayoutStore((s) => s.showClearance);
   const snapEnabled = useLayoutStore((s) => s.snapEnabled);
+  const polygonAngleSnap = useLayoutStore((s) => s.polygonAngleSnap);
   const gridSizeMm = useLayoutStore((s) => s.gridSizeMm);
   const showGrid = useLayoutStore((s) => s.showGrid);
   const gridOpacity = useLayoutStore((s) => s.gridOpacity);
@@ -402,6 +405,92 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     ],
   );
 
+  // Spezial-Snap für das freie Polygon-Zeichnen: Objekt-Ecken + magnetischer Winkel-Snap (±4,5° auf 45°/90°)
+  const snapPointForPolygon = useCallback(
+    (
+      rawX: number,
+      rawY: number,
+      draftPts: number[],
+      shiftKey: boolean,
+    ): { x: number; y: number; snappedToObj: boolean; angleSnapped: boolean } => {
+      const n = draftPts.length;
+      const lastPt = n >= 2 ? { x: draftPts[n - 2], y: draftPts[n - 1] } : null;
+      const prevPt = n >= 4 ? { x: draftPts[n - 4], y: draftPts[n - 3] } : null;
+
+      // Wenn Shift gehalten oder noch kein Startpunkt existiert: regulärer Snap
+      if (!lastPt) {
+        const base = snapPointForDimension(rawX, rawY, null, shiftKey);
+        return { ...base, angleSnapped: false };
+      }
+
+      // 1. Direkter Fang auf bestehende Objekt-/Polygon-Ecken hat Vorrang (solange kein Shift-Lock)
+      if (!shiftKey && snapEnabled && !isAltDown) {
+        const objTry = snapPointForDimension(rawX, rawY, lastPt, false);
+        if (objTry.snappedToObj) {
+          return { ...objTry, angleSnapped: false };
+        }
+      }
+
+      const dx = rawX - lastPt.x;
+      const dy = rawY - lastPt.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 10) {
+        return { x: Math.round(rawX), y: Math.round(rawY), snappedToObj: false, angleSnapped: false };
+      }
+
+      const rawAngle = Math.atan2(dy, dx);
+      let snappedAngle: number | null = null;
+
+      if (shiftKey) {
+        // Harter 45°/90°-Lock mit Shift
+        snappedAngle = Math.round(rawAngle / (Math.PI / 4)) * (Math.PI / 4);
+      } else if (polygonAngleSnap && !isAltDown) {
+        // Magnetischer Winkel-Snap innerhalb ±4,5° (sowohl relativ zur letzten Kante als auch absolut!)
+        const tolRad = (4.5 * Math.PI) / 180;
+        let bestDiff = tolRad;
+
+        // a) Relative Eckwinkel zur vorherigen Kante (45°, 90°, 135°, 180°)
+        if (prevPt) {
+          const refAngle = Math.atan2(prevPt.y - lastPt.y, prevPt.x - lastPt.x);
+          const relSteps = [45, 90, 135, 180, -45, -90, -135];
+          for (const deg of relSteps) {
+            const cand = refAngle + (deg * Math.PI) / 180;
+            const diff = Math.abs(Math.atan2(Math.sin(rawAngle - cand), Math.cos(rawAngle - cand)));
+            if (diff < bestDiff) {
+              bestDiff = diff;
+              snappedAngle = cand;
+            }
+          }
+        }
+
+        // b) Absolute Weltwinkel (0°, 45°, 90°, 135°, 180°, ...)
+        const absCand = Math.round(rawAngle / (Math.PI / 4)) * (Math.PI / 4);
+        const absDiff = Math.abs(
+          Math.atan2(Math.sin(rawAngle - absCand), Math.cos(rawAngle - absCand)),
+        );
+        if (absDiff < bestDiff) {
+          bestDiff = absDiff;
+          snappedAngle = absCand;
+        }
+      }
+
+      if (snappedAngle !== null) {
+        const lenStep = snapEnabled && !isAltDown ? Math.max(10, Math.round(gridSizeMm / 2)) : 10;
+        const snappedDist = Math.max(10, Math.round(dist / lenStep) * lenStep);
+        return {
+          x: Math.round(lastPt.x + Math.cos(snappedAngle) * snappedDist),
+          y: Math.round(lastPt.y + Math.sin(snappedAngle) * snappedDist),
+          snappedToObj: false,
+          angleSnapped: true,
+        };
+      }
+
+      const base = snapPointForDimension(rawX, rawY, lastPt, false);
+      return { ...base, angleSnapped: false };
+    },
+    [gridSizeMm, isAltDown, polygonAngleSnap, snapEnabled, snapPointForDimension],
+  );
+
   // Grundriss-Bild laden
   useEffect(() => {
     const url = project.floorPlan.imageDataUrl;
@@ -614,7 +703,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       const nPts = polyDraftPoints.length;
       const lastPt =
         nPts >= 2 ? { x: polyDraftPoints[nPts - 2], y: polyDraftPoints[nPts - 1] } : null;
-      const snapped = snapPointForDimension(xMm, yMm, lastPt, e.evt.shiftKey);
+      const snapped = snapPointForPolygon(xMm, yMm, polyDraftPoints, e.evt.shiftKey);
 
       // Doppelklick schließt ab
       if (e.evt.detail >= 2 && nPts >= 4) {
@@ -742,8 +831,6 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
 
         if (isPolygonTool) {
           const nPts = polyDraftPoints.length;
-          const lastPt =
-            nPts >= 2 ? { x: polyDraftPoints[nPts - 2], y: polyDraftPoints[nPts - 1] } : null;
           const closeToStart =
             nPts >= 6 &&
             Math.hypot(xMm - polyDraftPoints[0], yMm - polyDraftPoints[1]) <= 14 / scale;
@@ -753,9 +840,10 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
               y: polyDraftPoints[1],
               closeToStart: true,
               snappedToObj: true,
+              angleSnapped: false,
             });
           } else {
-            const snapped = snapPointForDimension(xMm, yMm, lastPt, e.evt.shiftKey);
+            const snapped = snapPointForPolygon(xMm, yMm, polyDraftPoints, e.evt.shiftKey);
             setPolyHoverPt({ ...snapped, closeToStart: false });
           }
           return;
@@ -2273,11 +2361,13 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
             );
           })()}
 
-          {/* Live-Vorschau beim Zeichnen eines freien Polygons */}
+          {/* Live-Vorschau beim Zeichnen eines freien Polygons (inkl. Länge & Winkelanzeige!) */}
           {isPolygonTool && (polyDraftPoints.length > 0 || polyHoverPt) && (() => {
             const n = polyDraftPoints.length;
             const lastX = n >= 2 ? polyDraftPoints[n - 2] : null;
             const lastY = n >= 2 ? polyDraftPoints[n - 1] : null;
+            const prevX = n >= 4 ? polyDraftPoints[n - 4] : null;
+            const prevY = n >= 4 ? polyDraftPoints[n - 3] : null;
             const previewPts = polyHoverPt
               ? [...polyDraftPoints, polyHoverPt.x, polyHoverPt.y]
               : polyDraftPoints;
@@ -2285,6 +2375,59 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
               lastX !== null && lastY !== null && polyHoverPt
                 ? Math.hypot(polyHoverPt.x - lastX, polyHoverPt.y - lastY)
                 : 0;
+
+            // Winkelberechnung für Live-Winkelbogen & Grad-Anzeige am Scheitelpunkt
+            let angleOverlay: {
+              deg: number;
+              label: string;
+              arcStartDeg: number;
+              arcSweepDeg: number;
+              labelX: number;
+              labelY: number;
+              isClean: boolean;
+              refGuide?: number[];
+            } | null = null;
+
+            if (lastX !== null && lastY !== null && polyHoverPt && segLen >= 20) {
+              const curAngleRad = Math.atan2(polyHoverPt.y - lastY, polyHoverPt.x - lastX);
+              const refAngleRad =
+                prevX !== null && prevY !== null
+                  ? Math.atan2(prevY - lastY, prevX - lastX)
+                  : 0; // Bei der 1. Kante: Referenz = Horizontale (+X)
+
+              const signedDeltaRad = Math.atan2(
+                Math.sin(curAngleRad - refAngleRad),
+                Math.cos(curAngleRad - refAngleRad),
+              );
+              const absDeg = Math.abs((signedDeltaRad * 180) / Math.PI);
+              const rounded1 = Math.round(absDeg * 10) / 10;
+              const isWhole = Math.abs(rounded1 - Math.round(rounded1)) < 0.05;
+              const isClean =
+                Boolean(polyHoverPt.angleSnapped) ||
+                [0, 45, 90, 135, 180].some((c) => Math.abs(absDeg - c) < 0.15);
+              const label = isWhole
+                ? `${Math.round(rounded1)}°`
+                : `${rounded1.toFixed(1).replace('.', ',')}°`;
+
+              const startRad = signedDeltaRad >= 0 ? refAngleRad : curAngleRad;
+              const sweepDeg = Math.abs((signedDeltaRad * 180) / Math.PI);
+              const bisectorRad = refAngleRad + signedDeltaRad / 2;
+              const labelDist = 42 / scale;
+
+              angleOverlay = {
+                deg: absDeg,
+                label,
+                arcStartDeg: (startRad * 180) / Math.PI,
+                arcSweepDeg: sweepDeg,
+                labelX: lastX + Math.cos(bisectorRad) * labelDist,
+                labelY: lastY + Math.sin(bisectorRad) * labelDist,
+                isClean,
+                refGuide:
+                  prevX === null
+                    ? [lastX, lastY, lastX + 36 / scale, lastY]
+                    : undefined,
+              };
+            }
 
             return (
               <Group>
@@ -2308,10 +2451,53 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                   <>
                     <Line
                       points={[lastX, lastY, polyHoverPt.x, polyHoverPt.y]}
-                      stroke="#059669"
-                      strokeWidth={1.8 / scale}
+                      stroke={polyHoverPt.angleSnapped ? '#10b981' : '#059669'}
+                      strokeWidth={(polyHoverPt.angleSnapped ? 2.2 : 1.8) / scale}
                       dash={[6 / scale, 4 / scale]}
                     />
+
+                    {/* Winkelbogen + exakte Gradanzeige am Scheitelpunkt */}
+                    {angleOverlay && (
+                      <>
+                        {angleOverlay.refGuide && (
+                          <Line
+                            points={angleOverlay.refGuide}
+                            stroke="#94a3b8"
+                            strokeWidth={1.1 / scale}
+                            dash={[3 / scale, 3 / scale]}
+                          />
+                        )}
+                        {angleOverlay.arcSweepDeg > 1 && angleOverlay.arcSweepDeg < 179.5 && (
+                          <Arc
+                            x={lastX}
+                            y={lastY}
+                            innerRadius={0}
+                            outerRadius={24 / scale}
+                            rotation={angleOverlay.arcStartDeg}
+                            angle={angleOverlay.arcSweepDeg}
+                            fill={angleOverlay.isClean ? 'rgba(16, 185, 129, 0.20)' : 'rgba(51, 65, 85, 0.10)'}
+                            stroke={angleOverlay.isClean ? '#059669' : '#64748b'}
+                            strokeWidth={1.3 / scale}
+                          />
+                        )}
+                        <Text
+                          x={angleOverlay.labelX - 32 / scale}
+                          y={angleOverlay.labelY - 7 / scale}
+                          width={64 / scale}
+                          align="center"
+                          text={angleOverlay.label}
+                          fontSize={11.5 / scale}
+                          fontStyle="bold"
+                          fontFamily="ui-monospace, monospace"
+                          fill={angleOverlay.isClean ? '#047857' : '#334155'}
+                          stroke="#ffffff"
+                          strokeWidth={3.2 / scale}
+                          fillAfterStrokeEnabled={true}
+                        />
+                      </>
+                    )}
+
+                    {/* Kantenlänge in der Mitte des aktiven Segments */}
                     {segLen >= 20 && (
                       <Text
                         x={(lastX + polyHoverPt.x) / 2 - 45 / scale}
