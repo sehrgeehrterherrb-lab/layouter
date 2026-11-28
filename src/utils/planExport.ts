@@ -927,7 +927,9 @@ export function renderPlanViewportToCanvas(
       const sy = (uy + ny) * 0.7071 * slashHalf;
 
       const dimColor = d.color || '#0369a1';
+      const dimOpacity = getLayerEffectiveOpacity(d.layerId, project.layers);
       ctx.save();
+      ctx.globalAlpha = dimOpacity;
       ctx.strokeStyle = dimColor;
       ctx.lineWidth = Math.max(1, uiUnit * 1.4);
       ctx.beginPath();

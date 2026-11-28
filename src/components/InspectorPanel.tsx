@@ -31,6 +31,7 @@ import {
 } from '../utils/geometry';
 import { formatSmartMm } from '../utils/units';
 import { PanelBox } from './PanelBox';
+import { DecimalInput } from './DecimalInput';
 import { DIMENSION_COLOR_SWATCHES } from './ToolsPanel';
 
 export const ObjectInspectorPanel: React.FC = () => {
@@ -181,18 +182,15 @@ export const ObjectInspectorPanel: React.FC = () => {
                       <label className="block text-[11px] text-amber-950/80 mb-0.5">
                         Breite / Länge (m)
                       </label>
-                      <input
-                        type="number"
+                      <DecimalInput
+                        value={curW / 1000}
                         min={0.05}
                         step={0.05}
-                        value={Number((curW / 1000).toFixed(3))}
-                        onChange={(e) => {
-                          const valM = Number(e.target.value);
-                          if (!Number.isFinite(valM) || valM <= 0) return;
+                        onChangeValue={(valM) =>
                           updateItem(singleItem.id, {
                             customWidthMm: Math.max(50, Math.round(valM * 1000)),
-                          });
-                        }}
+                          })
+                        }
                         className="w-full rounded-md border border-amber-300 bg-white px-2 py-1 text-sm font-mono focus:border-amber-600 focus:outline-none"
                       />
                     </div>
@@ -200,18 +198,15 @@ export const ObjectInspectorPanel: React.FC = () => {
                       <label className="block text-[11px] text-amber-950/80 mb-0.5">
                         Tiefe / Stärke (m)
                       </label>
-                      <input
-                        type="number"
+                      <DecimalInput
+                        value={curH / 1000}
                         min={0.05}
                         step={0.05}
-                        value={Number((curH / 1000).toFixed(3))}
-                        onChange={(e) => {
-                          const valM = Number(e.target.value);
-                          if (!Number.isFinite(valM) || valM <= 0) return;
+                        onChangeValue={(valM) =>
                           updateItem(singleItem.id, {
                             customHeightMm: Math.max(50, Math.round(valM * 1000)),
-                          });
-                        }}
+                          })
+                        }
                         className="w-full rounded-md border border-amber-300 bg-white px-2 py-1 text-sm font-mono focus:border-amber-600 focus:outline-none"
                       />
                     </div>
@@ -1170,18 +1165,15 @@ export const ObjectInspectorPanel: React.FC = () => {
                       <label className="block text-[11px] text-amber-950/80 mb-0.5">
                         {kind === 'circle' ? 'Breite / Ø X (m)' : 'Breite (m)'}
                       </label>
-                      <input
-                        type="number"
+                      <DecimalInput
+                        value={(selectedPolygon.width ?? 1000) / 1000}
                         min={0.05}
                         step={0.05}
-                        value={Number(((selectedPolygon.width ?? 1000) / 1000).toFixed(3))}
-                        onChange={(e) => {
-                          const valM = Number(e.target.value);
-                          if (!Number.isFinite(valM) || valM <= 0) return;
+                        onChangeValue={(valM) =>
                           updatePolygon(selectedPolygon.id, {
                             width: Math.max(50, Math.round(valM * 1000)),
-                          });
-                        }}
+                          })
+                        }
                         className="w-full rounded-md border border-amber-300 bg-white px-2 py-1 text-sm font-mono focus:border-amber-600 focus:outline-none"
                       />
                     </div>
@@ -1189,18 +1181,15 @@ export const ObjectInspectorPanel: React.FC = () => {
                       <label className="block text-[11px] text-amber-950/80 mb-0.5">
                         {kind === 'circle' ? 'Höhe / Ø Y (m)' : 'Länge / Höhe (m)'}
                       </label>
-                      <input
-                        type="number"
+                      <DecimalInput
+                        value={(selectedPolygon.height ?? 1000) / 1000}
                         min={0.05}
                         step={0.05}
-                        value={Number(((selectedPolygon.height ?? 1000) / 1000).toFixed(3))}
-                        onChange={(e) => {
-                          const valM = Number(e.target.value);
-                          if (!Number.isFinite(valM) || valM <= 0) return;
+                        onChangeValue={(valM) =>
                           updatePolygon(selectedPolygon.id, {
                             height: Math.max(50, Math.round(valM * 1000)),
-                          });
-                        }}
+                          })
+                        }
                         className="w-full rounded-md border border-amber-300 bg-white px-2 py-1 text-sm font-mono focus:border-amber-600 focus:outline-none"
                       />
                     </div>

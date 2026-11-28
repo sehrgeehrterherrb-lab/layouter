@@ -2152,6 +2152,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
           {/* Maßlinien für Handwerker */}
           {visibleDimensions.map((dim) => {
             const locked = isLayerEffectivelyLocked(dim.layerId, project.layers);
+            const layerOpacity = getLayerEffectiveOpacity(dim.layerId, project.layers);
             return (
               <DimensionLineShape
                 key={dim.id}
@@ -2161,6 +2162,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                 y2={dim.y2}
                 label={dim.label}
                 color={dim.color}
+                layerOpacity={layerOpacity}
                 scale={scale}
                 selected={dim.id === selectedDimensionId}
                 locked={locked}

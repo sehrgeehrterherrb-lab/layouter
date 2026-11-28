@@ -172,5 +172,37 @@
     "stroke": "#0f172a",
     "clearanceFill": "#fb923c",
     "clearanceStroke": "#c2410c"
+  },
+  {
+    "id": "tpl-bau-fenster-120",
+    "name": "Fenster",
+    "category": "Bauelemente",
+    "resizable": true,
+    "parts": [
+      {
+        "id": "tpl-bau-fenster-frame",
+        "kind": "rect",
+        "role": "body",
+        "x": 0,
+        "y": 0,
+        "width": 1200,
+        "height": 200,
+        "rotation": 0,
+        "fill": "#e0f2fe",
+        "stroke": "#0369a1"
+      },
+      {
+        "id": "tpl-bau-fenster-glass",
+        "kind": "rect",
+        "role": "body",
+        "x": 40,
+        "y": 75,
+        "width": 1120,
+        "height": 50,
+        "rotation": 0,
+        "fill": "#7dd3fc",
+        "stroke": "#0284c7"
+      }
+    ]
   }
 ]

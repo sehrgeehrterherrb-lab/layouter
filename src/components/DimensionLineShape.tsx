@@ -9,6 +9,7 @@ interface DimensionLineShapeProps {
   y2: number;
   label?: string;
   color?: string;
+  layerOpacity?: number;
   scale: number;
   selected?: boolean;
   locked?: boolean;
@@ -26,6 +27,7 @@ export const DimensionLineShape: React.FC<DimensionLineShapeProps> = ({
   y2,
   label,
   color: customColor,
+  layerOpacity = 1,
   scale,
   selected = false,
   locked = false,
@@ -76,7 +78,7 @@ export const DimensionLineShape: React.FC<DimensionLineShapeProps> = ({
   const textW = Math.max(fullText.length * 8.5, 90) / scale;
 
   return (
-    <Group listening={!isPreview}>
+    <Group listening={!isPreview} opacity={layerOpacity}>
       {/* Hauptlinie */}
       <Line
         points={[x1, y1, x2, y2]}

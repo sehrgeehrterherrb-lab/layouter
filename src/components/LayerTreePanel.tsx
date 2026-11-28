@@ -51,6 +51,7 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
   const toggleLayerVisibility = useLayoutStore((s) => s.toggleLayerVisibility);
   const toggleLayerLock = useLayoutStore((s) => s.toggleLayerLock);
   const toggleLayerCollapsed = useLayoutStore((s) => s.toggleLayerCollapsed);
+  const setLayerOpacity = useLayoutStore((s) => s.setLayerOpacity);
   const moveLayerOrder = useLayoutStore((s) => s.moveLayerOrder);
   const duplicateLayerSubtree = useLayoutStore((s) => s.duplicateLayerSubtree);
   const deleteLayerSubtree = useLayoutStore((s) => s.deleteLayerSubtree);
@@ -258,6 +259,17 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
             </span>
           )}
 
+          {layer.opacity < 0.99 && (
+            <span
+              className={`text-[9px] font-mono px-1 rounded shrink-0 ${
+                isActive ? 'bg-indigo-500/80 text-indigo-100' : 'bg-slate-200/80 text-slate-600'
+              }`}
+              title={`Deckkraft: ${Math.round(layer.opacity * 100)} %`}
+            >
+              {Math.round(layer.opacity * 100)}%
+            </span>
+          )}
+
           {count > 0 && (
             <span
               className={`text-[10px] font-mono px-1 rounded shrink-0 ${
@@ -435,72 +447,96 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
         </div>
       )}
 
-      {activeLayer && activeLayer.type !== 'floorplan' && (
-        <div className="px-2 py-1 border-b border-indigo-200/80 bg-indigo-100/50 flex items-center justify-between gap-1">
-          <div className="flex items-center gap-0.5">
-            <button
-              type="button"
-              onClick={() => addLayer(activeLayer.id)}
-              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] font-medium text-indigo-950 bg-white/80 hover:bg-white border border-indigo-200"
-              title="Unterebene unter ausgewählter Ebene anlegen"
-            >
-              <Plus className="w-3 h-3" />
-              Ebene
-            </button>
-            <button
-              type="button"
-              onClick={() => duplicateLayerSubtree(activeLayer.id)}
-              className="p-1 rounded text-indigo-900 bg-white/80 hover:bg-white border border-indigo-200"
-              title="Ausgewählte Ebene / Variante inkl. Inhalt duplizieren"
-            >
-              <Copy className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
-              onClick={() => startRename(activeLayer)}
-              className="p-1 rounded text-indigo-900 bg-white/80 hover:bg-white border border-indigo-200"
-              title="Umbenennen (oder Doppelklick)"
-            >
-              <Pencil className="w-3 h-3" />
-            </button>
-          </div>
+      {activeLayer && (
+        <div className="border-b border-indigo-200/80 bg-indigo-100/45">
+          {activeLayer.type !== 'floorplan' && (
+            <div className="px-2 py-1 flex items-center justify-between gap-1">
+              <div className="flex items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => addLayer(activeLayer.id)}
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] font-medium text-indigo-950 bg-white/80 hover:bg-white border border-indigo-200"
+                  title="Unterebene unter ausgewählter Ebene anlegen"
+                >
+                  <Plus className="w-3 h-3" />
+                  Ebene
+                </button>
+                <button
+                  type="button"
+                  onClick={() => duplicateLayerSubtree(activeLayer.id)}
+                  className="p-1 rounded text-indigo-900 bg-white/80 hover:bg-white border border-indigo-200"
+                  title="Ausgewählte Ebene / Variante inkl. Inhalt duplizieren"
+                >
+                  <Copy className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => startRename(activeLayer)}
+                  className="p-1 rounded text-indigo-900 bg-white/80 hover:bg-white border border-indigo-200"
+                  title="Umbenennen (oder Doppelklick)"
+                >
+                  <Pencil className="w-3 h-3" />
+                </button>
+              </div>
 
-          <div className="flex items-center gap-0.5">
-            <button
-              type="button"
-              disabled={!canMoveUp}
-              onClick={() => moveLayerOrder(activeLayer.id, 'up')}
-              className="p-1 rounded text-indigo-900 bg-white/80 hover:bg-white border border-indigo-200 disabled:opacity-30"
-              title="Nach oben (weiter in den Hintergrund)"
-            >
-              <ArrowUp className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
-              disabled={!canMoveDown}
-              onClick={() => moveLayerOrder(activeLayer.id, 'down')}
-              className="p-1 rounded text-indigo-900 bg-white/80 hover:bg-white border border-indigo-200 disabled:opacity-30"
-              title="Nach unten (weiter in den Vordergrund)"
-            >
-              <ArrowDown className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (
-                  confirm(
-                    `Ebene „${activeLayer.name}“ inkl. aller Unterebenen und Elemente löschen?`,
-                  )
-                ) {
-                  deleteLayerSubtree(activeLayer.id);
-                }
-              }}
-              className="p-1 rounded text-red-700 bg-white/80 hover:bg-red-100 border border-red-200"
-              title="Ausgewählte Ebene löschen"
-            >
-              <Trash2 className="w-3 h-3" />
-            </button>
-          </div>
+              <div className="flex items-center gap-0.5">
+                <button
+                  type="button"
+                  disabled={!canMoveUp}
+                  onClick={() => moveLayerOrder(activeLayer.id, 'up')}
+                  className="p-1 rounded text-indigo-900 bg-white/80 hover:bg-white border border-indigo-200 disabled:opacity-30"
+                  title="Nach oben (weiter in den Hintergrund)"
+                >
+                  <ArrowUp className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  disabled={!canMoveDown}
+                  onClick={() => moveLayerOrder(activeLayer.id, 'down')}
+                  className="p-1 rounded text-indigo-900 bg-white/80 hover:bg-white border border-indigo-200 disabled:opacity-30"
+                  title="Nach unten (weiter in den Vordergrund)"
+                >
+                  <ArrowDown className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (
+                      confirm(
+                        `Ebene „${activeLayer.name}“ inkl. aller Unterebenen und Elemente löschen?`,
+                      )
+                    ) {
+                      deleteLayerSubtree(activeLayer.id);
+                    }
+                  }}
+                  className="p-1 rounded text-red-700 bg-white/80 hover:bg-red-100 border border-red-200"
+                  title="Ausgewählte Ebene löschen"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Deckkraft-Regler für die aktuell gewählte Ebene / Variante (vererbt sich auf Unterebenen!) */}
+          {(activeLayer.type !== 'floorplan' || !hasFloorPlan) && (
+            <div className="px-2.5 py-1 border-t border-indigo-200/60 flex items-center gap-2 text-[11px]">
+              <span className="text-indigo-950/80 font-medium shrink-0">Deckkraft</span>
+              <input
+                type="range"
+                min={0.1}
+                max={1}
+                step={0.05}
+                value={activeLayer.opacity}
+                onChange={(e) => setLayerOpacity(activeLayer.id, Number(e.target.value))}
+                className="flex-1 min-w-0 accent-indigo-600 cursor-pointer"
+                title={`Deckkraft für „${activeLayer.name}“ (inkl. Unterebenen)`}
+              />
+              <span className="font-mono text-indigo-950 w-8 text-right shrink-0">
+                {Math.round(activeLayer.opacity * 100)}%
+              </span>
+            </div>
+          )}
         </div>
       )}
 
