@@ -19,7 +19,7 @@ import type {
 } from '../types/layout';
 import type { DisplayUnit } from '../utils/units';
 import { normalizeAngleDeg } from '../utils/units';
-import { centerPartsOnBody } from '../utils/geometry';
+import { centerPartsOnBody, getFreeShapeMetrics } from '../utils/geometry';
 import {
   LEGACY_DEMO_TEMPLATE_IDS,
   STANDARD_TEMPLATES,
@@ -214,6 +214,7 @@ interface LayoutState {
   updateItem: (itemId: string, patch: Partial<PlacedItem>, recordHistory?: boolean) => void;
   moveItemsBy: (itemIds: string[], dxMm: number, dyMm: number, recordHistory?: boolean) => void;
   rotateSelectionBy: (deltaDeg: number, recordHistory?: boolean) => void;
+  flipSelection: (axis: 'x' | 'y') => void;
   moveSelectionToLayer: (targetLayerId: string) => void;
   deleteSelectedItems: () => void;
 
@@ -275,6 +276,7 @@ interface LayoutState {
   ) => void;
   insertPolygonVertex: (polyId: string, afterIndex: number, xMm: number, yMm: number) => void;
   removePolygonVertex: (polyId: string, vertexIndex: number) => void;
+  flipPolygon: (polyId: string, axis: 'x' | 'y') => void;
   duplicatePolygon: (polyId: string) => void;
   deletePolygon: (polyId: string) => void;
 
@@ -1372,6 +1374,68 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       );
     },
 
+    flipSelection: (axis) => {
+      const { selectedItemIds, selectedPolygonId, project } = get();
+
+      // Falls eine freie Form / Polygon ausgewählt ist, diese spiegeln
+      if (selectedItemIds.length === 0 && selectedPolygonId) {
+        get().flipPolygon(selectedPolygonId, axis);
+        return;
+      }
+
+      if (selectedItemIds.length === 0) return;
+
+      const selected = project.items.filter(
+        (it) =>
+          selectedItemIds.includes(it.id) &&
+          !isLayerEffectivelyLocked(it.layerId, project.layers),
+      );
+      if (selected.length === 0) return;
+
+      // Exakte Spiegel-Identität im Weltkoordinatensystem:
+      // M_x * R(θ) * diag(fx, fy) = R(-θ) * diag(-fx, fy)
+      // M_y * R(θ) * diag(fx, fy) = R(-θ) * diag(fx, -fy)
+      if (selected.length === 1) {
+        const only = selected[0];
+        get().updateItem(only.id, {
+          rotation: normalizeAngleDeg(-only.rotation),
+          flipX: axis === 'x' ? !only.flipX : only.flipX,
+          flipY: axis === 'y' ? !only.flipY : only.flipY,
+        });
+        return;
+      }
+
+      // Bei Mehrfachauswahl / Arbeitsplatz-Gruppe: um den gemeinsamen Schwerpunkt spiegeln
+      const cx = selected.reduce((sum, it) => sum + it.x, 0) / selected.length;
+      const cy = selected.reduce((sum, it) => sum + it.y, 0) / selected.length;
+      const idSet = new Set(selected.map((s) => s.id));
+
+      commitProject((prev) => ({
+        ...prev,
+        items: prev.items.map((it) => {
+          if (!idSet.has(it.id)) return it;
+          return {
+            ...it,
+            x: axis === 'x' ? Math.round(2 * cx - it.x) : it.x,
+            y: axis === 'y' ? Math.round(2 * cy - it.y) : it.y,
+            rotation: normalizeAngleDeg(-it.rotation),
+            flipX: axis === 'x' ? !it.flipX : it.flipX,
+            flipY: axis === 'y' ? !it.flipY : it.flipY,
+          };
+        }),
+        workstations: prev.workstations.map((ws) => {
+          if (ws.itemIds.length === 0 || !ws.itemIds.every((id) => idSet.has(id))) return ws;
+          return {
+            ...ws,
+            labelOffset: {
+              x: axis === 'x' ? -ws.labelOffset.x : ws.labelOffset.x,
+              y: axis === 'y' ? -ws.labelOffset.y : ws.labelOffset.y,
+            },
+          };
+        }),
+      }));
+    },
+
     moveSelectionToLayer: (targetLayerId) => {
       const state = get();
       if (state.selectedItemIds.length === 0) return;
@@ -2248,6 +2312,34 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
           return { ...p, points: next };
         }),
       }));
+    },
+
+    flipPolygon: (polyId, axis) => {
+      const state = get();
+      const target = (state.project.polygons ?? []).find((p) => p.id === polyId);
+      if (!target || isLayerEffectivelyLocked(target.layerId, state.project.layers)) return;
+
+      const kind = target.kind ?? 'polygon';
+      if (kind === 'rect' || kind === 'circle') {
+        get().updatePolygon(polyId, {
+          rotation: normalizeAngleDeg(-(target.rotation ?? 0)),
+        });
+        return;
+      }
+
+      const m = getFreeShapeMetrics(target);
+      const cx = (m.minX + m.maxX) / 2;
+      const cy = (m.minY + m.maxY) / 2;
+      const mirrored: number[] = [];
+      for (let i = 0; i < target.points.length; i += 2) {
+        const vx = target.points[i];
+        const vy = target.points[i + 1];
+        mirrored.push(
+          axis === 'x' ? Math.round(2 * cx - vx) : vx,
+          axis === 'y' ? Math.round(2 * cy - vy) : vy,
+        );
+      }
+      get().updatePolygon(polyId, { points: mirrored });
     },
 
     duplicatePolygon: (polyId) => {

@@ -3,6 +3,8 @@ import {
   SlidersHorizontal,
   RotateCcw,
   RotateCw,
+  FlipHorizontal2,
+  FlipVertical2,
   Copy,
   ClipboardPaste,
   Trash2,
@@ -40,6 +42,7 @@ export const ObjectInspectorPanel: React.FC = () => {
   const resolveTemplate = useLayoutStore((s) => s.resolveTemplate);
   const updateItem = useLayoutStore((s) => s.updateItem);
   const rotateSelectionBy = useLayoutStore((s) => s.rotateSelectionBy);
+  const flipSelection = useLayoutStore((s) => s.flipSelection);
   const duplicateSelection = useLayoutStore((s) => s.duplicateSelection);
   const copySelection = useLayoutStore((s) => s.copySelection);
   const pasteClipboard = useLayoutStore((s) => s.pasteClipboard);
@@ -57,6 +60,7 @@ export const ObjectInspectorPanel: React.FC = () => {
   const updateAnnotation = useLayoutStore((s) => s.updateAnnotation);
   const deleteAnnotation = useLayoutStore((s) => s.deleteAnnotation);
   const updatePolygon = useLayoutStore((s) => s.updatePolygon);
+  const flipPolygon = useLayoutStore((s) => s.flipPolygon);
   const duplicatePolygon = useLayoutStore((s) => s.duplicatePolygon);
   const deletePolygon = useLayoutStore((s) => s.deletePolygon);
 
@@ -286,7 +290,9 @@ export const ObjectInspectorPanel: React.FC = () => {
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-emerald-950/80">Drehung (°)</label>
+              <label className="block text-xs font-medium text-emerald-950/80">
+                Drehung (°) &amp; Spiegeln
+              </label>
               <div className="flex items-center gap-1">
                 <input
                   type="number"
@@ -315,9 +321,27 @@ export const ObjectInspectorPanel: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => updateItem(singleItem.id, { rotation: 0 })}
-                  className="px-2 py-1 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-xs font-mono text-slate-700"
-                  title="Auf 0° zurücksetzen"
+                  onClick={() => flipSelection('x')}
+                  className="p-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-slate-700"
+                  title="Horizontal spiegeln (links ↔ rechts)"
+                >
+                  <FlipHorizontal2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => flipSelection('y')}
+                  className="p-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-slate-700"
+                  title="Vertikal spiegeln (oben ↕ unten)"
+                >
+                  <FlipVertical2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateItem(singleItem.id, { rotation: 0, flipX: false, flipY: false })
+                  }
+                  className="px-1.5 py-1 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-xs font-mono text-slate-700"
+                  title="Drehung & Spiegelung zurücksetzen"
                 >
                   0°
                 </button>
@@ -402,11 +426,12 @@ export const ObjectInspectorPanel: React.FC = () => {
               </select>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => rotateSelectionBy(-90)}
                 className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-xs font-medium text-slate-700"
+                title="-90° drehen (Shift+R)"
               >
                 <RotateCcw className="w-3.5 h-3.5" /> -90°
               </button>
@@ -414,8 +439,25 @@ export const ObjectInspectorPanel: React.FC = () => {
                 type="button"
                 onClick={() => rotateSelectionBy(90)}
                 className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-xs font-medium text-slate-700"
+                title="+90° drehen (R)"
               >
                 <RotateCw className="w-3.5 h-3.5" /> +90°
+              </button>
+              <button
+                type="button"
+                onClick={() => flipSelection('x')}
+                className="p-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-slate-700"
+                title="Horizontal spiegeln (links ↔ rechts)"
+              >
+                <FlipHorizontal2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => flipSelection('y')}
+                className="p-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-slate-700"
+                title="Vertikal spiegeln (oben ↕ unten)"
+              >
+                <FlipVertical2 className="w-3.5 h-3.5" />
               </button>
             </div>
 
@@ -451,11 +493,12 @@ export const ObjectInspectorPanel: React.FC = () => {
               Als Arbeitsplatz gruppieren (Strg+G)
             </button>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => rotateSelectionBy(-90)}
                 className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-xs font-medium text-slate-700"
+                title="-90° drehen (Shift+R)"
               >
                 <RotateCcw className="w-3.5 h-3.5" /> -90°
               </button>
@@ -463,8 +506,25 @@ export const ObjectInspectorPanel: React.FC = () => {
                 type="button"
                 onClick={() => rotateSelectionBy(90)}
                 className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-xs font-medium text-slate-700"
+                title="+90° drehen (R)"
               >
                 <RotateCw className="w-3.5 h-3.5" /> +90°
+              </button>
+              <button
+                type="button"
+                onClick={() => flipSelection('x')}
+                className="p-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-slate-700"
+                title="Horizontal spiegeln (links ↔ rechts)"
+              >
+                <FlipHorizontal2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => flipSelection('y')}
+                className="p-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-slate-700"
+                title="Vertikal spiegeln (oben ↕ unten)"
+              >
+                <FlipVertical2 className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
@@ -1057,12 +1117,52 @@ export const ObjectInspectorPanel: React.FC = () => {
                     </button>
                     <button
                       type="button"
+                      onClick={() => flipPolygon(selectedPolygon.id, 'x')}
+                      className="p-1.5 rounded-md border border-amber-300 bg-white hover:bg-amber-100 text-slate-700"
+                      title="Horizontal spiegeln (links ↔ rechts)"
+                    >
+                      <FlipHorizontal2 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => flipPolygon(selectedPolygon.id, 'y')}
+                      className="p-1.5 rounded-md border border-amber-300 bg-white hover:bg-amber-100 text-slate-700"
+                      title="Vertikal spiegeln (oben ↕ unten)"
+                    >
+                      <FlipVertical2 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => updatePolygon(selectedPolygon.id, { rotation: 0 })}
-                      className="px-2 py-1 rounded-md border border-amber-300 bg-white hover:bg-amber-100 text-xs font-mono text-slate-700"
+                      className="px-1.5 py-1 rounded-md border border-amber-300 bg-white hover:bg-amber-100 text-xs font-mono text-slate-700"
                     >
                       0°
                     </button>
                   </div>
+                </div>
+              )}
+
+              {/* Spiegeln für freie Polygone */}
+              {!isRectOrCircle && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => flipPolygon(selectedPolygon.id, 'x')}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-xs font-medium text-slate-700"
+                    title="Polygon horizontal spiegeln (links ↔ rechts)"
+                  >
+                    <FlipHorizontal2 className="w-3.5 h-3.5" />
+                    Horizontal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => flipPolygon(selectedPolygon.id, 'y')}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-xs font-medium text-slate-700"
+                    title="Polygon vertikal spiegeln (oben ↕ unten)"
+                  >
+                    <FlipVertical2 className="w-3.5 h-3.5" />
+                    Vertikal
+                  </button>
                 </div>
               )}
 

@@ -96,6 +96,9 @@ export interface PlacedItem {
   y: number;
   /** Drehung in Grad (0..360) */
   rotation: number;
+  /** Horizontale / vertikale Spiegelung im lokalen Objekt-Koordinatensystem */
+  flipX?: boolean;
+  flipY?: boolean;
   /** Optionale Exemplar-Breite in mm (nur bei skalierbaren Bauelementen) */
   customWidthMm?: number;
   /** Optionale Exemplar-Tiefe/Länge in mm (nur bei skalierbaren Bauelementen) */

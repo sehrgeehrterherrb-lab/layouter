@@ -10,6 +10,8 @@ import {
   Copy,
   Save,
   Crosshair,
+  FlipHorizontal2,
+  FlipVertical2,
 } from 'lucide-react';
 import type { ShapeKind, ShapePart, ShapeRole } from '../types/layout';
 import { useLayoutStore } from '../store/useLayoutStore';
@@ -17,6 +19,7 @@ import {
   centerPartsOnBody,
   getPartsBounds,
   getPolygonTransformedPoints,
+  mirrorShapeParts,
 } from '../utils/geometry';
 import { formatSmartMm } from '../utils/units';
 
@@ -65,7 +68,7 @@ export const EquipmentEditorModal: React.FC = () => {
   const [name, setName] = useState('');
   const [category, setCategory] = useState('Regale');
   const [parts, setParts] = useState<ShapePart[]>([]);
-  const [selectedPartId, setSelectedPartId] = useState<string | null>(null);
+  const [selectedPartIds, setSelectedPartIds] = useState<string[]>([]);
 
   useEffect(() => {
     if (!editorModal.open) return;
@@ -78,20 +81,43 @@ export const EquipmentEditorModal: React.FC = () => {
         points: p.points ? [...p.points] : undefined,
       }));
       setParts(cloned);
-      setSelectedPartId(cloned[0]?.id ?? null);
+      setSelectedPartIds(cloned[0] ? [cloned[0].id] : []);
     } else {
       const initial = DEFAULT_NEW_PART('rect', 'body');
       setName('Neues Betriebsmittel');
       setCategory('Regale');
       setParts([initial]);
-      setSelectedPartId(initial.id);
+      setSelectedPartIds([initial.id]);
     }
   }, [editorModal.open, editorModal.baseTemplate]);
 
+  const selectedSet = useMemo(() => new Set(selectedPartIds), [selectedPartIds]);
+  const primarySelectedId = selectedPartIds[selectedPartIds.length - 1] ?? null;
+
   const selectedPart = useMemo(
-    () => parts.find((p) => p.id === selectedPartId) ?? null,
-    [parts, selectedPartId],
+    () => parts.find((p) => p.id === primarySelectedId) ?? null,
+    [parts, primarySelectedId],
   );
+
+  const selectPart = (id: string, multiToggle = false) => {
+    if (!multiToggle) {
+      setSelectedPartIds([id]);
+      return;
+    }
+    setSelectedPartIds((prev) => {
+      if (prev.includes(id)) {
+        const next = prev.filter((pid) => pid !== id);
+        return next.length > 0 ? next : [id];
+      }
+      return [...prev, id];
+    });
+  };
+
+  const mirrorSelectedParts = (axis: 'x' | 'y') => {
+    if (selectedPartIds.length === 0) return;
+    const setIds = new Set(selectedPartIds);
+    setParts((prev) => mirrorShapeParts(prev, setIds, axis));
+  };
 
   const preview = useMemo(() => {
     const PREVIEW_W = 460;
@@ -126,7 +152,7 @@ export const EquipmentEditorModal: React.FC = () => {
   const addPart = (kind: ShapeKind, role: ShapeRole) => {
     const next = DEFAULT_NEW_PART(kind, role);
     setParts((prev) => [...prev, next]);
-    setSelectedPartId(next.id);
+    setSelectedPartIds([next.id]);
   };
 
   const updatePart = (id: string, patch: Partial<ShapePart>) => {
@@ -199,14 +225,14 @@ export const EquipmentEditorModal: React.FC = () => {
       points: selectedPart.points ? [...selectedPart.points] : undefined,
     };
     setParts((prev) => [...prev, copy]);
-    setSelectedPartId(copy.id);
+    setSelectedPartIds([copy.id]);
   };
 
   const deleteSelectedPart = () => {
     if (!selectedPart || parts.length <= 1) return;
     const remaining = parts.filter((p) => p.id !== selectedPart.id);
     setParts(remaining);
-    setSelectedPartId(remaining[0]?.id ?? null);
+    setSelectedPartIds(remaining[0] ? [remaining[0].id] : []);
   };
 
   const hasBody = parts.some((p) => p.role === 'body');
@@ -349,7 +375,8 @@ export const EquipmentEditorModal: React.FC = () => {
                   {[...preview.centered]
                     .sort((a, b) => (a.role === 'clearance' && b.role === 'body' ? -1 : 1))
                     .map((cPart) => {
-                      const isSel = cPart.id === selectedPartId;
+                      const isSel = selectedSet.has(cPart.id);
+                      const isPrimary = cPart.id === primarySelectedId && selectedPartIds.length === 1;
                       const isClearance = cPart.role === 'clearance';
 
                       if (cPart.kind === 'polygon' && cPart.points && cPart.points.length >= 6) {
@@ -373,12 +400,12 @@ export const EquipmentEditorModal: React.FC = () => {
                               stroke={isSel ? '#2563eb' : cPart.stroke}
                               strokeWidth={isSel ? 2.5 : 1.5}
                               dash={isClearance ? [6, 4] : undefined}
-                              onClick={() => setSelectedPartId(cPart.id)}
-                              onTap={() => setSelectedPartId(cPart.id)}
+                              onClick={(e) => selectPart(cPart.id, e.evt.shiftKey || e.evt.ctrlKey)}
+                              onTap={() => selectPart(cPart.id, false)}
                             />
 
-                            {/* Ziehbarer Eckpunkt-Griff pro Vertex (wenn Polygon ausgewählt & unrotiert) */}
-                            {isSel &&
+                            {/* Ziehbarer Eckpunkt-Griff pro Vertex (wenn einzelnes Polygon ausgewählt & unrotiert) */}
+                            {isPrimary &&
                               rawPart &&
                               rawPart.points &&
                               rawPart.rotation === 0 &&
@@ -427,9 +454,11 @@ export const EquipmentEditorModal: React.FC = () => {
                           y={cy}
                           rotation={cPart.rotation}
                           draggable
-                          onClick={() => setSelectedPartId(cPart.id)}
-                          onTap={() => setSelectedPartId(cPart.id)}
-                          onDragStart={() => setSelectedPartId(cPart.id)}
+                          onClick={(e) => selectPart(cPart.id, e.evt.shiftKey || e.evt.ctrlKey)}
+                          onTap={() => selectPart(cPart.id, false)}
+                          onDragStart={() => {
+                            if (!selectedSet.has(cPart.id)) selectPart(cPart.id, false);
+                          }}
                           onDragEnd={(e) => {
                             const newCxMm = (e.target.x() - preview.originX) / preview.scale;
                             const newCyMm = (e.target.y() - preview.originY) / preview.scale;
@@ -506,50 +535,98 @@ export const EquipmentEditorModal: React.FC = () => {
           {/* Rechts: Teilformen-Liste & Eigenschaften */}
           <div className="p-4 flex flex-col gap-3.5 bg-slate-50/50 overflow-y-auto">
             <div>
-              <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
-                Teilformen ({parts.length})
-              </div>
-              <div className="space-y-1 max-h-32 overflow-y-auto">
-                {parts.map((p, idx) => (
+              <div className="flex items-center justify-between gap-1 mb-2">
+                <span className="text-xs font-semibold tracking-wide text-slate-600">
+                  Teilformen ({selectedPartIds.length}/{parts.length})
+                </span>
+                <div className="flex items-center gap-1">
+                  {parts.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedPartIds(
+                          selectedPartIds.length === parts.length
+                            ? [parts[0].id]
+                            : parts.map((p) => p.id),
+                        )
+                      }
+                      className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-white hover:bg-slate-100 border border-slate-300 text-slate-700"
+                      title="Alle Teilformen auswählen (oder Shift+Klick / Haken für Mehrfachauswahl)"
+                    >
+                      {selectedPartIds.length === parts.length ? '1 wählen' : 'Alle'}
+                    </button>
+                  )}
                   <button
-                    key={p.id}
                     type="button"
-                    onClick={() => setSelectedPartId(p.id)}
-                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-xs text-left border transition ${
-                      p.id === selectedPartId
-                        ? 'bg-blue-50 border-blue-300 text-blue-900 font-medium'
-                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                    }`}
+                    disabled={selectedPartIds.length === 0}
+                    onClick={() => mirrorSelectedParts('x')}
+                    className="p-1 rounded bg-white hover:bg-blue-50 border border-slate-300 text-slate-700 disabled:opacity-35"
+                    title="Ausgewählte Teilformen horizontal spiegeln (links ↔ rechts)"
                   >
-                    <span className="flex items-center gap-2 truncate">
-                      <span
-                        className="w-3 h-3 rounded-sm border shrink-0"
-                        style={{
-                          backgroundColor: p.fill,
-                          borderColor: p.stroke,
-                          opacity: p.role === 'clearance' ? 0.5 : 1,
-                        }}
-                      />
-                      <span>
-                        #{idx + 1}{' '}
-                        {p.kind === 'circle'
-                          ? 'Kreis'
-                          : p.kind === 'polygon'
-                            ? `Polygon (${(p.points?.length ?? 0) / 2} Pkt)`
-                            : 'Rechteck'}
-                      </span>
-                    </span>
-                    <span
-                      className={`text-[10px] px-1.5 py-0.5 rounded ${
-                        p.role === 'clearance'
-                          ? 'bg-sky-100 text-sky-700'
-                          : 'bg-slate-100 text-slate-600'
+                    <FlipHorizontal2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedPartIds.length === 0}
+                    onClick={() => mirrorSelectedParts('y')}
+                    className="p-1 rounded bg-white hover:bg-blue-50 border border-slate-300 text-slate-700 disabled:opacity-35"
+                    title="Ausgewählte Teilformen vertikal spiegeln (oben ↕ unten)"
+                  >
+                    <FlipVertical2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+              <div className="space-y-1 max-h-36 overflow-y-auto">
+                {parts.map((p, idx) => {
+                  const isSel = selectedSet.has(p.id);
+                  return (
+                    <div
+                      key={p.id}
+                      onClick={(e) => selectPart(p.id, e.shiftKey || e.ctrlKey)}
+                      className={`w-full flex items-center justify-between px-2 py-1.5 rounded-md text-xs text-left border transition cursor-pointer ${
+                        isSel
+                          ? 'bg-blue-50 border-blue-400 text-blue-900 font-medium'
+                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                       }`}
                     >
-                      {p.role === 'clearance' ? 'Arbeitsbereich' : 'Body'}
-                    </span>
-                  </button>
-                ))}
+                      <span className="flex items-center gap-1.5 truncate">
+                        <input
+                          type="checkbox"
+                          checked={isSel}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={() => selectPart(p.id, true)}
+                          className="accent-blue-600 rounded shrink-0"
+                          title="Zur Mehrfachauswahl hinzufügen / entfernen"
+                        />
+                        <span
+                          className="w-3 h-3 rounded-sm border shrink-0"
+                          style={{
+                            backgroundColor: p.fill,
+                            borderColor: p.stroke,
+                            opacity: p.role === 'clearance' ? 0.5 : 1,
+                          }}
+                        />
+                        <span className="truncate">
+                          #{idx + 1}{' '}
+                          {p.kind === 'circle'
+                            ? 'Kreis'
+                            : p.kind === 'polygon'
+                              ? `Polygon (${(p.points?.length ?? 0) / 2} Pkt)`
+                              : 'Rechteck'}
+                        </span>
+                      </span>
+                      <span
+                        className={`text-[10px] px-1.5 py-0.5 rounded shrink-0 ${
+                          p.role === 'clearance'
+                            ? 'bg-sky-100 text-sky-700'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {p.role === 'clearance' ? 'Arbeitsbereich' : 'Body'}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
 

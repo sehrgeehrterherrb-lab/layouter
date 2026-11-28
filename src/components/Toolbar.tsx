@@ -7,6 +7,8 @@ import {
   Magnet,
   RotateCcw,
   RotateCw,
+  FlipHorizontal2,
+  FlipVertical2,
   Save,
   FolderOpen,
   FilePlus2,
@@ -35,6 +37,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
   const pastLen = useLayoutStore((s) => s.past.length);
   const futureLen = useLayoutStore((s) => s.future.length);
   const selectedItemIds = useLayoutStore((s) => s.selectedItemIds);
+  const selectedPolygonId = useLayoutStore((s) => s.selectedPolygonId);
   const hasClipboard = useLayoutStore((s) => Boolean(s.clipboard && s.clipboard.items.length > 0));
   const activeTool = useLayoutStore((s) => s.activeTool);
   const showClearance = useLayoutStore((s) => s.showClearance);
@@ -55,6 +58,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
   const setGridOpacity = useLayoutStore((s) => s.setGridOpacity);
   const setGridLineStepMm = useLayoutStore((s) => s.setGridLineStepMm);
   const rotateSelectionBy = useLayoutStore((s) => s.rotateSelectionBy);
+  const flipSelection = useLayoutStore((s) => s.flipSelection);
   const undo = useLayoutStore((s) => s.undo);
   const redo = useLayoutStore((s) => s.redo);
   const groupSelectedItems = useLayoutStore((s) => s.groupSelectedItems);
@@ -67,6 +71,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
   const projectInputRef = useRef<HTMLInputElement>(null);
 
   const hasSelection = selectedItemIds.length > 0;
+  const canMirror = hasSelection || Boolean(selectedPolygonId);
   const canGroup = selectedItemIds.length >= 2;
   const hasGroupedInSelection = project.items.some(
     (it) => selectedItemIds.includes(it.id) && Boolean(it.groupId),
@@ -282,6 +287,25 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
             title="90° rechts drehen (R)"
           >
             <RotateCw className="w-3.5 h-3.5" />
+          </button>
+          <div className="w-px h-4 bg-slate-300 mx-0.5" />
+          <button
+            type="button"
+            disabled={!canMirror}
+            onClick={() => flipSelection('x')}
+            className="p-1 rounded text-slate-700 hover:bg-slate-200 disabled:opacity-35"
+            title="Horizontal spiegeln (links ↔ rechts)"
+          >
+            <FlipHorizontal2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={!canMirror}
+            onClick={() => flipSelection('y')}
+            className="p-1 rounded text-slate-700 hover:bg-slate-200 disabled:opacity-35"
+            title="Vertikal spiegeln (oben ↕ unten)"
+          >
+            <FlipVertical2 className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>

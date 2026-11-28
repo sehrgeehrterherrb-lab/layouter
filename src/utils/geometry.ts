@@ -213,63 +213,157 @@ export function getWorldBoundsForParts(
 
 /**
  * Liefert die effektiven ShapeParts eines platzierten Items inkl. Exemplar-Skalierung
- * (z. B. bei Bauelementen wie Wand, Säule, Tür oder Hallentor).
+ * (z. B. bei Bauelementen wie Wand, Säule, Tür oder Hallentor) und Spiegelung (flipX / flipY).
  */
 export function getItemEffectiveParts(
   template: EquipmentTemplate,
-  item: Pick<PlacedItem, 'customWidthMm' | 'customHeightMm'>,
+  item: Pick<PlacedItem, 'customWidthMm' | 'customHeightMm' | 'flipX' | 'flipY'>,
 ): ShapePart[] {
-  if (item.customWidthMm === undefined && item.customHeightMm === undefined) {
+  const hasScale = item.customWidthMm !== undefined || item.customHeightMm !== undefined;
+  const hasFlip = Boolean(item.flipX) || Boolean(item.flipY);
+
+  if (!hasScale && !hasFlip) {
     return template.parts;
   }
 
-  const bodyParts = template.parts.filter((p) => p.role === 'body');
-  const bodyBounds = getPartsBounds(bodyParts.length > 0 ? bodyParts : template.parts);
-  const baseW = Math.max(1, bodyBounds.width);
-  const baseH = Math.max(1, bodyBounds.height);
+  let result: ShapePart[] = template.parts;
 
-  const sx = item.customWidthMm !== undefined ? Math.max(10, item.customWidthMm) / baseW : 1;
-  const sy = item.customHeightMm !== undefined ? Math.max(10, item.customHeightMm) / baseH : 1;
+  if (hasScale) {
+    const bodyParts = template.parts.filter((p) => p.role === 'body');
+    const bodyBounds = getPartsBounds(bodyParts.length > 0 ? bodyParts : template.parts);
+    const baseW = Math.max(1, bodyBounds.width);
+    const baseH = Math.max(1, bodyBounds.height);
 
-  if (Math.abs(sx - 1) < 1e-4 && Math.abs(sy - 1) < 1e-4) {
-    return template.parts;
+    const sx = item.customWidthMm !== undefined ? Math.max(10, item.customWidthMm) / baseW : 1;
+    const sy = item.customHeightMm !== undefined ? Math.max(10, item.customHeightMm) / baseH : 1;
+
+    if (Math.abs(sx - 1) >= 1e-4 || Math.abs(sy - 1) >= 1e-4) {
+      const scaledBodyMaxY = bodyBounds.maxY * sy;
+
+      result = result.map((p) => {
+        if ((p.kind === 'polygon' || p.kind === 'line') && p.points) {
+          const pts: number[] = [];
+          for (let i = 0; i < p.points.length; i += 2) {
+            pts.push(p.points[i] * sx, p.points[i + 1] * sy);
+          }
+          return {
+            ...p,
+            x: p.x * sx,
+            y: p.y * sy,
+            points: pts,
+          };
+        }
+
+        // Bei Türen wächst der Schwenkbereich-Radius (clearance) automatisch mit der Türbreite (sx),
+        // während die Türrahmen-Dicke (sy) unabhängig bleibt!
+        if (p.role === 'clearance' && template.clearanceScalesWithWidth) {
+          const gapFromBody = p.y - bodyBounds.maxY;
+          return {
+            ...p,
+            x: p.x * sx,
+            y: scaledBodyMaxY + gapFromBody * sx,
+            width: p.width * sx,
+            height: p.height * sx,
+          };
+        }
+
+        return {
+          ...p,
+          x: p.x * sx,
+          y: p.y * sy,
+          width: p.width * sx,
+          height: p.height * sy,
+        };
+      });
+    }
   }
 
-  const scaledBodyMaxY = bodyBounds.maxY * sy;
+  if (hasFlip) {
+    const fx = item.flipX ? -1 : 1;
+    const fy = item.flipY ? -1 : 1;
+    const negateRot = fx * fy < 0;
 
-  return template.parts.map((p) => {
-    if ((p.kind === 'polygon' || p.kind === 'line') && p.points) {
-      const pts: number[] = [];
-      for (let i = 0; i < p.points.length; i += 2) {
-        pts.push(p.points[i] * sx, p.points[i + 1] * sy);
+    result = result.map((p) => {
+      if ((p.kind === 'polygon' || p.kind === 'line') && p.points && p.points.length >= 4) {
+        const tPts = getPolygonTransformedPoints(p);
+        const mirrored: number[] = [];
+        for (let i = 0; i < tPts.length; i += 2) {
+          mirrored.push(tPts[i] * fx, tPts[i + 1] * fy);
+        }
+        return {
+          ...p,
+          x: 0,
+          y: 0,
+          rotation: 0,
+          points: mirrored,
+        };
+      }
+
+      const cx = p.x + p.width / 2;
+      const cy = p.y + p.height / 2;
+      const ncx = cx * fx;
+      const ncy = cy * fy;
+      return {
+        ...p,
+        x: ncx - p.width / 2,
+        y: ncy - p.height / 2,
+        rotation: negateRot ? -p.rotation : p.rotation,
+      };
+    });
+  }
+
+  return result;
+}
+
+/**
+ * Spiegelt ausgewählte ShapeParts im Baukasten gemeinsam um ihren gemeinsamen Mittelpunkt.
+ */
+export function mirrorShapeParts(
+  parts: ShapePart[],
+  selectedIds: Set<string>,
+  axis: 'x' | 'y',
+): ShapePart[] {
+  const targets = parts.filter((p) => selectedIds.has(p.id));
+  if (targets.length === 0) return parts;
+
+  const bounds = getPartsBounds(targets);
+  const cx = bounds.centerX;
+  const cy = bounds.centerY;
+
+  return parts.map((p) => {
+    if (!selectedIds.has(p.id)) return p;
+
+    if ((p.kind === 'polygon' || p.kind === 'line') && p.points && p.points.length >= 4) {
+      const tPts = getPolygonTransformedPoints(p);
+      const mirrored: number[] = [];
+      for (let i = 0; i < tPts.length; i += 2) {
+        const vx = tPts[i];
+        const vy = tPts[i + 1];
+        mirrored.push(
+          axis === 'x' ? Math.round((2 * cx - vx) * 10) / 10 : Math.round(vx * 10) / 10,
+          axis === 'y' ? Math.round((2 * cy - vy) * 10) / 10 : Math.round(vy * 10) / 10,
+        );
       }
       return {
         ...p,
-        x: p.x * sx,
-        y: p.y * sy,
-        points: pts,
+        x: 0,
+        y: 0,
+        rotation: 0,
+        points: mirrored,
       };
     }
 
-    // Bei Türen wächst der Schwenkbereich-Radius (clearance) automatisch mit der Türbreite (sx),
-    // während die Türrahmen-Dicke (sy) unabhängig bleibt!
-    if (p.role === 'clearance' && template.clearanceScalesWithWidth) {
-      const gapFromBody = p.y - bodyBounds.maxY;
-      return {
-        ...p,
-        x: p.x * sx,
-        y: scaledBodyMaxY + gapFromBody * sx,
-        width: p.width * sx,
-        height: p.height * sx,
-      };
-    }
+    const pcx = p.x + p.width / 2;
+    const pcy = p.y + p.height / 2;
+    const ncx = axis === 'x' ? 2 * cx - pcx : pcx;
+    const ncy = axis === 'y' ? 2 * cy - pcy : pcy;
+    const nextRot = ((-p.rotation) % 360 + 360) % 360;
 
     return {
       ...p,
-      x: p.x * sx,
-      y: p.y * sy,
-      width: p.width * sx,
-      height: p.height * sy,
+      x: Math.round((ncx - p.width / 2) * 10) / 10,
+      y: Math.round((ncy - p.height / 2) * 10) / 10,
+      rotation: nextRot === 360 ? 0 : nextRot,
     };
   });
 }
