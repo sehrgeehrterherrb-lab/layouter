@@ -18,6 +18,8 @@ import {
   AlignLeft,
   AlignCenter,
   AlignRight,
+  PackagePlus,
+  Scissors,
 } from 'lucide-react';
 import type { AnnotationAlign, AnnotationFontFamily } from '../types/layout';
 import { useLayoutStore } from '../store/useLayoutStore';
@@ -35,7 +37,7 @@ export const ObjectInspectorPanel: React.FC = () => {
   const selectedItemIds = useLayoutStore((s) => s.selectedItemIds);
   const selectedDimensionId = useLayoutStore((s) => s.selectedDimensionId);
   const selectedAnnotationId = useLayoutStore((s) => s.selectedAnnotationId);
-  const selectedPolygonId = useLayoutStore((s) => s.selectedPolygonId);
+  const selectedPolygonIds = useLayoutStore((s) => s.selectedPolygonIds);
   const editingGroupId = useLayoutStore((s) => s.editingGroupId);
   const hasClipboard = useLayoutStore((s) => Boolean(s.clipboard && s.clipboard.items.length > 0));
 
@@ -62,7 +64,12 @@ export const ObjectInspectorPanel: React.FC = () => {
   const updatePolygon = useLayoutStore((s) => s.updatePolygon);
   const flipPolygon = useLayoutStore((s) => s.flipPolygon);
   const duplicatePolygon = useLayoutStore((s) => s.duplicatePolygon);
+  const duplicateSelectedPolygons = useLayoutStore((s) => s.duplicateSelectedPolygons);
   const deletePolygon = useLayoutStore((s) => s.deletePolygon);
+  const deleteSelectedPolygons = useLayoutStore((s) => s.deleteSelectedPolygons);
+  const movePolygonsToLayer = useLayoutStore((s) => s.movePolygonsToLayer);
+  const openSaveLibraryModal = useLayoutStore((s) => s.openSaveLibraryModal);
+  const explodeItemToShapes = useLayoutStore((s) => s.explodeItemToShapes);
 
   const selectedDimension = useMemo(
     () => project.dimensions.find((d) => d.id === selectedDimensionId) ?? null,
@@ -74,10 +81,11 @@ export const ObjectInspectorPanel: React.FC = () => {
     [project.annotations, selectedAnnotationId],
   );
 
-  const selectedPolygon = useMemo(
-    () => (project.polygons ?? []).find((p) => p.id === selectedPolygonId) ?? null,
-    [project.polygons, selectedPolygonId],
+  const selectedPolygons = useMemo(
+    () => (project.polygons ?? []).filter((p) => selectedPolygonIds.includes(p.id)),
+    [project.polygons, selectedPolygonIds],
   );
+  const selectedPolygon = selectedPolygons.length === 1 ? selectedPolygons[0] : null;
 
   const selectedItems = useMemo(
     () => project.items.filter((i) => selectedItemIds.includes(i.id)),
@@ -94,9 +102,13 @@ export const ObjectInspectorPanel: React.FC = () => {
     return ws;
   }, [project.workstations, selectedItems]);
 
-  const singleItem = selectedItems.length === 1 ? selectedItems[0] : null;
+  const singleItem =
+    selectedItems.length === 1 && selectedPolygons.length === 0 ? selectedItems[0] : null;
   const singleTemplate = singleItem ? resolveTemplate(singleItem.templateId) : undefined;
   const singleIsResizable = isTemplateResizable(singleTemplate);
+  const isMultiShapeOrMixed =
+    selectedPolygons.length >= 2 ||
+    (selectedPolygons.length >= 1 && selectedItems.length >= 1);
 
   // Alle Ebenen inkl. Grundriss auswählbar (z. B. für Wände, Bauelemente & Polygone!)
   const assignableLayers = project.layers;
@@ -347,11 +359,22 @@ export const ObjectInspectorPanel: React.FC = () => {
                 </button>
               </div>
             </div>
+
+            {/* Bestehendes Objekt direkt im Plan in bearbeitbare Einzelformen zerlegen */}
+            <button
+              type="button"
+              onClick={() => explodeItemToShapes(singleItem.id)}
+              className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-medium bg-white hover:bg-amber-50 border border-amber-300 text-amber-950"
+              title="Objekt in bearbeitbare Einzelformen (Rechtecke/Kreise/Polygone) zerlegen, anpassen und neu in der Bibliothek speichern"
+            >
+              <Scissors className="w-3.5 h-3.5 text-amber-700" />
+              In Einzelformen zerlegen
+            </button>
           </>
         )}
 
         {/* Fall B: Vollständiger Arbeitsplatz */}
-        {activeWorkstation && (
+        {activeWorkstation && selectedPolygons.length === 0 && (
           <>
             <div className="rounded-md bg-white/90 border border-indigo-300 p-2.5 space-y-2">
               <div className="flex items-center justify-between">
@@ -472,8 +495,8 @@ export const ObjectInspectorPanel: React.FC = () => {
           </>
         )}
 
-        {/* Fall C: Mehrfachauswahl */}
-        {selectedItems.length >= 2 && !activeWorkstation && (
+        {/* Fall C: Mehrfachauswahl (nur Betriebsmittel) */}
+        {selectedItems.length >= 2 && !activeWorkstation && selectedPolygons.length === 0 && (
           <div className="space-y-3">
             <div className="rounded-md bg-white/90 border border-emerald-300 p-2.5">
               <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
@@ -530,9 +553,21 @@ export const ObjectInspectorPanel: React.FC = () => {
           </div>
         )}
 
-        {/* Gemeinsame Aktionen */}
-        {selectedItems.length > 0 && (
-          <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-emerald-200/80">
+        {/* Gemeinsame Aktionen für Betriebsmittel */}
+        {selectedItems.length > 0 && selectedPolygons.length === 0 && (
+          <div className="space-y-1.5 pt-2 border-t border-emerald-200/80">
+            {selectedItems.length >= 2 && (
+              <button
+                type="button"
+                onClick={openSaveLibraryModal}
+                className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-semibold bg-amber-700 hover:bg-amber-800 text-white shadow-xs"
+                title="Ausgewählte Objekte als neue eigene Vorlage in der Bibliothek speichern"
+              >
+                <PackagePlus className="w-3.5 h-3.5" />
+                In Bibliothek speichern
+              </button>
+            )}
+            <div className="grid grid-cols-2 gap-1.5">
             <button
               type="button"
               onClick={copySelection}
@@ -559,6 +594,7 @@ export const ObjectInspectorPanel: React.FC = () => {
               <Trash2 className="w-3.5 h-3.5" />
               Auswahl entfernen (Entf)
             </button>
+            </div>
           </div>
         )}
 
@@ -999,10 +1035,11 @@ export const ObjectInspectorPanel: React.FC = () => {
           </div>
         )}
 
-        {/* Fall D3: Ausgewählte freie Form (Rechteck, Kreis/Ellipse oder Polygon) */}
+        {/* Fall D3: Einzelne ausgewählte freie Form (Rechteck, Kreis/Ellipse oder Polygon) */}
         {selectedPolygon && selectedItems.length === 0 && !selectedDimension && !selectedAnnotation && (() => {
           const kind = selectedPolygon.kind ?? 'polygon';
           const isRectOrCircle = kind === 'rect' || kind === 'circle';
+          const isClearance = selectedPolygon.role === 'clearance';
           const m = getFreeShapeMetrics(selectedPolygon);
           const vCount = Math.floor(selectedPolygon.points.length / 2);
           const kindTitle =
@@ -1030,6 +1067,58 @@ export const ObjectInspectorPanel: React.FC = () => {
                     ? `${formatSmartMm(selectedPolygon.width ?? 0)} × ${formatSmartMm(selectedPolygon.height ?? 0)} · Griffe ziehen oder direkt eingeben`
                     : `Umfang: ${formatSmartMm(m.perimeterMm)} · Ecken ziehen · Kanten-Punkt = neu · Rechtsklick = entfernen`}
                 </div>
+              </div>
+
+              {/* Direkt in Bibliothek speichern (auch schon für eine einzelne Form, z. B. neuer Tisch!) */}
+              <button
+                type="button"
+                onClick={openSaveLibraryModal}
+                className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-md text-xs font-semibold bg-amber-700 hover:bg-amber-800 text-white shadow-xs"
+                title="Diese Form direkt als wiederverwendbare Vorlage in „Eigene“ speichern"
+              >
+                <PackagePlus className="w-4 h-4" />
+                In Bibliothek speichern
+              </button>
+
+              {/* Rolle: Physischer Körper (Body) vs. Arbeitsbereich (Clearance) */}
+              <div className="grid grid-cols-2 gap-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    updatePolygon(selectedPolygon.id, {
+                      role: 'body',
+                      fillOpacity: isClearance ? 0.9 : selectedPolygon.fillOpacity,
+                      dashed: isClearance ? false : selectedPolygon.dashed,
+                    })
+                  }
+                  className={`py-1 px-2 rounded text-[11px] font-medium border transition ${
+                    !isClearance
+                      ? 'bg-slate-800 text-white border-slate-800'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                  }`}
+                >
+                  Physisch (Body)
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updatePolygon(selectedPolygon.id, {
+                      role: 'clearance',
+                      fill: '#38bdf8',
+                      fillOpacity: 0.22,
+                      stroke: '#0284c7',
+                      dashed: true,
+                      hatched: false,
+                    })
+                  }
+                  className={`py-1 px-2 rounded text-[11px] font-medium border transition ${
+                    isClearance
+                      ? 'bg-sky-600 text-white border-sky-700'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-sky-50'
+                  }`}
+                >
+                  Arbeitsbereich
+                </button>
               </div>
 
               {/* Exakte Maße & Drehung für Rechteck / Kreis */}
@@ -1403,8 +1492,120 @@ export const ObjectInspectorPanel: React.FC = () => {
           );
         })()}
 
+        {/* Fall D4: Mehrfachauswahl von freien Formen oder gemischt (Objekte + Formen) */}
+        {isMultiShapeOrMixed && !selectedDimension && !selectedAnnotation && (
+          <div className="space-y-3">
+            <div className="rounded-md bg-white/90 border border-emerald-300 p-2.5">
+              <div className="text-[11px] font-bold tracking-wide text-emerald-800">
+                Mehrfachauswahl
+              </div>
+              <div className="text-sm font-semibold text-slate-900 mt-0.5">
+                {selectedItems.length > 0
+                  ? `${selectedItems.length} Objekt(e) + ${selectedPolygons.length} Form(en)`
+                  : `${selectedPolygons.length} Formen ausgewählt`}
+              </div>
+              <div className="text-[10px] text-slate-500 mt-0.5">
+                Gemeinsam verschieben, drehen, spiegeln oder als eigenes Betriebsmittel speichern.
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={openSaveLibraryModal}
+              className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-md text-xs font-semibold bg-amber-700 hover:bg-amber-800 text-white shadow-xs"
+              title="Alle ausgewählten Formen/Objekte kombiniert in „Eigene“ speichern"
+            >
+              <PackagePlus className="w-4 h-4" />
+              In Bibliothek speichern
+            </button>
+
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => rotateSelectionBy(-90)}
+                className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-xs font-medium text-slate-700"
+                title="-90° drehen (Shift+R)"
+              >
+                <RotateCcw className="w-3.5 h-3.5" /> -90°
+              </button>
+              <button
+                type="button"
+                onClick={() => rotateSelectionBy(90)}
+                className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-xs font-medium text-slate-700"
+                title="+90° drehen (R)"
+              >
+                <RotateCw className="w-3.5 h-3.5" /> +90°
+              </button>
+              <button
+                type="button"
+                onClick={() => flipSelection('x')}
+                className="p-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-slate-700"
+                title="Horizontal spiegeln (links ↔ rechts)"
+              >
+                <FlipHorizontal2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => flipSelection('y')}
+                className="p-1.5 rounded-md border border-emerald-300 bg-white hover:bg-emerald-100 text-slate-700"
+                title="Vertikal spiegeln (oben ↕ unten)"
+              >
+                <FlipVertical2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-emerald-950/80 mb-1">
+                Gemeinsame Ebene
+              </label>
+              <select
+                value={selectedPolygons[0]?.layerId ?? ''}
+                onChange={(e) => {
+                  movePolygonsToLayer(selectedPolygonIds, e.target.value);
+                  if (selectedItemIds.length > 0) moveSelectionToLayer(e.target.value);
+                }}
+                className="w-full rounded-md border border-emerald-300 bg-white px-2 py-1 text-xs focus:border-emerald-600 focus:outline-none"
+              >
+                {assignableLayers.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  duplicateSelectedPolygons();
+                  if (selectedItemIds.length > 0) duplicateSelection();
+                }}
+                className="inline-flex items-center justify-center gap-1 py-1.5 rounded-md text-xs font-medium bg-white hover:bg-emerald-100 border border-emerald-300 text-slate-800"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                Duplizieren
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  deleteSelectedPolygons();
+                  if (selectedItemIds.length > 0) deleteSelectedItems();
+                }}
+                className="inline-flex items-center justify-center gap-1 py-1.5 rounded-md text-xs font-medium bg-red-50 hover:bg-red-100 border border-red-300 text-red-700"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Löschen
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Fall E: Nichts ausgewählt */}
-        {selectedItems.length === 0 && !selectedDimension && !selectedAnnotation && !selectedPolygon && (
+        {selectedItems.length === 0 &&
+          selectedPolygons.length === 0 &&
+          !selectedDimension &&
+          !selectedAnnotation && (
           <div className="space-y-3">
             <p className="text-xs text-emerald-950/70 leading-relaxed">
               Klicke ein Objekt oder eine Maßlinie an – oder ziehe einen{' '}

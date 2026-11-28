@@ -1,6 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
-  Plus,
   Search,
   CopyPlus,
   Trash2,
@@ -98,13 +97,16 @@ const TemplateThumb: React.FC<{ template: EquipmentTemplate }> = ({ template }) 
 
 interface LibrarySidebarProps {
   onQuickPlace: (templateId: string) => void;
+  onEditTemplateAsShapes: (templateId: string) => void;
 }
 
 type ScopeFilter = 'all' | 'global' | 'local';
 
-export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onQuickPlace }) => {
+export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
+  onQuickPlace,
+  onEditTemplateAsShapes,
+}) => {
   const library = useLayoutStore((s) => s.library);
-  const openEquipmentEditor = useLayoutStore((s) => s.openEquipmentEditor);
   const deleteTemplateFromLibrary = useLayoutStore((s) => s.deleteTemplateFromLibrary);
   const importLibraryTemplates = useLayoutStore((s) => s.importLibraryTemplates);
 
@@ -178,17 +180,6 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onQuickPlace }) 
       icon={<Package className="w-3.5 h-3.5 text-amber-800" />}
       tone="amber"
       growWhenOpen={true}
-      headerRight={
-        <button
-          type="button"
-          onClick={() => openEquipmentEditor()}
-          className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-amber-700 hover:bg-amber-800 text-white shadow-xs"
-          title="Neues eigenes Betriebsmittel erstellen"
-        >
-          <Plus className="w-3 h-3" />
-          Neu
-        </button>
-      }
     >
       {/* Namespace-Tabs + Suche */}
       <div className="p-2 border-b border-amber-200/80 space-y-1.5">
@@ -295,10 +286,10 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onQuickPlace }) 
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        openEquipmentEditor(tpl);
+                        onEditTemplateAsShapes(tpl.id);
                       }}
                       className="p-1 rounded hover:bg-amber-100 text-slate-500 hover:text-amber-900"
-                      title="Als eigene Vorlage kopieren"
+                      title="Als bearbeitbare Einzelformen auf den Plan legen (zum Anpassen & neu Speichern)"
                     >
                       <CopyPlus className="w-3.5 h-3.5" />
                     </button>
@@ -331,7 +322,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onQuickPlace }) 
         {grouped.length === 0 && (
           <div className="text-xs text-amber-800/60 text-center py-6">
             {scopeFilter === 'local' && localCount === 0
-              ? 'Noch keine eigenen Vorlagen angelegt. Klicke oben auf „+ Neu“.'
+              ? 'Noch keine eigenen Vorlagen. Zeichne eine Form im Plan, wähle sie aus und klicke auf „In Bibliothek speichern“.'
               : 'Keine passenden Betriebsmittel gefunden.'}
           </div>
         )}

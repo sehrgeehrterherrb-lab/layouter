@@ -37,7 +37,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
   const pastLen = useLayoutStore((s) => s.past.length);
   const futureLen = useLayoutStore((s) => s.future.length);
   const selectedItemIds = useLayoutStore((s) => s.selectedItemIds);
-  const selectedPolygonId = useLayoutStore((s) => s.selectedPolygonId);
+  const selectedPolygonIds = useLayoutStore((s) => s.selectedPolygonIds);
   const hasClipboard = useLayoutStore((s) => Boolean(s.clipboard && s.clipboard.items.length > 0));
   const activeTool = useLayoutStore((s) => s.activeTool);
   const showClearance = useLayoutStore((s) => s.showClearance);
@@ -71,7 +71,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
   const projectInputRef = useRef<HTMLInputElement>(null);
 
   const hasSelection = selectedItemIds.length > 0;
-  const canMirror = hasSelection || Boolean(selectedPolygonId);
+  const canTransform = hasSelection || selectedPolygonIds.length > 0;
   const canGroup = selectedItemIds.length >= 2;
   const hasGroupedInSelection = project.items.some(
     (it) => selectedItemIds.includes(it.id) && Boolean(it.groupId),
@@ -272,7 +272,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
           <div className="w-px h-4 bg-slate-300 mx-0.5" />
           <button
             type="button"
-            disabled={!hasSelection}
+            disabled={!canTransform}
             onClick={() => rotateSelectionBy(-90)}
             className="p-1 rounded text-slate-700 hover:bg-slate-200 disabled:opacity-35"
             title="90° links drehen (Shift+R)"
@@ -281,7 +281,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
           </button>
           <button
             type="button"
-            disabled={!hasSelection}
+            disabled={!canTransform}
             onClick={() => rotateSelectionBy(90)}
             className="p-1 rounded text-slate-700 hover:bg-slate-200 disabled:opacity-35"
             title="90° rechts drehen (R)"
@@ -291,7 +291,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
           <div className="w-px h-4 bg-slate-300 mx-0.5" />
           <button
             type="button"
-            disabled={!canMirror}
+            disabled={!canTransform}
             onClick={() => flipSelection('x')}
             className="p-1 rounded text-slate-700 hover:bg-slate-200 disabled:opacity-35"
             title="Horizontal spiegeln (links ↔ rechts)"
@@ -300,7 +300,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
           </button>
           <button
             type="button"
-            disabled={!canMirror}
+            disabled={!canTransform}
             onClick={() => flipSelection('y')}
             className="p-1 rounded text-slate-700 hover:bg-slate-200 disabled:opacity-35"
             title="Vertikal spiegeln (oben ↕ unten)"

@@ -19,7 +19,14 @@ import type {
 } from '../types/layout';
 import type { DisplayUnit } from '../utils/units';
 import { normalizeAngleDeg } from '../utils/units';
-import { centerPartsOnBody, getFreeShapeMetrics } from '../utils/geometry';
+import {
+  centerPartsOnBody,
+  convertFreeShapeToShapePart,
+  convertPlacedItemToWorldShapeParts,
+  convertWorldShapePartToFreePolygon,
+  getFreeShapeMetrics,
+  getPartsBounds,
+} from '../utils/geometry';
 import {
   LEGACY_DEMO_TEMPLATE_IDS,
   STANDARD_TEMPLATES,
@@ -121,7 +128,7 @@ interface LayoutState {
   selectedItemIds: string[];
   selectedDimensionId: string | null;
   selectedAnnotationId: string | null;
-  selectedPolygonId: string | null;
+  selectedPolygonIds: string[];
   polygonPreset: PolygonPreset;
   /** Wenn gesetzt, bearbeitet der Nutzer gerade einzelne Objekte innerhalb dieser Gruppe */
   editingGroupId: string | null;
@@ -148,10 +155,7 @@ interface LayoutState {
   gridLineStepMm: number; // z. B. 250, 500, 1000, 2000, 5000
   displayUnit: DisplayUnit;
 
-  editorModal: {
-    open: boolean;
-    baseTemplate?: EquipmentTemplate;
-  };
+  saveLibraryModalOpen: boolean;
 
   // Export & Druckausschnitt
   exportModalOpen: boolean;
@@ -254,9 +258,12 @@ interface LayoutState {
   updateAnnotation: (annId: string, patch: Partial<Annotation>, recordHistory?: boolean) => void;
   deleteAnnotation: (annId: string) => void;
 
-  // Free Shapes & Polygons (direkt auf dem Haupt-Canvas in allen Ebenen)
+  // Free Shapes & Polygons (direkt auf dem Haupt-Canvas in allen Ebenen, mit Mehrfachauswahl)
   setPolygonPreset: (preset: PolygonPreset) => void;
   selectPolygon: (polyId: string | null) => void;
+  selectPolygons: (polyIds: string[]) => void;
+  togglePolygonSelection: (polyId: string) => void;
+  selectItemsAndPolygons: (itemIds: string[], polyIds: string[]) => void;
   addPolygon: (points: number[], closed: boolean, preset?: PolygonPreset) => FreePolygon | null;
   addFreeRectOrCircle: (
     kind: 'rect' | 'circle',
@@ -268,6 +275,8 @@ interface LayoutState {
   ) => FreePolygon | null;
   updatePolygon: (polyId: string, patch: Partial<FreePolygon>, recordHistory?: boolean) => void;
   movePolygonBy: (polyId: string, dxMm: number, dyMm: number, recordHistory?: boolean) => void;
+  movePolygonsBy: (polyIds: string[], dxMm: number, dyMm: number, recordHistory?: boolean) => void;
+  movePolygonsToLayer: (polyIds: string[], targetLayerId: string) => void;
   updatePolygonVertex: (
     polyId: string,
     vertexIndex: number,
@@ -279,7 +288,20 @@ interface LayoutState {
   removePolygonVertex: (polyId: string, vertexIndex: number) => void;
   flipPolygon: (polyId: string, axis: 'x' | 'y') => void;
   duplicatePolygon: (polyId: string) => void;
+  duplicateSelectedPolygons: () => void;
   deletePolygon: (polyId: string) => void;
+  deleteSelectedPolygons: () => void;
+
+  // Speichern der Auswahl in die Bibliothek + Zerlegen in bearbeitbare Einzelformen
+  openSaveLibraryModal: () => void;
+  closeSaveLibraryModal: () => void;
+  saveSelectionToLibrary: (
+    name: string,
+    category: string,
+    replaceOnCanvas: boolean,
+  ) => EquipmentTemplate | null;
+  explodeItemToShapes: (itemId: string) => void;
+  placeTemplateAsShapes: (templateId: string, xMm: number, yMm: number) => void;
 
   // View & settings
   toggleClearance: () => void;
@@ -290,10 +312,6 @@ interface LayoutState {
   setGridOpacity: (opacity: number) => void;
   setGridLineStepMm: (mm: number) => void;
   setDisplayUnit: (unit: DisplayUnit) => void;
-
-  // Equipment builder modal
-  openEquipmentEditor: (baseTemplate?: EquipmentTemplate) => void;
-  closeEquipmentEditor: () => void;
 
   // Export modal & crop area
   openExportModal: () => void;
@@ -437,8 +455,8 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     selectedItemIds: [],
     selectedDimensionId: null,
     selectedAnnotationId: null,
-    selectedPolygonId: null,
-    polygonPreset: 'escape',
+    selectedPolygonIds: [],
+    polygonPreset: 'shape',
     editingGroupId: null,
     clipboard: null,
 
@@ -457,7 +475,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     gridLineStepMm: 1000,
     displayUnit: 'cm',
 
-    editorModal: { open: false },
+    saveLibraryModalOpen: false,
     exportModalOpen: false,
     exportCropRect: null,
 
@@ -1087,7 +1105,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         selectedItemIds: unique,
         selectedDimensionId: unique.length > 0 ? null : get().selectedDimensionId,
         selectedAnnotationId: unique.length > 0 ? null : get().selectedAnnotationId,
-        selectedPolygonId: unique.length > 0 ? null : get().selectedPolygonId,
+        selectedPolygonIds: unique.length > 0 ? [] : get().selectedPolygonIds,
       });
     },
 
@@ -1330,18 +1348,22 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     },
 
     rotateSelectionBy: (deltaDeg, recordHistory = true) => {
-      const { selectedItemIds, project } = get();
-      if (selectedItemIds.length === 0) return;
-
-      const selected = project.items.filter(
+      const { selectedItemIds, selectedPolygonIds, project } = get();
+      const selectedItems = project.items.filter(
         (it) =>
           selectedItemIds.includes(it.id) &&
           !isLayerEffectivelyLocked(it.layerId, project.layers),
       );
-      if (selected.length === 0) return;
+      const selectedPolys = (project.polygons ?? []).filter(
+        (p) =>
+          selectedPolygonIds.includes(p.id) &&
+          !isLayerEffectivelyLocked(p.layerId, project.layers),
+      );
+      if (selectedItems.length === 0 && selectedPolys.length === 0) return;
 
-      if (selected.length === 1) {
-        const only = selected[0];
+      // Einzeln ausgewähltes Item
+      if (selectedItems.length === 1 && selectedPolys.length === 0) {
+        const only = selectedItems[0];
         get().updateItem(
           only.id,
           { rotation: normalizeAngleDeg(only.rotation + deltaDeg) },
@@ -1350,19 +1372,26 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         return;
       }
 
-      // Gemeinsamen Schwerpunkt (Mitte der Bodys) berechnen und alle Objekte darum drehen
-      const cx = selected.reduce((sum, it) => sum + it.x, 0) / selected.length;
-      const cy = selected.reduce((sum, it) => sum + it.y, 0) / selected.length;
+      // Gemeinsamen Mittelpunkt über alle ausgewählten Items & freien Formen bestimmen
+      const centers: [number, number][] = [];
+      for (const it of selectedItems) centers.push([it.x, it.y]);
+      for (const p of selectedPolys) {
+        const m = getFreeShapeMetrics(p);
+        centers.push([(m.minX + m.maxX) / 2, (m.minY + m.maxY) / 2]);
+      }
+      const cx = centers.reduce((s, c) => s + c[0], 0) / centers.length;
+      const cy = centers.reduce((s, c) => s + c[1], 0) / centers.length;
       const rad = (deltaDeg * Math.PI) / 180;
       const cos = Math.cos(rad);
       const sin = Math.sin(rad);
-      const idSet = new Set(selected.map((s) => s.id));
+      const itemIdSet = new Set(selectedItems.map((s) => s.id));
+      const polyIdSet = new Set(selectedPolys.map((p) => p.id));
 
       commitProject(
         (prev) => ({
           ...prev,
           items: prev.items.map((it) => {
-            if (!idSet.has(it.id)) return it;
+            if (!itemIdSet.has(it.id)) return it;
             const dx = it.x - cx;
             const dy = it.y - cy;
             return {
@@ -1372,34 +1401,56 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
               rotation: normalizeAngleDeg(it.rotation + deltaDeg),
             };
           }),
+          polygons: (prev.polygons ?? []).map((p) => {
+            if (!polyIdSet.has(p.id)) return p;
+            const kind = p.kind ?? 'polygon';
+            if (kind === 'rect' || kind === 'circle') {
+              const dx = (p.x ?? 0) - cx;
+              const dy = (p.y ?? 0) - cy;
+              return {
+                ...p,
+                x: Math.round(cx + dx * cos - dy * sin),
+                y: Math.round(cy + dx * sin + dy * cos),
+                rotation: normalizeAngleDeg((p.rotation ?? 0) + deltaDeg),
+              };
+            }
+            const rotPts: number[] = [];
+            for (let i = 0; i < p.points.length; i += 2) {
+              const dx = p.points[i] - cx;
+              const dy = p.points[i + 1] - cy;
+              rotPts.push(
+                Math.round(cx + dx * cos - dy * sin),
+                Math.round(cy + dx * sin + dy * cos),
+              );
+            }
+            return { ...p, points: rotPts };
+          }),
         }),
         recordHistory,
       );
     },
 
     flipSelection: (axis) => {
-      const { selectedItemIds, selectedPolygonId, project } = get();
-
-      // Falls eine freie Form / Polygon ausgewählt ist, diese spiegeln
-      if (selectedItemIds.length === 0 && selectedPolygonId) {
-        get().flipPolygon(selectedPolygonId, axis);
-        return;
-      }
-
-      if (selectedItemIds.length === 0) return;
-
-      const selected = project.items.filter(
+      const { selectedItemIds, selectedPolygonIds, project } = get();
+      const selectedItems = project.items.filter(
         (it) =>
           selectedItemIds.includes(it.id) &&
           !isLayerEffectivelyLocked(it.layerId, project.layers),
       );
-      if (selected.length === 0) return;
+      const selectedPolys = (project.polygons ?? []).filter(
+        (p) =>
+          selectedPolygonIds.includes(p.id) &&
+          !isLayerEffectivelyLocked(p.layerId, project.layers),
+      );
+      if (selectedItems.length === 0 && selectedPolys.length === 0) return;
 
-      // Exakte Spiegel-Identität im Weltkoordinatensystem:
-      // M_x * R(θ) * diag(fx, fy) = R(-θ) * diag(-fx, fy)
-      // M_y * R(θ) * diag(fx, fy) = R(-θ) * diag(fx, -fy)
-      if (selected.length === 1) {
-        const only = selected[0];
+      if (selectedItems.length === 0 && selectedPolys.length === 1) {
+        get().flipPolygon(selectedPolys[0].id, axis);
+        return;
+      }
+
+      if (selectedItems.length === 1 && selectedPolys.length === 0) {
+        const only = selectedItems[0];
         get().updateItem(only.id, {
           rotation: normalizeAngleDeg(-only.rotation),
           flipX: axis === 'x' ? !only.flipX : only.flipX,
@@ -1408,15 +1459,22 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         return;
       }
 
-      // Bei Mehrfachauswahl / Arbeitsplatz-Gruppe: um den gemeinsamen Schwerpunkt spiegeln
-      const cx = selected.reduce((sum, it) => sum + it.x, 0) / selected.length;
-      const cy = selected.reduce((sum, it) => sum + it.y, 0) / selected.length;
-      const idSet = new Set(selected.map((s) => s.id));
+      // Gemeinsamer Schwerpunkt aller ausgewählten Items & freien Formen
+      const centers: [number, number][] = [];
+      for (const it of selectedItems) centers.push([it.x, it.y]);
+      for (const p of selectedPolys) {
+        const m = getFreeShapeMetrics(p);
+        centers.push([(m.minX + m.maxX) / 2, (m.minY + m.maxY) / 2]);
+      }
+      const cx = centers.reduce((s, c) => s + c[0], 0) / centers.length;
+      const cy = centers.reduce((s, c) => s + c[1], 0) / centers.length;
+      const itemIdSet = new Set(selectedItems.map((s) => s.id));
+      const polyIdSet = new Set(selectedPolys.map((p) => p.id));
 
       commitProject((prev) => ({
         ...prev,
         items: prev.items.map((it) => {
-          if (!idSet.has(it.id)) return it;
+          if (!itemIdSet.has(it.id)) return it;
           return {
             ...it,
             x: axis === 'x' ? Math.round(2 * cx - it.x) : it.x,
@@ -1426,8 +1484,28 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
             flipY: axis === 'y' ? !it.flipY : it.flipY,
           };
         }),
+        polygons: (prev.polygons ?? []).map((p) => {
+          if (!polyIdSet.has(p.id)) return p;
+          const kind = p.kind ?? 'polygon';
+          if (kind === 'rect' || kind === 'circle') {
+            return {
+              ...p,
+              x: axis === 'x' ? Math.round(2 * cx - (p.x ?? 0)) : p.x,
+              y: axis === 'y' ? Math.round(2 * cy - (p.y ?? 0)) : p.y,
+              rotation: normalizeAngleDeg(-(p.rotation ?? 0)),
+            };
+          }
+          const mirrored: number[] = [];
+          for (let i = 0; i < p.points.length; i += 2) {
+            mirrored.push(
+              axis === 'x' ? Math.round(2 * cx - p.points[i]) : p.points[i],
+              axis === 'y' ? Math.round(2 * cy - p.points[i + 1]) : p.points[i + 1],
+            );
+          }
+          return { ...p, points: mirrored };
+        }),
         workstations: prev.workstations.map((ws) => {
-          if (ws.itemIds.length === 0 || !ws.itemIds.every((id) => idSet.has(id))) return ws;
+          if (ws.itemIds.length === 0 || !ws.itemIds.every((id) => itemIdSet.has(id))) return ws;
           return {
             ...ws,
             labelOffset: {
@@ -1879,7 +1957,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         selectedDimensionId: dimId,
         selectedItemIds: dimId ? [] : get().selectedItemIds,
         selectedAnnotationId: dimId ? null : get().selectedAnnotationId,
-        selectedPolygonId: dimId ? null : get().selectedPolygonId,
+        selectedPolygonIds: dimId ? [] : get().selectedPolygonIds,
         editingGroupId: dimId ? null : get().editingGroupId,
       });
     },
@@ -1955,7 +2033,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         selectedAnnotationId: annId,
         selectedItemIds: annId ? [] : get().selectedItemIds,
         selectedDimensionId: annId ? null : get().selectedDimensionId,
-        selectedPolygonId: annId ? null : get().selectedPolygonId,
+        selectedPolygonIds: annId ? [] : get().selectedPolygonIds,
         editingGroupId: annId ? null : get().editingGroupId,
       });
     },
@@ -2062,16 +2140,53 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       }
     },
 
-    // --- Freie Polygone (direkt im Haupt-Canvas auf allen Ebenen) ---
+    // --- Freie Formen & Polygone (direkt im Haupt-Canvas auf allen Ebenen, mit Mehrfachauswahl) ---
     setPolygonPreset: (preset) => set({ polygonPreset: preset }),
 
     selectPolygon: (polyId) => {
       set({
-        selectedPolygonId: polyId,
+        selectedPolygonIds: polyId ? [polyId] : [],
         selectedItemIds: polyId ? [] : get().selectedItemIds,
         selectedDimensionId: polyId ? null : get().selectedDimensionId,
         selectedAnnotationId: polyId ? null : get().selectedAnnotationId,
         editingGroupId: polyId ? null : get().editingGroupId,
+      });
+    },
+
+    selectPolygons: (polyIds) => {
+      const unique = Array.from(new Set(polyIds));
+      set({
+        selectedPolygonIds: unique,
+        selectedItemIds: unique.length > 0 ? [] : get().selectedItemIds,
+        selectedDimensionId: unique.length > 0 ? null : get().selectedDimensionId,
+        selectedAnnotationId: unique.length > 0 ? null : get().selectedAnnotationId,
+        editingGroupId: unique.length > 0 ? null : get().editingGroupId,
+      });
+    },
+
+    togglePolygonSelection: (polyId) => {
+      const current = get().selectedPolygonIds;
+      const next = current.includes(polyId)
+        ? current.filter((id) => id !== polyId)
+        : [...current, polyId];
+      set({
+        selectedPolygonIds: next,
+        selectedDimensionId: null,
+        selectedAnnotationId: null,
+        editingGroupId: null,
+      });
+    },
+
+    selectItemsAndPolygons: (itemIds, polyIds) => {
+      const uniqueItems = Array.from(new Set(itemIds));
+      const uniquePolys = Array.from(new Set(polyIds));
+      const any = uniqueItems.length > 0 || uniquePolys.length > 0;
+      set({
+        selectedItemIds: uniqueItems,
+        selectedPolygonIds: uniquePolys,
+        selectedDimensionId: any ? null : get().selectedDimensionId,
+        selectedAnnotationId: any ? null : get().selectedAnnotationId,
+        editingGroupId: any ? null : get().editingGroupId,
       });
     },
 
@@ -2092,38 +2207,53 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
 
       const stylePreset = preset ?? state.polygonPreset;
       const style =
-        stylePreset === 'shape'
+        stylePreset === 'clearance'
           ? {
-              fill: '#cbd5e1' as string | null,
-              fillOpacity: 0.85,
-              stroke: '#334155',
+              role: 'clearance' as const,
+              fill: '#38bdf8' as string | null,
+              fillOpacity: 0.22,
+              stroke: '#0284c7',
               strokeWidthMm: 35,
-              dashed: false,
+              dashed: true,
               hatched: false,
               label: undefined as string | undefined,
-              labelColor: '#1e293b',
+              labelColor: '#0369a1',
             }
-          : stylePreset === 'wall'
+          : stylePreset === 'shape'
             ? {
-                fill: (closed ? '#ffffff' : null) as string | null,
-                fillOpacity: closed ? 0.75 : 0,
-                stroke: '#1e293b',
-                strokeWidthMm: 250,
+                role: 'body' as const,
+                fill: '#cbd5e1' as string | null,
+                fillOpacity: 0.9,
+                stroke: '#334155',
+                strokeWidthMm: 35,
                 dashed: false,
                 hatched: false,
                 label: undefined as string | undefined,
-                labelColor: '#334155',
+                labelColor: '#1e293b',
               }
-            : {
-                fill: '#ef4444' as string | null,
-                fillOpacity: 0.22,
-                stroke: '#dc2626',
-                strokeWidthMm: 45,
-                dashed: true,
-                hatched: true,
-                label: 'Fluchtweg' as string | undefined,
-                labelColor: '#991b1b',
-              };
+            : stylePreset === 'wall'
+              ? {
+                  role: 'body' as const,
+                  fill: (closed ? '#ffffff' : null) as string | null,
+                  fillOpacity: closed ? 0.75 : 0,
+                  stroke: '#1e293b',
+                  strokeWidthMm: 250,
+                  dashed: false,
+                  hatched: false,
+                  label: undefined as string | undefined,
+                  labelColor: '#334155',
+                }
+              : {
+                  role: 'body' as const,
+                  fill: '#ef4444' as string | null,
+                  fillOpacity: 0.22,
+                  stroke: '#dc2626',
+                  strokeWidthMm: 45,
+                  dashed: true,
+                  hatched: true,
+                  label: 'Fluchtweg' as string | undefined,
+                  labelColor: '#991b1b',
+                };
 
       const newPoly: FreePolygon = {
         id: makeId('poly'),
@@ -2139,7 +2269,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         polygons: [...(prev.polygons ?? []), newPoly],
       }));
       set({
-        selectedPolygonId: newPoly.id,
+        selectedPolygonIds: [newPoly.id],
         selectedItemIds: [],
         selectedDimensionId: null,
         selectedAnnotationId: null,
@@ -2164,38 +2294,53 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
 
       const stylePreset = preset ?? state.polygonPreset;
       const style =
-        stylePreset === 'shape'
+        stylePreset === 'clearance'
           ? {
-              fill: '#cbd5e1' as string | null,
-              fillOpacity: 0.85,
-              stroke: '#334155',
+              role: 'clearance' as const,
+              fill: '#38bdf8' as string | null,
+              fillOpacity: 0.22,
+              stroke: '#0284c7',
               strokeWidthMm: 35,
-              dashed: false,
+              dashed: true,
               hatched: false,
               label: undefined as string | undefined,
-              labelColor: '#1e293b',
+              labelColor: '#0369a1',
             }
-          : stylePreset === 'wall'
+          : stylePreset === 'shape'
             ? {
-                fill: '#475569' as string | null,
-                fillOpacity: 0.92,
-                stroke: '#0f172a',
-                strokeWidthMm: 40,
+                role: 'body' as const,
+                fill: '#cbd5e1' as string | null,
+                fillOpacity: 0.9,
+                stroke: '#334155',
+                strokeWidthMm: 35,
                 dashed: false,
                 hatched: false,
                 label: undefined as string | undefined,
-                labelColor: '#334155',
+                labelColor: '#1e293b',
               }
-            : {
-                fill: '#ef4444' as string | null,
-                fillOpacity: 0.22,
-                stroke: '#dc2626',
-                strokeWidthMm: 45,
-                dashed: true,
-                hatched: true,
-                label: 'Fluchtweg' as string | undefined,
-                labelColor: '#991b1b',
-              };
+            : stylePreset === 'wall'
+              ? {
+                  role: 'body' as const,
+                  fill: '#475569' as string | null,
+                  fillOpacity: 0.92,
+                  stroke: '#0f172a',
+                  strokeWidthMm: 40,
+                  dashed: false,
+                  hatched: false,
+                  label: undefined as string | undefined,
+                  labelColor: '#334155',
+                }
+              : {
+                  role: 'body' as const,
+                  fill: '#ef4444' as string | null,
+                  fillOpacity: 0.22,
+                  stroke: '#dc2626',
+                  strokeWidthMm: 45,
+                  dashed: true,
+                  hatched: true,
+                  label: 'Fluchtweg' as string | undefined,
+                  labelColor: '#991b1b',
+                };
 
       const newShape: FreePolygon = {
         id: makeId('shape'),
@@ -2216,7 +2361,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         polygons: [...(prev.polygons ?? []), newShape],
       }));
       set({
-        selectedPolygonId: newShape.id,
+        selectedPolygonIds: [newShape.id],
         selectedItemIds: [],
         selectedDimensionId: null,
         selectedAnnotationId: null,
@@ -2247,12 +2392,17 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     },
 
     movePolygonBy: (polyId, dxMm, dyMm, recordHistory = true) => {
-      if (dxMm === 0 && dyMm === 0) return;
+      get().movePolygonsBy([polyId], dxMm, dyMm, recordHistory);
+    },
+
+    movePolygonsBy: (polyIds, dxMm, dyMm, recordHistory = true) => {
+      if (polyIds.length === 0 || (dxMm === 0 && dyMm === 0)) return;
+      const idSet = new Set(polyIds);
       commitProject(
         (prev) => ({
           ...prev,
           polygons: (prev.polygons ?? []).map((p) => {
-            if (p.id !== polyId) return p;
+            if (!idSet.has(p.id)) return p;
             const kind = p.kind ?? 'polygon';
             if (kind === 'rect' || kind === 'circle') {
               return {
@@ -2270,6 +2420,17 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         }),
         recordHistory,
       );
+    },
+
+    movePolygonsToLayer: (polyIds, targetLayerId) => {
+      if (polyIds.length === 0) return;
+      const idSet = new Set(polyIds);
+      commitProject((prev) => ({
+        ...prev,
+        polygons: (prev.polygons ?? []).map((p) =>
+          idSet.has(p.id) ? { ...p, layerId: targetLayerId } : p,
+        ),
+      }));
     },
 
     updatePolygonVertex: (polyId, vertexIndex, xMm, yMm, recordHistory = true) => {
@@ -2368,7 +2529,37 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         ...prev,
         polygons: [...(prev.polygons ?? []), copy],
       }));
-      set({ selectedPolygonId: copy.id });
+      set({ selectedPolygonIds: [copy.id] });
+    },
+
+    duplicateSelectedPolygons: () => {
+      const state = get();
+      const origs = (state.project.polygons ?? []).filter((p) =>
+        state.selectedPolygonIds.includes(p.id),
+      );
+      if (origs.length === 0) return;
+      const offset = 400;
+      const copies: FreePolygon[] = origs.map((orig) => {
+        const kind = orig.kind ?? 'polygon';
+        return kind === 'rect' || kind === 'circle'
+          ? {
+              ...orig,
+              id: makeId('shape'),
+              x: (orig.x ?? 0) + offset,
+              y: (orig.y ?? 0) + offset,
+              points: [],
+            }
+          : {
+              ...orig,
+              id: makeId('poly'),
+              points: orig.points.map((v) => v + offset),
+            };
+      });
+      commitProject((prev) => ({
+        ...prev,
+        polygons: [...(prev.polygons ?? []), ...copies],
+      }));
+      set({ selectedPolygonIds: copies.map((c) => c.id) });
     },
 
     deletePolygon: (polyId) => {
@@ -2376,9 +2567,190 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         ...prev,
         polygons: (prev.polygons ?? []).filter((p) => p.id !== polyId),
       }));
-      if (get().selectedPolygonId === polyId) {
-        set({ selectedPolygonId: null });
+      set((s) => ({
+        selectedPolygonIds: s.selectedPolygonIds.filter((id) => id !== polyId),
+      }));
+    },
+
+    deleteSelectedPolygons: () => {
+      const state = get();
+      const deletableIds = new Set(
+        (state.project.polygons ?? [])
+          .filter(
+            (p) =>
+              state.selectedPolygonIds.includes(p.id) &&
+              !isLayerEffectivelyLocked(p.layerId, state.project.layers),
+          )
+          .map((p) => p.id),
+      );
+      if (deletableIds.size === 0) return;
+      commitProject((prev) => ({
+        ...prev,
+        polygons: (prev.polygons ?? []).filter((p) => !deletableIds.has(p.id)),
+      }));
+      set({ selectedPolygonIds: [] });
+    },
+
+    // --- Direkt aus der Auswahl im Plan in die Bibliothek speichern & Objekte zerlegen ---
+    openSaveLibraryModal: () => set({ saveLibraryModalOpen: true }),
+    closeSaveLibraryModal: () => set({ saveLibraryModalOpen: false }),
+
+    saveSelectionToLibrary: (name, category, replaceOnCanvas) => {
+      const state = get();
+      const selPolys = (state.project.polygons ?? []).filter((p) =>
+        state.selectedPolygonIds.includes(p.id),
+      );
+      const selItems = state.project.items.filter((it) =>
+        state.selectedItemIds.includes(it.id),
+      );
+      if (selPolys.length === 0 && selItems.length === 0) return null;
+
+      const worldParts = [
+        ...selItems.flatMap((it) => {
+          const tpl = state.resolveTemplate(it.templateId);
+          return tpl ? convertPlacedItemToWorldShapeParts(tpl, it) : [];
+        }),
+        ...selPolys.map((p) => convertFreeShapeToShapePart(p)),
+      ];
+      if (worldParts.length === 0) return null;
+
+      const bodyParts = worldParts.filter((p) => p.role === 'body');
+      const refBounds = getPartsBounds(bodyParts.length > 0 ? bodyParts : worldParts);
+
+      const newTpl = state.addTemplateToLibrary({
+        name: name.trim() || 'Eigenes Betriebsmittel',
+        category: category.trim() || 'Allgemein',
+        parts: worldParts,
+      });
+
+      if (replaceOnCanvas) {
+        const targetLayerId =
+          selPolys[0]?.layerId ?? selItems[0]?.layerId ?? state.activeLayerId;
+        const removePolyIds = new Set(selPolys.map((p) => p.id));
+        const removeItemIds = new Set(selItems.map((i) => i.id));
+        const newItem: PlacedItem = {
+          id: makeId('item'),
+          templateId: newTpl.id,
+          layerId: targetLayerId,
+          x: Math.round(refBounds.centerX),
+          y: Math.round(refBounds.centerY),
+          rotation: 0,
+        };
+
+        commitProject((prev) => ({
+          ...prev,
+          embeddedTemplates: {
+            ...prev.embeddedTemplates,
+            [newTpl.id]: structuredClone(newTpl),
+          },
+          polygons: (prev.polygons ?? []).filter((p) => !removePolyIds.has(p.id)),
+          items: [...prev.items.filter((i) => !removeItemIds.has(i.id)), newItem],
+          workstations: prev.workstations
+            .map((ws) => ({
+              ...ws,
+              itemIds: ws.itemIds.filter((id) => !removeItemIds.has(id)),
+            }))
+            .filter((ws) => ws.itemIds.length >= 2),
+        }));
+
+        set({
+          selectedItemIds: [newItem.id],
+          selectedPolygonIds: [],
+          saveLibraryModalOpen: false,
+          activeTool: 'select',
+        });
+      } else {
+        set({ saveLibraryModalOpen: false });
       }
+
+      return newTpl;
+    },
+
+    explodeItemToShapes: (itemId) => {
+      const state = get();
+      const item = state.project.items.find((i) => i.id === itemId);
+      if (!item || isLayerEffectivelyLocked(item.layerId, state.project.layers)) return;
+      const tpl = state.resolveTemplate(item.templateId);
+      if (!tpl) return;
+
+      const worldParts = convertPlacedItemToWorldShapeParts(tpl, item);
+      const shapes = worldParts.map((p) =>
+        convertWorldShapePartToFreePolygon(
+          p,
+          item.layerId,
+          makeId(p.kind === 'polygon' ? 'poly' : 'shape'),
+        ),
+      );
+      if (shapes.length === 0) return;
+
+      commitProject((prev) => ({
+        ...prev,
+        items: prev.items.filter((i) => i.id !== itemId),
+        workstations: prev.workstations
+          .map((ws) => ({
+            ...ws,
+            itemIds: ws.itemIds.filter((id) => id !== itemId),
+          }))
+          .filter((ws) => ws.itemIds.length >= 2),
+        polygons: [...(prev.polygons ?? []), ...shapes],
+      }));
+
+      set({
+        selectedItemIds: [],
+        selectedPolygonIds: shapes.map((s) => s.id),
+        editingGroupId: null,
+        activeTool: 'select',
+      });
+    },
+
+    placeTemplateAsShapes: (templateId, xMm, yMm) => {
+      const state = get();
+      const tpl =
+        state.project.embeddedTemplates[templateId] ??
+        state.library.find((t) => t.id === templateId);
+      if (!tpl) return;
+
+      let targetLayerId = state.activeLayerId;
+      if (
+        !state.project.layers.some((l) => l.id === targetLayerId) ||
+        isLayerEffectivelyLocked(targetLayerId, state.project.layers)
+      ) {
+        const unlocked = state.project.layers.find(
+          (l) => !isLayerEffectivelyLocked(l.id, state.project.layers),
+        );
+        if (!unlocked) return;
+        targetLayerId = unlocked.id;
+      }
+
+      const dummyItem: PlacedItem = {
+        id: 'tmp',
+        templateId: tpl.id,
+        layerId: targetLayerId,
+        x: Math.round(xMm),
+        y: Math.round(yMm),
+        rotation: 0,
+      };
+      const worldParts = convertPlacedItemToWorldShapeParts(tpl, dummyItem);
+      const shapes = worldParts.map((p) =>
+        convertWorldShapePartToFreePolygon(
+          p,
+          targetLayerId,
+          makeId(p.kind === 'polygon' ? 'poly' : 'shape'),
+        ),
+      );
+      if (shapes.length === 0) return;
+
+      commitProject((prev) => ({
+        ...prev,
+        polygons: [...(prev.polygons ?? []), ...shapes],
+      }));
+      set({
+        selectedItemIds: [],
+        selectedPolygonIds: shapes.map((s) => s.id),
+        selectedDimensionId: null,
+        selectedAnnotationId: null,
+        activeTool: 'select',
+      });
     },
 
     toggleClearance: () => set((s) => ({ showClearance: !s.showClearance })),
@@ -2390,11 +2762,6 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       set({ gridOpacity: Math.max(0, Math.min(1, opacity)) }),
     setGridLineStepMm: (mm) => set({ gridLineStepMm: Math.max(50, mm) }),
     setDisplayUnit: (unit) => set({ displayUnit: unit }),
-
-    openEquipmentEditor: (baseTemplate) =>
-      set({ editorModal: { open: true, baseTemplate } }),
-    closeEquipmentEditor: () =>
-      set({ editorModal: { open: false, baseTemplate: undefined } }),
 
     openExportModal: () => set({ exportModalOpen: true, activeTool: 'select' }),
     closeExportModal: () => set({ exportModalOpen: false }),

@@ -22,16 +22,22 @@ interface ToolsPanelProps {
 
 const POLYGON_PRESETS: { id: PolygonPreset; label: string; hint: string; dot: string }[] = [
   {
+    id: 'shape',
+    label: 'Sonderform',
+    hint: 'Physisches Möbel / Objekt (Body)',
+    dot: '#64748b',
+  },
+  {
+    id: 'clearance',
+    label: 'Arbeitsbereich',
+    hint: 'Gestrichelter Arbeits-/Bewegungsbereich (Clearance)',
+    dot: '#0284c7',
+  },
+  {
     id: 'escape',
     label: 'Fluchtweg',
     hint: 'Schraffierte Sperr-/Fluchtfläche',
     dot: '#ef4444',
-  },
-  {
-    id: 'shape',
-    label: 'Sonderform',
-    hint: 'Freies Möbel / Einzelobjekt',
-    dot: '#64748b',
   },
   {
     id: 'wall',
@@ -48,7 +54,7 @@ export const ToolsPanel: React.FC<ToolsPanelProps> = ({ onQuickAddAnnotation }) 
   const polygonAngleSnap = useLayoutStore((s) => s.polygonAngleSnap);
   const selectedDimensionId = useLayoutStore((s) => s.selectedDimensionId);
   const selectedAnnotationId = useLayoutStore((s) => s.selectedAnnotationId);
-  const selectedPolygonId = useLayoutStore((s) => s.selectedPolygonId);
+  const selectedPolygonIds = useLayoutStore((s) => s.selectedPolygonIds);
 
   const setActiveTool = useLayoutStore((s) => s.setActiveTool);
   const setPolygonPreset = useLayoutStore((s) => s.setPolygonPreset);
@@ -56,6 +62,7 @@ export const ToolsPanel: React.FC<ToolsPanelProps> = ({ onQuickAddAnnotation }) 
   const selectDimension = useLayoutStore((s) => s.selectDimension);
   const selectAnnotation = useLayoutStore((s) => s.selectAnnotation);
   const selectPolygon = useLayoutStore((s) => s.selectPolygon);
+  const togglePolygonSelection = useLayoutStore((s) => s.togglePolygonSelection);
 
   const isToolActive =
     activeTool === 'dimension' ||
@@ -144,7 +151,7 @@ export const ToolsPanel: React.FC<ToolsPanelProps> = ({ onQuickAddAnnotation }) 
             </button>
           </div>
 
-          <div className="grid grid-cols-3 gap-1">
+          <div className="grid grid-cols-2 gap-1">
             {POLYGON_PRESETS.map((p) => (
               <button
                 key={p.id}
@@ -288,18 +295,29 @@ export const ToolsPanel: React.FC<ToolsPanelProps> = ({ onQuickAddAnnotation }) 
             {polygons.map((poly, idx) => {
               const vis = isLayerEffectivelyVisible(poly.layerId, project.layers);
               const m = getFreeShapeMetrics(poly);
+              const isSelected = selectedPolygonIds.includes(poly.id);
               const kindLabel =
-                poly.kind === 'rect' ? 'Rechteck' : poly.kind === 'circle' ? 'Kreis' : 'Polygon';
+                poly.role === 'clearance'
+                  ? 'Arbeitsbereich'
+                  : poly.kind === 'rect'
+                    ? 'Rechteck'
+                    : poly.kind === 'circle'
+                      ? 'Kreis'
+                      : 'Polygon';
               return (
                 <button
                   key={poly.id}
                   type="button"
-                  onClick={() => selectPolygon(poly.id)}
+                  onClick={(e) => {
+                    if (e.shiftKey || e.ctrlKey) togglePolygonSelection(poly.id);
+                    else selectPolygon(poly.id);
+                  }}
                   className={`w-full flex items-center justify-between gap-1.5 px-2 py-1 rounded text-xs border text-left transition ${
-                    poly.id === selectedPolygonId
+                    isSelected
                       ? 'bg-sky-700 text-white border-sky-800 font-medium'
                       : 'bg-white/90 hover:bg-white border-sky-200 text-slate-800'
                   } ${!vis ? 'opacity-50' : ''}`}
+                  title="Klick = Auswählen · Shift+Klick = Mehrfachauswahl"
                 >
                   <span className="flex items-center gap-1.5 truncate min-w-0">
                     <span

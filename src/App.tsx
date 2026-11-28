@@ -17,7 +17,7 @@ import { ZonesPanel } from './components/ZonesPanel';
 import { ToolsPanel } from './components/ToolsPanel';
 import { CanvasStage, type CanvasStageHandle } from './components/CanvasStage';
 import { CalibrationModal } from './components/CalibrationModal';
-import { EquipmentEditorModal } from './components/EquipmentEditorModal';
+import { SaveToLibraryModal } from './components/SaveToLibraryModal';
 import { ExportModal } from './components/ExportModal';
 
 interface DockColumnProps {
@@ -120,10 +120,10 @@ export const App: React.FC = () => {
   const deleteAnnotation = useLayoutStore((s) => s.deleteAnnotation);
   const selectAnnotation = useLayoutStore((s) => s.selectAnnotation);
   const addAnnotation = useLayoutStore((s) => s.addAnnotation);
-  const deletePolygon = useLayoutStore((s) => s.deletePolygon);
-  const selectPolygon = useLayoutStore((s) => s.selectPolygon);
-  const duplicatePolygon = useLayoutStore((s) => s.duplicatePolygon);
-  const updatePolygon = useLayoutStore((s) => s.updatePolygon);
+  const deleteSelectedPolygons = useLayoutStore((s) => s.deleteSelectedPolygons);
+  const selectPolygons = useLayoutStore((s) => s.selectPolygons);
+  const duplicateSelectedPolygons = useLayoutStore((s) => s.duplicateSelectedPolygons);
+  const placeTemplateAsShapes = useLayoutStore((s) => s.placeTemplateAsShapes);
   const groupSelectedItems = useLayoutStore((s) => s.groupSelectedItems);
   const ungroupSelected = useLayoutStore((s) => s.ungroupSelected);
   const undo = useLayoutStore((s) => s.undo);
@@ -165,7 +165,7 @@ export const App: React.FC = () => {
           selectItems([]);
           selectDimension(null);
           selectAnnotation(null);
-          selectPolygon(null);
+          selectPolygons([]);
         }
         return;
       }
@@ -197,9 +197,12 @@ export const App: React.FC = () => {
 
       if (mod && (e.key === 'd' || e.key === 'D')) {
         e.preventDefault();
-        const polyId = useLayoutStore.getState().selectedPolygonId;
-        if (polyId) duplicatePolygon(polyId);
-        else duplicateSelection();
+        const st = useLayoutStore.getState();
+        if (st.selectedPolygonIds.length > 0 && st.selectedItemIds.length === 0) {
+          duplicateSelectedPolygons();
+        } else {
+          duplicateSelection();
+        }
         return;
       }
 
@@ -212,16 +215,7 @@ export const App: React.FC = () => {
 
       if (!mod && (e.key === 'r' || e.key === 'R')) {
         e.preventDefault();
-        const delta = e.shiftKey ? -90 : 90;
-        const st = useLayoutStore.getState();
-        if (st.selectedPolygonId) {
-          const poly = (st.project.polygons ?? []).find((p) => p.id === st.selectedPolygonId);
-          if (poly && (poly.kind === 'rect' || poly.kind === 'circle')) {
-            updatePolygon(poly.id, { rotation: (poly.rotation ?? 0) + delta });
-            return;
-          }
-        }
-        rotateSelectionBy(delta);
+        rotateSelectionBy(e.shiftKey ? -90 : 90);
         return;
       }
 
@@ -230,14 +224,13 @@ export const App: React.FC = () => {
         // Während des Polygon-Zeichnens nimmt Backspace im Canvas den letzten Punkt zurück
         if (state.activeTool === 'polygon') return;
         e.preventDefault();
-        if (state.selectedPolygonId) {
-          deletePolygon(state.selectedPolygonId);
-        } else if (state.selectedAnnotationId) {
+        if (state.selectedAnnotationId) {
           deleteAnnotation(state.selectedAnnotationId);
         } else if (state.selectedDimensionId) {
           deleteDimension(state.selectedDimensionId);
         } else {
-          deleteSelectedItems();
+          if (state.selectedPolygonIds.length > 0) deleteSelectedPolygons();
+          if (state.selectedItemIds.length > 0) deleteSelectedItems();
         }
       }
     };
@@ -248,9 +241,9 @@ export const App: React.FC = () => {
     copySelection,
     deleteAnnotation,
     deleteDimension,
-    deletePolygon,
     deleteSelectedItems,
-    duplicatePolygon,
+    deleteSelectedPolygons,
+    duplicateSelectedPolygons,
     duplicateSelection,
     exitGroupEdit,
     groupSelectedItems,
@@ -260,16 +253,20 @@ export const App: React.FC = () => {
     selectAnnotation,
     selectDimension,
     selectItems,
-    selectPolygon,
+    selectPolygons,
     setActiveTool,
     undo,
     ungroupSelected,
-    updatePolygon,
   ]);
 
   const handleQuickPlace = (templateId: string) => {
     const center = canvasRef.current?.getViewportCenterMm() ?? { x: 2000, y: 2000 };
     placeItem(templateId, center.x, center.y);
+  };
+
+  const handleEditTemplateAsShapes = (templateId: string) => {
+    const center = canvasRef.current?.getViewportCenterMm() ?? { x: 2000, y: 2000 };
+    placeTemplateAsShapes(templateId, center.x, center.y);
   };
 
   const handleQuickAddAnnotation = (preset: 'plain' | 'box' | 'filled' | 'callout') => {
@@ -318,7 +315,13 @@ export const App: React.FC = () => {
       case 'layers':
         return <LayerTreePanel key="layers" onFloorPlanImported={handleResetView} />;
       case 'library':
-        return <LibrarySidebar key="library" onQuickPlace={handleQuickPlace} />;
+        return (
+          <LibrarySidebar
+            key="library"
+            onQuickPlace={handleQuickPlace}
+            onEditTemplateAsShapes={handleEditTemplateAsShapes}
+          />
+        );
       case 'inspector':
         return <ObjectInspectorPanel key="inspector" />;
       case 'zones':
@@ -410,7 +413,7 @@ export const App: React.FC = () => {
       {floatingIds.map((id) => renderPanel(id))}
 
       <CalibrationModal />
-      <EquipmentEditorModal />
+      <SaveToLibraryModal />
       <ExportModal />
     </div>
   );

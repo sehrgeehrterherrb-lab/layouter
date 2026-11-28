@@ -9,9 +9,12 @@ interface FreePolygonShapeProps {
   scale: number;
   layerOpacity: number;
   selected: boolean;
+  showHandles: boolean;
   locked: boolean;
   draggable: boolean;
-  onSelect: () => void;
+  dragOffset?: { dx: number; dy: number };
+  onSelect: (additive: boolean) => void;
+  onDragDeltaMove?: (dxMm: number, dyMm: number) => void;
   onMoveEnd: (dxMm: number, dyMm: number) => void;
   onUpdateRectOrCircle: (
     patch: Partial<Pick<FreePolygon, 'x' | 'y' | 'width' | 'height' | 'rotation'>>,
@@ -35,9 +38,12 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
   scale,
   layerOpacity,
   selected,
+  showHandles,
   locked,
   draggable,
+  dragOffset,
   onSelect,
+  onDragDeltaMove,
   onMoveEnd,
   onUpdateRectOrCircle,
   onVertexDragStart,
@@ -50,11 +56,13 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
   const kind = polygon.kind ?? 'polygon';
   const strokeWidth = Math.max(polygon.strokeWidthMm, (selected ? 2.5 : 1.5) / scale);
   const dash = polygon.dashed ? [Math.max(120, 8 / scale), Math.max(80, 5 / scale)] : undefined;
+  const offX = dragOffset?.dx ?? 0;
+  const offY = dragOffset?.dy ?? 0;
 
   // --- Fall 1: Rechteck oder Kreis / Ellipse direkt auf dem Haupt-Canvas ---
   if (kind === 'rect' || kind === 'circle') {
-    const cx = polygon.x ?? 0;
-    const cy = polygon.y ?? 0;
+    const cx = (polygon.x ?? 0) + offX;
+    const cy = (polygon.y ?? 0) + offY;
     const w = Math.max(50, polygon.width ?? 1000);
     const h = Math.max(50, polygon.height ?? 1000);
     const rot = polygon.rotation ?? 0;
@@ -71,22 +79,31 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
         draggable={draggable && !locked}
         onClick={(e) => {
           e.cancelBubble = true;
-          onSelect();
+          onSelect(e.evt.shiftKey || e.evt.ctrlKey);
         }}
         onTap={(e) => {
           e.cancelBubble = true;
-          onSelect();
+          onSelect(false);
         }}
         onDragStart={(e) => {
           e.cancelBubble = true;
-          if (!selected) onSelect();
+          if (!selected) onSelect(false);
+        }}
+        onDragMove={(e) => {
+          e.cancelBubble = true;
+          onDragDeltaMove?.(
+            Math.round(e.target.x() - (polygon.x ?? 0)),
+            Math.round(e.target.y() - (polygon.y ?? 0)),
+          );
         }}
         onDragEnd={(e) => {
           e.cancelBubble = true;
-          const dx = Math.round(e.target.x() - cx);
-          const dy = Math.round(e.target.y() - cy);
+          const dx = Math.round(e.target.x() - (polygon.x ?? 0));
+          const dy = Math.round(e.target.y() - (polygon.y ?? 0));
           if (dx !== 0 || dy !== 0) {
             onMoveEnd(dx, dy);
+          } else {
+            onDragDeltaMove?.(0, 0);
           }
         }}
       >
@@ -188,8 +205,8 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
           </Group>
         )}
 
-        {/* Griffe (Drehen + Breite/Höhe/Ecke) im ausgewählten Zustand */}
-        {selected && !locked && (
+        {/* Griffe (Drehen + Breite/Höhe/Ecke) nur bei Einzelauswahl */}
+        {showHandles && !locked && (
           <>
             {/* Dreh-Griff oben */}
             <Line
@@ -347,7 +364,7 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
 
   const edgeCount = polygon.closed ? vertexCount : vertexCount - 1;
   const midpoints: { afterIndex: number; x: number; y: number }[] = [];
-  if (selected && !locked) {
+  if (showHandles && !locked) {
     for (let i = 0; i < edgeCount; i++) {
       const a = vertices[i];
       const b = vertices[(i + 1) % vertexCount];
@@ -360,21 +377,25 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
   }
 
   return (
-    <Group opacity={layerOpacity}>
+    <Group opacity={layerOpacity} x={offX} y={offY}>
       {/* Verschiebbare Hauptform */}
       <Group
         draggable={draggable && !locked}
         onClick={(e) => {
           e.cancelBubble = true;
-          onSelect();
+          onSelect(e.evt.shiftKey || e.evt.ctrlKey);
         }}
         onTap={(e) => {
           e.cancelBubble = true;
-          onSelect();
+          onSelect(false);
         }}
         onDragStart={(e) => {
           e.cancelBubble = true;
-          if (!selected) onSelect();
+          if (!selected) onSelect(false);
+        }}
+        onDragMove={(e) => {
+          e.cancelBubble = true;
+          onDragDeltaMove?.(Math.round(e.target.x()), Math.round(e.target.y()));
         }}
         onDragEnd={(e) => {
           e.cancelBubble = true;
@@ -383,6 +404,8 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
           e.target.position({ x: 0, y: 0 });
           if (dx !== 0 || dy !== 0) {
             onMoveEnd(dx, dy);
+          } else {
+            onDragDeltaMove?.(0, 0);
           }
         }}
       >
@@ -466,7 +489,7 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
       </Group>
 
       {/* Kanten-Mittelpunkte zum Einfügen neuer Eckpunkte */}
-      {selected &&
+      {showHandles &&
         !locked &&
         midpoints.map((m) => (
           <Circle
@@ -493,7 +516,7 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
         ))}
 
       {/* Ziehbare Eckpunkt-Griffe */}
-      {selected &&
+      {showHandles &&
         !locked &&
         vertices.map((v, idx) => (
           <Circle

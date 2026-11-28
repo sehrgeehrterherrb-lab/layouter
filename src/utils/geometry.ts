@@ -535,3 +535,146 @@ export function getFreeShapeMetrics(shape: FreePolygon): {
   }
   return { ...m, snapPoints };
 }
+
+/**
+ * Konvertiert eine frei auf dem Plan gezeichnete Form (Welt-mm) in einen ShapePart (Welt-mm)
+ * zum Speichern in der Bibliothek.
+ */
+export function convertFreeShapeToShapePart(shape: FreePolygon): ShapePart {
+  const kind = shape.kind ?? 'polygon';
+  const role = shape.role ?? 'body';
+  const fill = shape.fill ?? (role === 'clearance' ? '#38bdf8' : '#e2e8f0');
+  const stroke = shape.stroke || (role === 'clearance' ? '#0284c7' : '#334155');
+
+  if (kind === 'rect' || kind === 'circle') {
+    const w = Math.max(20, Math.round(shape.width ?? 1000));
+    const h = Math.max(20, Math.round(shape.height ?? 1000));
+    const cx = shape.x ?? 0;
+    const cy = shape.y ?? 0;
+    return {
+      id: `part-${Math.random().toString(36).slice(2, 8)}`,
+      kind,
+      role,
+      x: Math.round((cx - w / 2) * 10) / 10,
+      y: Math.round((cy - h / 2) * 10) / 10,
+      width: w,
+      height: h,
+      rotation: shape.rotation ?? 0,
+      fill,
+      stroke,
+    };
+  }
+
+  return {
+    id: `part-${Math.random().toString(36).slice(2, 8)}`,
+    kind: 'polygon',
+    role,
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+    points: shape.points.map((v) => Math.round(v * 10) / 10),
+    rotation: 0,
+    fill,
+    stroke,
+  };
+}
+
+/**
+ * Konvertiert ein platziertes Betriebsmittel (inkl. Skalierung, Spiegelung, Position & Drehung)
+ * in Welt-Koordinaten-ShapeParts (für Kombinationen beim Speichern in die Bibliothek).
+ */
+export function convertPlacedItemToWorldShapeParts(
+  template: EquipmentTemplate,
+  item: PlacedItem,
+): ShapePart[] {
+  const effParts = getItemEffectiveParts(template, item);
+  const rad = (item.rotation * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+
+  return effParts.map((p) => {
+    if ((p.kind === 'polygon' || p.kind === 'line') && p.points && p.points.length >= 4) {
+      const tPts = getPolygonTransformedPoints(p);
+      const worldPts: number[] = [];
+      for (let i = 0; i < tPts.length; i += 2) {
+        const lx = tPts[i];
+        const ly = tPts[i + 1];
+        worldPts.push(
+          Math.round((item.x + lx * cos - ly * sin) * 10) / 10,
+          Math.round((item.y + lx * sin + ly * cos) * 10) / 10,
+        );
+      }
+      return {
+        ...p,
+        id: `part-${Math.random().toString(36).slice(2, 8)}`,
+        x: 0,
+        y: 0,
+        rotation: 0,
+        points: worldPts,
+      };
+    }
+
+    const lcx = p.x + p.width / 2;
+    const lcy = p.y + p.height / 2;
+    const wcx = item.x + lcx * cos - lcy * sin;
+    const wcy = item.y + lcx * sin + lcy * cos;
+    const totalRot = (((p.rotation ?? 0) + item.rotation) % 360 + 360) % 360;
+
+    return {
+      ...p,
+      id: `part-${Math.random().toString(36).slice(2, 8)}`,
+      x: Math.round((wcx - p.width / 2) * 10) / 10,
+      y: Math.round((wcy - p.height / 2) * 10) / 10,
+      rotation: totalRot,
+    };
+  });
+}
+
+/**
+ * Zerlegt einen Welt-ShapePart in eine frei bearbeitbare Form (FreePolygon) auf dem Plan.
+ */
+export function convertWorldShapePartToFreePolygon(
+  part: ShapePart,
+  layerId: string,
+  id: string,
+): FreePolygon {
+  const isClear = part.role === 'clearance';
+  if ((part.kind === 'polygon' || part.kind === 'line') && part.points && part.points.length >= 4) {
+    const tPts = getPolygonTransformedPoints(part);
+    return {
+      id,
+      layerId,
+      kind: 'polygon',
+      role: part.role,
+      points: tPts.map((v) => Math.round(v)),
+      closed: true,
+      fill: part.fill,
+      fillOpacity: isClear ? 0.22 : 0.92,
+      stroke: part.stroke,
+      strokeWidthMm: 35,
+      dashed: isClear,
+      hatched: false,
+    };
+  }
+
+  return {
+    id,
+    layerId,
+    kind: part.kind === 'circle' ? 'circle' : 'rect',
+    role: part.role,
+    points: [],
+    x: Math.round(part.x + part.width / 2),
+    y: Math.round(part.y + part.height / 2),
+    width: Math.max(50, Math.round(part.width)),
+    height: Math.max(50, Math.round(part.height)),
+    rotation: part.rotation ?? 0,
+    closed: true,
+    fill: part.fill,
+    fillOpacity: isClear ? 0.22 : 0.92,
+    stroke: part.stroke,
+    strokeWidthMm: 35,
+    dashed: isClear,
+    hatched: false,
+  };
+}

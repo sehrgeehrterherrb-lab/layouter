@@ -645,7 +645,11 @@ export function renderPlanViewportToCanvas(
   };
 
   const visiblePolygons = (project.polygons ?? [])
-    .filter((p) => isLayerEffectivelyVisible(p.layerId, project.layers))
+    .filter(
+      (p) =>
+        isLayerEffectivelyVisible(p.layerId, project.layers) &&
+        (p.role !== 'clearance' || options.includeClearance),
+    )
     .sort((a, b) => (layerZOrder.get(a.layerId) ?? 0) - (layerZOrder.get(b.layerId) ?? 0));
 
   // Grundriss-Polygone hinter Zonen & Betriebsmitteln rendern

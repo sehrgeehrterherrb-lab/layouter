@@ -109,18 +109,20 @@ export interface PlacedItem {
   groupId?: string;
 }
 
-export type PolygonPreset = 'escape' | 'shape' | 'wall';
+export type PolygonPreset = 'escape' | 'shape' | 'wall' | 'clearance';
 export type FreeShapeKind = 'polygon' | 'rect' | 'circle';
 
 /**
  * Frei auf dem Haupt-Canvas gezeichnete Form (Rechteck, Kreis/Ellipse oder Polygon),
- * in allen Ebenen verfügbar (z. B. für Fluchtwege, Sperrflächen, Sondermöbel oder Wände).
+ * in allen Ebenen verfügbar (z. B. für Fluchtwege, Sperrflächen, Sondermöbel, Arbeitsbereiche oder Wände).
  */
 export interface FreePolygon {
   id: string;
   layerId: string;
   /** Formtyp: 'polygon' (Standard/abwärtskompatibel), 'rect' oder 'circle' */
   kind?: FreeShapeKind;
+  /** Physischer Körper ('body', Standard) oder gestrichelter Arbeitsbereich ('clearance') */
+  role?: ShapeRole;
   /** Bei 'polygon': Absolute Welt-Koordinaten in mm: [x0, y0, x1, y1, ...] */
   points: number[];
   /** Bei 'rect' / 'circle': Mittelpunkt in mm */

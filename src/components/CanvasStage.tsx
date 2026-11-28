@@ -83,6 +83,13 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     dy: number;
   } | null>(null);
 
+  // Live-Versatz beim gemeinsamen Ziehen mehrerer freier Formen (auch gemischt mit Items)
+  const [multiPolyDrag, setMultiPolyDrag] = useState<{
+    anchorId: string;
+    dx: number;
+    dy: number;
+  } | null>(null);
+
   // Live-Winkel tracking beim Drehen einer Mehrfachauswahl / Gruppe
   const lastGroupRotateAngleRef = useRef<number | null>(null);
 
@@ -128,7 +135,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   const selectedItemIds = useLayoutStore((s) => s.selectedItemIds);
   const selectedDimensionId = useLayoutStore((s) => s.selectedDimensionId);
   const selectedAnnotationId = useLayoutStore((s) => s.selectedAnnotationId);
-  const selectedPolygonId = useLayoutStore((s) => s.selectedPolygonId);
+  const selectedPolygonIds = useLayoutStore((s) => s.selectedPolygonIds);
   const editingGroupId = useLayoutStore((s) => s.editingGroupId);
   const activeTool = useLayoutStore((s) => s.activeTool);
   const activeZoneId = useLayoutStore((s) => s.activeZoneId);
@@ -146,13 +153,16 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   const selectDimension = useLayoutStore((s) => s.selectDimension);
   const selectAnnotation = useLayoutStore((s) => s.selectAnnotation);
   const selectPolygon = useLayoutStore((s) => s.selectPolygon);
+  const selectPolygons = useLayoutStore((s) => s.selectPolygons);
+  const togglePolygonSelection = useLayoutStore((s) => s.togglePolygonSelection);
+  const selectItemsAndPolygons = useLayoutStore((s) => s.selectItemsAndPolygons);
   const addDimension = useLayoutStore((s) => s.addDimension);
   const updateDimension = useLayoutStore((s) => s.updateDimension);
   const updateAnnotation = useLayoutStore((s) => s.updateAnnotation);
   const addPolygon = useLayoutStore((s) => s.addPolygon);
   const addFreeRectOrCircle = useLayoutStore((s) => s.addFreeRectOrCircle);
   const updatePolygon = useLayoutStore((s) => s.updatePolygon);
-  const movePolygonBy = useLayoutStore((s) => s.movePolygonBy);
+  const movePolygonsBy = useLayoutStore((s) => s.movePolygonsBy);
   const updatePolygonVertex = useLayoutStore((s) => s.updatePolygonVertex);
   const insertPolygonVertex = useLayoutStore((s) => s.insertPolygonVertex);
   const removePolygonVertex = useLayoutStore((s) => s.removePolygonVertex);
@@ -225,6 +235,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   }, [addPolygon, isPolygonTool, polyDraftPoints]);
 
   const selectedSet = useMemo(() => new Set(selectedItemIds), [selectedItemIds]);
+  const selectedPolygonSet = useMemo(() => new Set(selectedPolygonIds), [selectedPolygonIds]);
 
   // Sichtbare Items (nach Ebenen-Baum gefiltert und nach Z-Reihenfolge sortiert)
   const layerZOrder = useMemo(() => getLayerZOrderMap(project.layers), [project.layers]);
@@ -269,12 +280,16 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       .sort((a, b) => (layerZOrder.get(a.layerId) ?? 0) - (layerZOrder.get(b.layerId) ?? 0));
   }, [layerZOrder, project.annotations, project.layers]);
 
-  // Sichtbare freie Polygone (in allen Ebenen verfügbar; Grundriss-Polygone liegen hinter Möbeln!)
+  // Sichtbare freie Formen & Polygone (in allen Ebenen verfügbar; Arbeitsbereiche über showClearance schaltbar!)
   const visiblePolygons = useMemo(() => {
     return (project.polygons ?? [])
-      .filter((p) => isLayerEffectivelyVisible(p.layerId, project.layers))
+      .filter(
+        (p) =>
+          isLayerEffectivelyVisible(p.layerId, project.layers) &&
+          (p.role !== 'clearance' || showClearance),
+      )
       .sort((a, b) => (layerZOrder.get(a.layerId) ?? 0) - (layerZOrder.get(b.layerId) ?? 0));
-  }, [layerZOrder, project.layers, project.polygons]);
+  }, [layerZOrder, project.layers, project.polygons, showClearance]);
 
   const floorplanPolygons = useMemo(
     () => visiblePolygons.filter((p) => p.layerId === ROOT_FLOORPLAN_LAYER_ID),
@@ -762,7 +777,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         selectItems([]);
         selectDimension(null);
         selectAnnotation(null);
-        selectPolygon(null);
+        selectPolygons([]);
       }
       setMarquee({ x1: xMm, y1: yMm, x2: xMm, y2: yMm });
     }
@@ -916,7 +931,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
 
       // Nur als Rahmen-Auswahl werten, wenn wirklich gezogen wurde (> 5 px)
       if ((maxX - minX) * scale > 5 || (maxY - minY) * scale > 5) {
-        const hitIds = new Set<string>();
+        const hitItemIds = new Set<string>();
         for (const it of visibleItems) {
           if (isLayerEffectivelyLocked(it.layerId, project.layers)) continue;
           const tpl = resolveTemplate(it.templateId);
@@ -929,14 +944,26 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
           if (intersects) {
             if (it.groupId && editingGroupId !== it.groupId) {
               const grp = project.workstations.find((w) => w.id === it.groupId);
-              if (grp) grp.itemIds.forEach((gid) => hitIds.add(gid));
-              else hitIds.add(it.id);
+              if (grp) grp.itemIds.forEach((gid) => hitItemIds.add(gid));
+              else hitItemIds.add(it.id);
             } else {
-              hitIds.add(it.id);
+              hitItemIds.add(it.id);
             }
           }
         }
-        selectItems(Array.from(hitIds));
+
+        const hitPolyIds: string[] = [];
+        for (const poly of visiblePolygons) {
+          if (isLayerEffectivelyLocked(poly.layerId, project.layers)) continue;
+          const m = getFreeShapeMetrics(poly);
+          const intersects =
+            m.maxX >= minX && m.minX <= maxX && m.maxY >= minY && m.minY <= maxY;
+          if (intersects) {
+            hitPolyIds.push(poly.id);
+          }
+        }
+
+        selectItemsAndPolygons(Array.from(hitItemIds), hitPolyIds);
       }
       setMarquee(null);
     }
@@ -1521,19 +1548,48 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
           {floorplanPolygons.map((poly) => {
             const locked = isLayerEffectivelyLocked(poly.layerId, project.layers);
             const layerOpacity = getLayerEffectiveOpacity(poly.layerId, project.layers);
+            const isSel = selectedPolygonSet.has(poly.id);
+            const isPolyFollower =
+              multiPolyDrag !== null && isSel && poly.id !== multiPolyDrag.anchorId;
             return (
               <FreePolygonShape
                 key={poly.id}
                 polygon={poly}
                 scale={scale}
                 layerOpacity={layerOpacity}
-                selected={poly.id === selectedPolygonId}
+                selected={isSel}
+                showHandles={isSel && selectedPolygonIds.length === 1 && selectedItemIds.length === 0}
                 locked={locked}
                 draggable={activeTool === 'select' && !isSpaceDown}
-                onSelect={() => {
-                  if (activeTool === 'select') selectPolygon(poly.id);
+                dragOffset={
+                  isPolyFollower
+                    ? { dx: multiPolyDrag.dx, dy: multiPolyDrag.dy }
+                    : multiDrag && isSel
+                      ? { dx: multiDrag.dx, dy: multiDrag.dy }
+                      : undefined
+                }
+                onSelect={(additive) => {
+                  if (activeTool !== 'select') return;
+                  if (additive) togglePolygonSelection(poly.id);
+                  else selectPolygon(poly.id);
                 }}
-                onMoveEnd={(dx, dy) => movePolygonBy(poly.id, dx, dy, true)}
+                onDragDeltaMove={(dx, dy) => {
+                  const st = useLayoutStore.getState();
+                  if (st.selectedPolygonIds.length > 1 || st.selectedItemIds.length > 0) {
+                    setMultiPolyDrag({ anchorId: poly.id, dx, dy });
+                  }
+                }}
+                onMoveEnd={(dx, dy) => {
+                  setMultiPolyDrag(null);
+                  const st = useLayoutStore.getState();
+                  const movingPolys = st.selectedPolygonIds.includes(poly.id)
+                    ? st.selectedPolygonIds
+                    : [poly.id];
+                  movePolygonsBy(movingPolys, dx, dy, true);
+                  if (st.selectedItemIds.length > 0 && st.selectedPolygonIds.includes(poly.id)) {
+                    moveItemsBy(st.selectedItemIds, dx, dy, false);
+                  }
+                }}
                 onUpdateRectOrCircle={(patch, rec) => updatePolygon(poly.id, patch, rec)}
                 onVertexDragStart={() => pushHistorySnapshot()}
                 onVertexDragMove={(vIdx, rawX, rawY, shiftKey) => {
@@ -1604,12 +1660,24 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
               Boolean(editingGroupId) && item.groupId !== editingGroupId;
 
             const isMovingFollower =
-              multiDrag !== null &&
-              selectedSet.has(item.id) &&
-              item.id !== multiDrag.anchorId;
+              (multiDrag !== null && selectedSet.has(item.id) && item.id !== multiDrag.anchorId) ||
+              (multiPolyDrag !== null && selectedSet.has(item.id));
 
-            const renderX = item.x + (isMovingFollower ? multiDrag.dx : 0);
-            const renderY = item.y + (isMovingFollower ? multiDrag.dy : 0);
+            const renderX =
+              item.x +
+              (multiDrag && selectedSet.has(item.id) && item.id !== multiDrag.anchorId
+                ? multiDrag.dx
+                : multiPolyDrag && selectedSet.has(item.id)
+                  ? multiPolyDrag.dx
+                  : 0);
+            const renderY =
+              item.y +
+              (multiDrag && selectedSet.has(item.id) && item.id !== multiDrag.anchorId
+                ? multiDrag.dy
+                : multiPolyDrag && selectedSet.has(item.id)
+                  ? multiPolyDrag.dy
+                  : 0);
+            void isMovingFollower;
 
             const effectiveParts = getItemEffectiveParts(tpl, item);
             const sortedParts = [...effectiveParts].sort((a, b) =>
@@ -1654,7 +1722,8 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                   }
                 }}
                 onDragMove={(e) => {
-                  const currentSel = useLayoutStore.getState().selectedItemIds;
+                  const st = useLayoutStore.getState();
+                  const currentSel = st.selectedItemIds;
                   const movingSet = new Set(
                     currentSel.includes(item.id) ? currentSel : [item.id],
                   );
@@ -1668,19 +1737,23 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                   e.target.position(snapped);
                   const dx = snapped.x - item.x;
                   const dy = snapped.y - item.y;
-                  if (movingSet.size > 1) {
+                  if (movingSet.size > 1 || st.selectedPolygonIds.length > 0) {
                     setMultiDrag({ anchorId: item.id, dx, dy });
                   }
                 }}
                 onDragEnd={(e) => {
                   setSnapGuides([]);
-                  const currentSel = useLayoutStore.getState().selectedItemIds;
+                  const st = useLayoutStore.getState();
+                  const currentSel = st.selectedItemIds;
                   const movingIds = currentSel.includes(item.id) ? currentSel : [item.id];
                   const dx = Math.round(e.target.x() - item.x);
                   const dy = Math.round(e.target.y() - item.y);
                   setMultiDrag(null);
                   if (dx !== 0 || dy !== 0) {
                     moveItemsBy(movingIds, dx, dy, true);
+                    if (st.selectedPolygonIds.length > 0 && currentSel.includes(item.id)) {
+                      movePolygonsBy(st.selectedPolygonIds, dx, dy, false);
+                    }
                   }
                 }}
               >
@@ -1896,19 +1969,48 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
           {foregroundPolygons.map((poly) => {
             const locked = isLayerEffectivelyLocked(poly.layerId, project.layers);
             const layerOpacity = getLayerEffectiveOpacity(poly.layerId, project.layers);
+            const isSel = selectedPolygonSet.has(poly.id);
+            const isPolyFollower =
+              multiPolyDrag !== null && isSel && poly.id !== multiPolyDrag.anchorId;
             return (
               <FreePolygonShape
                 key={poly.id}
                 polygon={poly}
                 scale={scale}
                 layerOpacity={layerOpacity}
-                selected={poly.id === selectedPolygonId}
+                selected={isSel}
+                showHandles={isSel && selectedPolygonIds.length === 1 && selectedItemIds.length === 0}
                 locked={locked}
                 draggable={activeTool === 'select' && !isSpaceDown}
-                onSelect={() => {
-                  if (activeTool === 'select') selectPolygon(poly.id);
+                dragOffset={
+                  isPolyFollower
+                    ? { dx: multiPolyDrag.dx, dy: multiPolyDrag.dy }
+                    : multiDrag && isSel
+                      ? { dx: multiDrag.dx, dy: multiDrag.dy }
+                      : undefined
+                }
+                onSelect={(additive) => {
+                  if (activeTool !== 'select') return;
+                  if (additive) togglePolygonSelection(poly.id);
+                  else selectPolygon(poly.id);
                 }}
-                onMoveEnd={(dx, dy) => movePolygonBy(poly.id, dx, dy, true)}
+                onDragDeltaMove={(dx, dy) => {
+                  const st = useLayoutStore.getState();
+                  if (st.selectedPolygonIds.length > 1 || st.selectedItemIds.length > 0) {
+                    setMultiPolyDrag({ anchorId: poly.id, dx, dy });
+                  }
+                }}
+                onMoveEnd={(dx, dy) => {
+                  setMultiPolyDrag(null);
+                  const st = useLayoutStore.getState();
+                  const movingPolys = st.selectedPolygonIds.includes(poly.id)
+                    ? st.selectedPolygonIds
+                    : [poly.id];
+                  movePolygonsBy(movingPolys, dx, dy, true);
+                  if (st.selectedItemIds.length > 0 && st.selectedPolygonIds.includes(poly.id)) {
+                    moveItemsBy(st.selectedItemIds, dx, dy, false);
+                  }
+                }}
                 onUpdateRectOrCircle={(patch, rec) => updatePolygon(poly.id, patch, rec)}
                 onVertexDragStart={() => pushHistorySnapshot()}
                 onVertexDragMove={(vIdx, rawX, rawY, shiftKey) => {
