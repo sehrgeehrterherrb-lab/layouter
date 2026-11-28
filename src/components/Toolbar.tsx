@@ -84,21 +84,45 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
         .toLowerCase()
         .replace(/[^a-z0-9äöüß_-]+/gi, '-')
         .replace(/^-+|-+$/g, '') || 'stellplan';
-    downloadJsonFile(`${safeName}.json`, project);
+    downloadJsonFile(`${safeName}.layouter`, {
+      ...project,
+      fileType: 'layouter-project' as const,
+    });
   };
 
   const handleImportProject = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const parsed = await readJsonFile<Project>(file);
-      if (!parsed || !parsed.meta || !Array.isArray(parsed.items)) {
+      const parsed = await readJsonFile<
+        Omit<Partial<Project>, 'fileType'> & { type?: string; fileType?: string }
+      >(file);
+
+      if (
+        parsed?.fileType === 'layouter-library' ||
+        parsed?.type === 'layouter-library'
+      ) {
+        alert(
+          'Das ist eine Bibliotheksdatei (.layouter-bib). Bitte im Bibliothek-Panel über „Import“ laden.',
+        );
+        return;
+      }
+
+      const isSignedProject = parsed?.fileType === 'layouter-project';
+      const isLegacyProject =
+        Boolean(parsed?.meta?.name !== undefined) &&
+        Array.isArray(parsed?.items) &&
+        Array.isArray(parsed?.layers) &&
+        Boolean(parsed?.floorPlan);
+
+      if (!parsed || (!isSignedProject && !isLegacyProject)) {
         throw new Error('Ungültiges Format');
       }
-      loadProject(parsed);
+
+      loadProject(parsed as Project);
       onResetView();
     } catch {
-      alert('Die Datei ist keine gültige Layout-Projektdatei (.json).');
+      alert('Die Datei ist keine gültige Stellplan-Projektdatei (.layouter).');
     } finally {
       e.target.value = '';
     }
@@ -142,7 +166,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
             type="button"
             onClick={() => projectInputRef.current?.click()}
             className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-slate-700 hover:bg-slate-200"
-            title="Projekt (.json) öffnen"
+            title="Stellplan-Projekt (.layouter) öffnen"
           >
             <FolderOpen className="w-3.5 h-3.5" />
             <span className="hidden xl:inline">Öffnen</span>
@@ -151,7 +175,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
             type="button"
             onClick={handleExportProject}
             className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-slate-800 hover:bg-slate-200"
-            title="Projekt (.json) speichern"
+            title="Stellplan-Projekt (.layouter) speichern"
           >
             <Save className="w-3.5 h-3.5" />
             <span className="hidden xl:inline">Speichern</span>
@@ -170,7 +194,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
         <input
           ref={projectInputRef}
           type="file"
-          accept=".json,application/json"
+          accept=".layouter"
           className="hidden"
           onChange={handleImportProject}
         />

@@ -73,11 +73,12 @@ export async function loadLocalLibraryFromDb(): Promise<EquipmentTemplate[] | nu
 }
 
 /**
- * Lädt eine JSON-Datei als Download im Browser herunter.
+ * Lädt eine JSON-basierte Datei (.layouter / .layouter-bib) als Download im Browser herunter.
+ * `application/octet-stream` verhindert, dass Browser automatisch `.json` anhängen.
  */
 export function downloadJsonFile(filename: string, payload: unknown): void {
   const json = JSON.stringify(payload, null, 2);
-  const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+  const blob = new Blob([json], { type: 'application/octet-stream' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

@@ -4,7 +4,7 @@ Moderner, 100 % lokal im Browser laufender 2D-Stellplan- und Layout-Editor für 
 
 **Live-App (GitHub Pages):** https://sehrgeehrterherrb-lab.github.io/layouter/
 
-> **Datenschutz:** Alle Grundrisse, Stellpläne, Zonen und eigenen Betriebsmittel bleiben zu 100 % lokal auf dem Rechner des Nutzers (IndexedDB & JSON-Export). Es werden keinerlei Projektdaten an Server übertragen.
+> **Datenschutz:** Alle Grundrisse, Stellpläne, Zonen und eigenen Betriebsmittel bleiben zu 100 % lokal auf dem Rechner des Nutzers (IndexedDB sowie eigene `.layouter`-Projekt- und `.layouter-bib`-Bibliotheksdateien). Es werden keinerlei Projektdaten an Server übertragen.
 
 ## Funktionsumfang
 - **Reale Maße in Millimetern:** Grundriss-Import (`PNG`, `JPG`, `SVG` & mehrseitige `PDF` mit Seitenauswahl, 100 % offline) mit 2-Punkt-Maßstabskalibrierung – die Ebene *Grundriss* ist wie jede andere Ebene aktivierbar, sodass sich Wände, Bauelemente und Polygone direkt unter allen Varianten aufbauen lassen.

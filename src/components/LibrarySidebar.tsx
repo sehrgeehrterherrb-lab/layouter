@@ -149,9 +149,10 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
       alert('Es gibt aktuell keine eigenen Vorlagen zum Exportieren.');
       return;
     }
-    downloadJsonFile('eigene-betriebsmittel.json', {
+    downloadJsonFile('eigene-betriebsmittel.layouter-bib', {
+      fileType: 'layouter-library',
       type: 'layouter-library',
-      version: '1.0.0',
+      version: '2.1.0',
       templates: localItems,
     });
   };
@@ -160,14 +161,30 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const parsed = await readJsonFile<{ templates?: EquipmentTemplate[] } | EquipmentTemplate[]>(
-        file,
-      );
-      const list = Array.isArray(parsed) ? parsed : parsed.templates ?? [];
-      const count = importLibraryTemplates(list);
+      const parsed = await readJsonFile<{
+        fileType?: string;
+        type?: string;
+        templates?: EquipmentTemplate[];
+        floorPlan?: unknown;
+      }>(file);
+
+      if (parsed?.fileType === 'layouter-project' || parsed?.floorPlan) {
+        alert(
+          'Das ist eine Stellplan-Projektdatei (.layouter). Bitte oben über „Öffnen“ laden.',
+        );
+        return;
+      }
+
+      const isLibrary =
+        parsed?.fileType === 'layouter-library' || parsed?.type === 'layouter-library';
+      if (!isLibrary || !Array.isArray(parsed.templates)) {
+        throw new Error('Ungültiges Bibliotheksformat');
+      }
+
+      const count = importLibraryTemplates(parsed.templates);
       alert(`${count} neue Betriebsmittel-Vorlage(n) in „Eigene“ importiert.`);
     } catch {
-      alert('Die ausgewählte Bibliotheksdatei konnte nicht gelesen werden.');
+      alert('Die Datei ist keine gültige Bibliotheksdatei (.layouter-bib).');
     } finally {
       e.target.value = '';
     }
@@ -334,7 +351,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
           type="button"
           onClick={handleExportLocalLibrary}
           className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1 rounded text-[11px] font-medium text-amber-950 hover:bg-amber-200/70 border border-amber-300 bg-white/80"
-          title="Eigene Vorlagen als JSON exportieren (zum Teilen oder Sichern)"
+          title="Eigene Vorlagen als .layouter-bib exportieren (zum Teilen oder Sichern)"
         >
           <Download className="w-3 h-3" />
           Eigene Export
@@ -343,7 +360,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
           type="button"
           onClick={() => fileInputRef.current?.click()}
           className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1 rounded text-[11px] font-medium text-amber-950 hover:bg-amber-200/70 border border-amber-300 bg-white/80"
-          title="Vorlagen aus JSON in „Eigene“ importieren"
+          title="Vorlagen aus .layouter-bib in „Eigene“ importieren"
         >
           <Upload className="w-3 h-3" />
           Import
@@ -351,7 +368,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
         <input
           ref={fileInputRef}
           type="file"
-          accept=".json,application/json"
+          accept=".layouter-bib"
           className="hidden"
           onChange={handleImportLibrary}
         />

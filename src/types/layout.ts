@@ -233,6 +233,8 @@ export interface ProjectMeta {
 }
 
 export interface Project {
+  /** Eindeutige Format-Signatur für .layouter Projektdateien */
+  fileType?: 'layouter-project';
   version: string;
   meta: ProjectMeta;
   floorPlan: FloorPlanData;

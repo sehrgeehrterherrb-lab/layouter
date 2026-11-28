@@ -64,6 +64,7 @@ const ZONE_PALETTE = [
 
 export function createEmptyProject(name = 'Neuer Stellplan'): Project {
   return {
+    fileType: 'layouter-project',
     version: '2.1.0',
     meta: {
       name,
