@@ -73,25 +73,66 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   const [isPanning, setIsPanning] = useState(false);
   const panStartRef = useRef<{ x: number; y: number; stageX: number; stageY: number } | null>(null);
 
+  // Konva Layer- & Node-Refs für synchrone Zero-Render Multi-Drag / Live-Rotation
+  const bgLayerRef = useRef<Konva.Layer>(null);
+  const itemsLayerRef = useRef<Konva.Layer>(null);
+  const fgLayerRef = useRef<Konva.Layer>(null);
+  const itemNodeRefs = useRef<Map<string, Konva.Group>>(new Map());
+  const itemLabelNodeRefs = useRef<Map<string, Konva.Group>>(new Map());
+  const polyNodeRefs = useRef<Map<string, Konva.Group>>(new Map());
+  const wsBorderNodeRefs = useRef<Map<string, Konva.Rect>>(new Map());
+  const wsLabelNodeRefs = useRef<Map<string, Konva.Group>>(new Map());
+  const pivotGroupRef = useRef<Konva.Group | null>(null);
+  const pivotStemRef = useRef<Konva.Line | null>(null);
+
+  // Zero-Render Cursor-Koordinaten & Zonen-Pinsel-Vorschau
+  const coordContainerRef = useRef<HTMLDivElement | null>(null);
+  const coordTextRef = useRef<HTMLSpanElement | null>(null);
+  const zoneCursorRef = useRef<Konva.Circle | null>(null);
+
+  // Gecachte Snap-Ziele (einmalig bei DragStart berechnet) + Deduplizierung der Snap-Guides
+  const snapTargetsCacheRef = useRef<{
+    anchorId: string;
+    targetXs: number[];
+    targetYs: number[];
+    anchorRelBounds: { minX: number; minY: number; maxX: number; maxY: number } | null;
+  } | null>(null);
+  const snapGuidesKeyRef = useRef<string>('');
+
+  // Aktive Multi-Drag-Session (rein über Konva-Refs, 0 React-Re-Renders pro Frame)
+  const dragSessionRef = useRef<{
+    anchorType: 'item' | 'poly';
+    anchorId: string;
+    movingItems: { id: string; x: number; y: number }[];
+    movingPolys: { id: string; kind: 'polygon' | 'rect' | 'circle'; x: number; y: number }[];
+    movingWsIds: string[];
+  } | null>(null);
+
+  // Aktive Einzel- & Mehrfach-Rotations-Sessions (rein über Konva-Refs)
+  const singleRotateRef = useRef<{
+    itemId: string;
+    initialRot: number;
+    currentRot: number;
+  } | null>(null);
+
+  const multiRotateSessionRef = useRef<{
+    cx: number;
+    cy: number;
+    totalDelta: number;
+    items: { id: string; x: number; y: number; rotation: number }[];
+    polys: { id: string; kind: 'polygon' | 'rect' | 'circle'; x: number; y: number; rotation: number }[];
+    wsIds: string[];
+    wsLabels: { id: string; baseX: number; baseY: number }[];
+  } | null>(null);
+
+  // Basis-Koordinaten der sichtbaren Arbeitsplätze & des Dreh-Pivots (für Live-Sync)
+  const wsBoundsMapRef = useRef<
+    Map<string, { borderX: number; borderY: number; labelX: number; labelY: number }>
+  >(new Map());
+  const pivotBaseRef = useRef<{ cx: number; cy: number } | null>(null);
+
   // Rahmen-Auswahl (Marquee)
   const [marquee, setMarquee] = useState<MarqueeRect | null>(null);
-
-  // Live-Versatz beim gemeinsamen Ziehen mehrerer Objekte / eines Arbeitsplatzes
-  const [multiDrag, setMultiDrag] = useState<{
-    anchorId: string;
-    dx: number;
-    dy: number;
-  } | null>(null);
-
-  // Live-Versatz beim gemeinsamen Ziehen mehrerer freier Formen (auch gemischt mit Items)
-  const [multiPolyDrag, setMultiPolyDrag] = useState<{
-    anchorId: string;
-    dx: number;
-    dy: number;
-  } | null>(null);
-
-  // Live-Winkel tracking beim Drehen einer Mehrfachauswahl / Gruppe
-  const lastGroupRotateAngleRef = useRef<number | null>(null);
 
   // Zonen-Malen State (Ref für flüssige Segment-Interpolation ohne Re-Render-Lag)
   const zoneStrokeRef = useRef<{
@@ -127,7 +168,6 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   // Druckausschnitt aufziehen (export-area Tool)
   const [cropDraft, setCropDraft] = useState<MarqueeRect | null>(null);
 
-  const [cursorMm, setCursorMm] = useState<{ x: number; y: number } | null>(null);
   const [snapGuides, setSnapGuides] = useState<SnapGuide[]>([]);
   const [floorPlanImg, setFloorPlanImg] = useState<HTMLImageElement | null>(null);
 
@@ -801,7 +841,23 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       if (pointer) {
         const xMm = (pointer.x - stagePos.x) / scale;
         const yMm = (pointer.y - stagePos.y) / scale;
-        setCursorMm({ x: Math.round(xMm), y: Math.round(yMm) });
+
+        // Zero-Render Update der Koordinatenanzeige im DOM
+        if (coordTextRef.current) {
+          coordTextRef.current.textContent = `X: ${formatLengthMm(Math.round(xMm), 'm')} · Y: ${formatLengthMm(Math.round(yMm), 'm')}`;
+        }
+        if (coordContainerRef.current && coordContainerRef.current.style.display === 'none') {
+          coordContainerRef.current.style.display = '';
+        }
+
+        // Zero-Render Update der Zonen-Pinsel-Vorschau direkt auf dem Konva-Node
+        if (isZoneTool && !isSpaceDown && !isPanning && zoneCursorRef.current) {
+          zoneCursorRef.current.position({ x: xMm, y: yMm });
+          if (!zoneCursorRef.current.visible()) {
+            zoneCursorRef.current.visible(true);
+          }
+          zoneCursorRef.current.getLayer()?.batchDraw();
+        }
 
         if (zoneStrokeRef.current?.active) {
           const stroke = zoneStrokeRef.current;
@@ -986,83 +1042,22 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     placeItem(templateId, xMm, yMm);
   };
 
-  // Dynamisches Raster (über dem Grundriss, komplett abschaltbar, mit wählbarem Abstand & Deckkraft)
-  const gridLines = useMemo(() => {
-    if (!showGrid || gridOpacity <= 0.001) return [];
-
-    const worldLeft = -stagePos.x / scale;
-    const worldTop = -stagePos.y / scale;
-    const worldRight = (stageSize.width - stagePos.x) / scale;
-    const worldBottom = (stageSize.height - stagePos.y) / scale;
-
-    // Nutzer-Abstand respektieren; nur vergröbern, falls extrem weit herausgezoomt (< 10 px Linienabstand)
-    let step = gridLineStepMm;
-    while (step * scale < 10) {
-      step *= 2;
+  const updateSnapGuidesDeduped = useCallback((guides: SnapGuide[]) => {
+    const key = guides.length === 0 ? '' : guides.map((g) => `${g.orientation}:${g.pos}`).join('|');
+    if (key !== snapGuidesKeyRef.current) {
+      snapGuidesKeyRef.current = key;
+      setSnapGuides(guides);
     }
+  }, []);
 
-    const majorStep = step < 1000 ? 1000 : step * 5;
-    const startX = Math.floor(worldLeft / step) * step;
-    const endX = Math.ceil(worldRight / step) * step;
-    const startY = Math.floor(worldTop / step) * step;
-    const endY = Math.ceil(worldBottom / step) * step;
-
-    const lines: { points: number[]; major: boolean }[] = [];
-    for (let x = startX; x <= endX; x += step) {
-      lines.push({
-        points: [x, worldTop, x, worldBottom],
-        major: Math.abs(x % majorStep) < 0.01,
-      });
-    }
-    for (let y = startY; y <= endY; y += step) {
-      lines.push({
-        points: [worldLeft, y, worldRight, y],
-        major: Math.abs(y % majorStep) < 0.01,
-      });
-    }
-    return lines;
-  }, [
-    gridLineStepMm,
-    gridOpacity,
-    scale,
-    showGrid,
-    stagePos.x,
-    stagePos.y,
-    stageSize.height,
-    stageSize.width,
-  ]);
-
-  // Snapping (Entscheidung 2a.1: moderat an Body- & Clearance-Kanten anderer nicht-mitbewegter Objekte + Raster)
-  const computeSnappedPosition = useCallback(
-    (itemId: string, rawX: number, rawY: number, itemRotation: number, movingIds: Set<string>) => {
-      if (!snapEnabled || isAltDown) {
-        setSnapGuides([]);
-        return { x: Math.round(rawX), y: Math.round(rawY) };
-      }
-
-      const item = project.items.find((i) => i.id === itemId);
-      const tpl = item ? resolveTemplate(item.templateId) : undefined;
-      if (!item || !tpl) {
-        return { x: Math.round(rawX), y: Math.round(rawY) };
-      }
-
-      const thresholdMm = 7 / scale;
-      const myEffParts = getItemEffectiveParts(tpl, item);
-      const activeParts = showClearance
-        ? myEffParts
-        : myEffParts.filter((p) => p.role === 'body');
-      const myBounds = getWorldBoundsForParts(
-        activeParts.length > 0 ? activeParts : myEffParts,
-        rawX,
-        rawY,
-        itemRotation,
-      );
-
+  // Einmalige Vorberechnung aller Snap-Zielkanten zu DragStart (statt 60×/s pro Drag-Frame)
+  const buildSnapTargetsCache = useCallback(
+    (anchorId: string, movingItemSet: Set<string>, movingPolySet: Set<string>) => {
       const targetXs: number[] = [];
       const targetYs: number[] = [];
 
       for (const other of visibleItems) {
-        if (movingIds.has(other.id)) continue;
+        if (movingItemSet.has(other.id)) continue;
         const otherTpl = resolveTemplate(other.templateId);
         if (!otherTpl) continue;
         const otherEffParts = getItemEffectiveParts(otherTpl, other);
@@ -1083,8 +1078,8 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         }
       }
 
-      // Auch an Kanten von sichtbaren freien Formen (Rechtecke, Kreise, Polygone) ausrichten
       for (const poly of visiblePolygons) {
+        if (movingPolySet.has(poly.id)) continue;
         const m = getFreeShapeMetrics(poly);
         for (const [wx, wy] of m.snapPoints) {
           targetXs.push(wx);
@@ -1092,9 +1087,70 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         }
       }
 
+      let anchorRelBounds: { minX: number; minY: number; maxX: number; maxY: number } | null = null;
+      const anchorItem = useLayoutStore.getState().project.items.find((i) => i.id === anchorId);
+      const anchorTpl = anchorItem ? resolveTemplate(anchorItem.templateId) : undefined;
+      if (anchorItem && anchorTpl) {
+        const eff = getItemEffectiveParts(anchorTpl, anchorItem);
+        const activeParts = showClearance ? eff : eff.filter((p) => p.role === 'body');
+        anchorRelBounds = getWorldBoundsForParts(
+          activeParts.length > 0 ? activeParts : eff,
+          0,
+          0,
+          anchorItem.rotation,
+        );
+      }
+
+      snapTargetsCacheRef.current = { anchorId, targetXs, targetYs, anchorRelBounds };
+    },
+    [resolveTemplate, showClearance, visibleItems, visiblePolygons],
+  );
+
+  // Snapping (nutzt gecachte Snap-Ziele & deduplizierte Snap-Guides für 0 React-Re-Renders)
+  const computeSnappedPosition = useCallback(
+    (itemId: string, rawX: number, rawY: number, itemRotation: number, movingIds: Set<string>) => {
+      if (!snapEnabled || isAltDown) {
+        updateSnapGuidesDeduped([]);
+        return { x: Math.round(rawX), y: Math.round(rawY) };
+      }
+
+      let cache = snapTargetsCacheRef.current;
+      if (!cache || cache.anchorId !== itemId) {
+        buildSnapTargetsCache(itemId, movingIds, new Set());
+        cache = snapTargetsCacheRef.current;
+      }
+
+      let rel = cache?.anchorRelBounds ?? null;
+      if (!rel) {
+        const item = project.items.find((i) => i.id === itemId);
+        const tpl = item ? resolveTemplate(item.templateId) : undefined;
+        if (!item || !tpl) {
+          return { x: Math.round(rawX), y: Math.round(rawY) };
+        }
+        const myEffParts = getItemEffectiveParts(tpl, item);
+        const activeParts = showClearance
+          ? myEffParts
+          : myEffParts.filter((p) => p.role === 'body');
+        rel = getWorldBoundsForParts(
+          activeParts.length > 0 ? activeParts : myEffParts,
+          0,
+          0,
+          itemRotation,
+        );
+      }
+
+      const thresholdMm = 7 / scale;
+      const minX = rawX + rel.minX;
+      const maxX = rawX + rel.maxX;
+      const minY = rawY + rel.minY;
+      const maxY = rawY + rel.maxY;
+
+      const targetXs = cache?.targetXs ?? [];
+      const targetYs = cache?.targetYs ?? [];
+
       let bestDx: number | null = null;
       let guideX: number | null = null;
-      for (const mx of [myBounds.minX, myBounds.maxX]) {
+      for (const mx of [minX, maxX]) {
         for (const tx of targetXs) {
           const d = tx - mx;
           if (Math.abs(d) <= thresholdMm && (bestDx === null || Math.abs(d) < Math.abs(bestDx))) {
@@ -1106,7 +1162,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
 
       let bestDy: number | null = null;
       let guideY: number | null = null;
-      for (const my of [myBounds.minY, myBounds.maxY]) {
+      for (const my of [minY, maxY]) {
         for (const ty of targetYs) {
           const d = ty - my;
           if (Math.abs(d) <= thresholdMm && (bestDy === null || Math.abs(d) < Math.abs(bestDy))) {
@@ -1134,10 +1190,11 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         finalY = Math.round(rawY / gridSizeMm) * gridSizeMm;
       }
 
-      setSnapGuides(guides);
+      updateSnapGuidesDeduped(guides);
       return { x: Math.round(finalX), y: Math.round(finalY) };
     },
     [
+      buildSnapTargetsCache,
       gridSizeMm,
       isAltDown,
       project.items,
@@ -1145,9 +1202,202 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       scale,
       showClearance,
       snapEnabled,
-      visibleItems,
-      visiblePolygons,
+      updateSnapGuidesDeduped,
     ],
+  );
+
+  // Startet eine Zero-Render Multi-Drag-Session (erfasst alle mitbewegten Items, Formen & Arbeitsplätze)
+  const startMultiDragSession = useCallback(
+    (anchorType: 'item' | 'poly', anchorId: string) => {
+      const st = useLayoutStore.getState();
+      const selItems = st.selectedItemIds;
+      const selPolys = st.selectedPolygonIds;
+
+      let movingItemIds: string[];
+      let movingPolyIds: string[];
+
+      if (anchorType === 'item') {
+        const anchorInSel = selItems.includes(anchorId);
+        movingItemIds = anchorInSel ? selItems : [anchorId];
+        movingPolyIds = anchorInSel ? selPolys : [];
+      } else {
+        const anchorInSel = selPolys.includes(anchorId);
+        movingPolyIds = anchorInSel ? selPolys : [anchorId];
+        movingItemIds = anchorInSel ? selItems : [];
+      }
+
+      const movingItemSet = new Set(movingItemIds);
+      const movingPolySet = new Set(movingPolyIds);
+
+      const movingItems = st.project.items
+        .filter((it) => movingItemSet.has(it.id))
+        .map((it) => ({ id: it.id, x: it.x, y: it.y }));
+
+      const movingPolys = (st.project.polygons ?? [])
+        .filter((p) => movingPolySet.has(p.id))
+        .map((p) => ({
+          id: p.id,
+          kind: (p.kind ?? 'polygon') as 'polygon' | 'rect' | 'circle',
+          x: p.x ?? 0,
+          y: p.y ?? 0,
+        }));
+
+      const movingWsIds = st.project.workstations
+        .filter((ws) => ws.itemIds.length > 0 && ws.itemIds.every((id) => movingItemSet.has(id)))
+        .map((ws) => ws.id);
+
+      dragSessionRef.current = {
+        anchorType,
+        anchorId,
+        movingItems,
+        movingPolys,
+        movingWsIds,
+      };
+
+      if (anchorType === 'item') {
+        buildSnapTargetsCache(anchorId, movingItemSet, movingPolySet);
+      }
+    },
+    [buildSnapTargetsCache],
+  );
+
+  // Verschiebt alle Follower-Nodes synchron im selben Konva-Frame (0 React-Re-Renders)
+  const applyMultiDragDelta = useCallback((dx: number, dy: number) => {
+    const session = dragSessionRef.current;
+    if (!session) return;
+
+    let touchedBg = false;
+    let touchedItems = false;
+    let touchedFg = false;
+
+    for (const it of session.movingItems) {
+      if (session.anchorType === 'item' && it.id === session.anchorId) continue;
+      const node = itemNodeRefs.current.get(it.id);
+      if (node) {
+        node.position({ x: it.x + dx, y: it.y + dy });
+        touchedItems = true;
+      }
+    }
+
+    for (const poly of session.movingPolys) {
+      if (session.anchorType === 'poly' && poly.id === session.anchorId) continue;
+      const node = polyNodeRefs.current.get(poly.id);
+      if (node) {
+        if (poly.kind === 'polygon') {
+          node.position({ x: dx, y: dy });
+        } else {
+          node.position({ x: poly.x + dx, y: poly.y + dy });
+        }
+        if (node.getLayer() === bgLayerRef.current) touchedBg = true;
+        else touchedFg = true;
+      }
+    }
+
+    for (const wsId of session.movingWsIds) {
+      const base = wsBoundsMapRef.current.get(wsId);
+      if (!base) continue;
+      const borderNode = wsBorderNodeRefs.current.get(wsId);
+      if (borderNode) {
+        borderNode.position({ x: base.borderX + dx, y: base.borderY + dy });
+        touchedBg = true;
+      }
+      const labelNode = wsLabelNodeRefs.current.get(wsId);
+      if (labelNode) {
+        labelNode.position({ x: base.labelX + dx, y: base.labelY + dy });
+        touchedFg = true;
+      }
+    }
+
+    if (pivotGroupRef.current && pivotBaseRef.current) {
+      pivotGroupRef.current.position({
+        x: pivotBaseRef.current.cx + dx,
+        y: pivotBaseRef.current.cy + dy,
+      });
+      touchedFg = true;
+    }
+
+    if (touchedBg) bgLayerRef.current?.batchDraw();
+    if (touchedItems) itemsLayerRef.current?.batchDraw();
+    if (touchedFg) fgLayerRef.current?.batchDraw();
+  }, []);
+
+  // Beendet eine Multi-Drag-Session und committet einmalig sauber in den Store
+  const finishMultiDragSession = useCallback(
+    (anchorType: 'item' | 'poly', anchorId: string, dx: number, dy: number) => {
+      snapTargetsCacheRef.current = null;
+      updateSnapGuidesDeduped([]);
+
+      const session = dragSessionRef.current;
+      dragSessionRef.current = null;
+
+      if (dx === 0 && dy === 0) {
+        // Alle Nodes sauber auf ihre Basisposition zurücksetzen (z. B. nach Sub-mm-Drag)
+        if (session) {
+          for (const it of session.movingItems) {
+            itemNodeRefs.current.get(it.id)?.position({ x: it.x, y: it.y });
+          }
+          for (const poly of session.movingPolys) {
+            const node = polyNodeRefs.current.get(poly.id);
+            if (node) {
+              node.position(poly.kind === 'polygon' ? { x: 0, y: 0 } : { x: poly.x, y: poly.y });
+            }
+          }
+          for (const wsId of session.movingWsIds) {
+            const base = wsBoundsMapRef.current.get(wsId);
+            if (!base) continue;
+            wsBorderNodeRefs.current.get(wsId)?.position({ x: base.borderX, y: base.borderY });
+            wsLabelNodeRefs.current.get(wsId)?.position({ x: base.labelX, y: base.labelY });
+          }
+          if (pivotGroupRef.current && pivotBaseRef.current) {
+            pivotGroupRef.current.position({
+              x: pivotBaseRef.current.cx,
+              y: pivotBaseRef.current.cy,
+            });
+          }
+          bgLayerRef.current?.batchDraw();
+          itemsLayerRef.current?.batchDraw();
+          fgLayerRef.current?.batchDraw();
+        }
+        return;
+      }
+
+      // Bei freien Polygonen das temporäre Gruppen-Offset zurücksetzen, da movePolygonsBy die Punkte verschiebt
+      if (session) {
+        for (const poly of session.movingPolys) {
+          if (poly.kind === 'polygon') {
+            polyNodeRefs.current.get(poly.id)?.position({ x: 0, y: 0 });
+          }
+        }
+      }
+
+      const movingItemIds = session
+        ? session.movingItems.map((i) => i.id)
+        : anchorType === 'item'
+          ? [anchorId]
+          : [];
+      const movingPolyIds = session
+        ? session.movingPolys.map((p) => p.id)
+        : anchorType === 'poly'
+          ? [anchorId]
+          : [];
+
+      if (anchorType === 'item') {
+        if (movingItemIds.length > 0) {
+          moveItemsBy(movingItemIds, dx, dy, true);
+        }
+        if (movingPolyIds.length > 0) {
+          movePolygonsBy(movingPolyIds, dx, dy, movingItemIds.length === 0);
+        }
+      } else {
+        if (movingPolyIds.length > 0) {
+          movePolygonsBy(movingPolyIds, dx, dy, true);
+        }
+        if (movingItemIds.length > 0) {
+          moveItemsBy(movingItemIds, dx, dy, movingPolyIds.length === 0);
+        }
+      }
+    },
+    [moveItemsBy, movePolygonsBy, updateSnapGuidesDeduped],
   );
 
   // Geometrie aller sichtbaren Arbeitsplatz-Gruppen berechnen (ebenfalls nach Z-Reihenfolge sortiert)
@@ -1169,12 +1419,10 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
           if (!tpl) continue;
           const effParts = getItemEffectiveParts(tpl, it);
           const body = effParts.filter((p) => p.role === 'body');
-          const dx = multiDrag && selectedSet.has(it.id) && it.id !== multiDrag.anchorId ? multiDrag.dx : multiDrag && it.id === multiDrag.anchorId ? multiDrag.dx : 0;
-          const dy = multiDrag && selectedSet.has(it.id) && it.id !== multiDrag.anchorId ? multiDrag.dy : multiDrag && it.id === multiDrag.anchorId ? multiDrag.dy : 0;
           const b = getWorldBoundsForParts(
             body.length > 0 ? body : effParts,
-            it.x + dx,
-            it.y + dy,
+            it.x,
+            it.y,
             it.rotation,
           );
           minX = Math.min(minX, b.minX);
@@ -1210,7 +1458,6 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   }, [
     editingGroupId,
     layerZOrder,
-    multiDrag,
     project.layers,
     project.workstations,
     resolveTemplate,
@@ -1218,43 +1465,81 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     visibleItems,
   ]);
 
-  // Gemeinsamer Dreh-Griff für Mehrfachauswahl / Arbeitsplatz (>1 Objekt ausgewählt)
+  // Basis-Positionen der Arbeitsplatz-Rahmen & -Labels aktuell halten (für Zero-Render Multi-Drag/Rotate)
+  wsBoundsMapRef.current.clear();
+  for (const entry of visibleWorkstations) {
+    wsBoundsMapRef.current.set(entry.ws.id, {
+      borderX: entry.bounds.minX - 120,
+      borderY: entry.bounds.minY - 120,
+      labelX: entry.bounds.centerX + entry.ws.labelOffset.x,
+      labelY: entry.bounds.centerY + entry.ws.labelOffset.y,
+    });
+  }
+
+  // Gemeinsamer Dreh-Griff für Mehrfachauswahl / Arbeitsplatz (>= 2 Objekte/Formen ausgewählt)
   const multiSelectionPivot = useMemo(() => {
-    if (selectedItemIds.length < 2) return null;
     const selItems = visibleItems.filter(
       (it) => selectedSet.has(it.id) && !isLayerEffectivelyLocked(it.layerId, project.layers),
     );
-    if (selItems.length < 2) return null;
+    const selPolys = visiblePolygons.filter(
+      (p) => selectedPolygonSet.has(p.id) && !isLayerEffectivelyLocked(p.layerId, project.layers),
+    );
+    if (selItems.length + selPolys.length < 2) return null;
 
     let minY = Infinity;
     let sumX = 0;
     let sumY = 0;
+    let count = 0;
+
     for (const it of selItems) {
-      const dx = multiDrag ? multiDrag.dx : 0;
-      const dy = multiDrag ? multiDrag.dy : 0;
-      sumX += it.x + dx;
-      sumY += it.y + dy;
+      sumX += it.x;
+      sumY += it.y;
+      count++;
       const tpl = resolveTemplate(it.templateId);
       if (tpl) {
         const effParts = getItemEffectiveParts(tpl, it);
         const body = effParts.filter((p) => p.role === 'body');
         const b = getWorldBoundsForParts(
           body.length > 0 ? body : effParts,
-          it.x + dx,
-          it.y + dy,
+          it.x,
+          it.y,
           it.rotation,
         );
         minY = Math.min(minY, b.minY);
       }
     }
-    const cx = sumX / selItems.length;
-    const cy = sumY / selItems.length;
+
+    for (const poly of selPolys) {
+      const m = getFreeShapeMetrics(poly);
+      sumX += (m.minX + m.maxX) / 2;
+      sumY += (m.minY + m.maxY) / 2;
+      count++;
+      minY = Math.min(minY, m.minY);
+    }
+
+    if (count < 2 || !Number.isFinite(minY)) return null;
+    const cx = sumX / count;
+    const cy = sumY / count;
+    const handleY = minY - 30 / scale;
     return {
       cx,
       cy,
-      handleY: minY - 30 / scale,
+      handleY,
+      handleOffsetY: handleY - cy,
     };
-  }, [multiDrag, project.layers, resolveTemplate, scale, selectedItemIds.length, selectedSet, visibleItems]);
+  }, [
+    project.layers,
+    resolveTemplate,
+    scale,
+    selectedPolygonSet,
+    selectedSet,
+    visibleItems,
+    visiblePolygons,
+  ]);
+
+  pivotBaseRef.current = multiSelectionPivot
+    ? { cx: multiSelectionPivot.cx, cy: multiSelectionPivot.cy }
+    : null;
 
   // Maßstabsbalken
   const scaleBar = useMemo(() => {
@@ -1437,7 +1722,13 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         onMouseDown={handleStageMouseDown}
         onMouseMove={handleStageMouseMove}
         onMouseUp={handleStageMouseUp}
-        onMouseLeave={handleStageMouseUp}
+        onMouseLeave={() => {
+          if (zoneCursorRef.current?.visible()) {
+            zoneCursorRef.current.visible(false);
+            zoneCursorRef.current.getLayer()?.batchDraw();
+          }
+          handleStageMouseUp();
+        }}
       >
         {/* Ebene 1: Grundriss-Bild -> darüber Raster -> darüber Zonen-Overlay */}
         <KonvaLayer>
@@ -1460,18 +1751,60 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
             />
           )}
 
-          {/* Raster liegt ÜBER dem Grundriss mit frei einstellbarer Deckkraft (0–100 %) */}
+          {/* Raster als einzelner Konva-Shape-Batch (2 Canvas-Stroke-Calls statt 200+ Einzel-Nodes) */}
           {showGrid && gridOpacity > 0.001 && (
-            <Group opacity={gridOpacity} listening={false}>
-              {gridLines.map((line, idx) => (
-                <Line
-                  key={idx}
-                  points={line.points}
-                  stroke={line.major ? '#64748b' : '#94a3b8'}
-                  strokeWidth={(line.major ? 1.25 : 0.75) / scale}
-                />
-              ))}
-            </Group>
+            <Shape
+              opacity={gridOpacity}
+              listening={false}
+              perfectDrawEnabled={false}
+              shadowForStrokeEnabled={false}
+              sceneFunc={(ctx) => {
+                const worldLeft = -stagePos.x / scale;
+                const worldTop = -stagePos.y / scale;
+                const worldRight = (stageSize.width - stagePos.x) / scale;
+                const worldBottom = (stageSize.height - stagePos.y) / scale;
+
+                let step = gridLineStepMm;
+                while (step * scale < 10) {
+                  step *= 2;
+                }
+                const majorStep = step < 1000 ? 1000 : step * 5;
+                const startX = Math.floor(worldLeft / step) * step;
+                const endX = Math.ceil(worldRight / step) * step;
+                const startY = Math.floor(worldTop / step) * step;
+                const endY = Math.ceil(worldBottom / step) * step;
+
+                ctx.beginPath();
+                for (let x = startX; x <= endX; x += step) {
+                  if (Math.abs(x % majorStep) < 0.01) continue;
+                  ctx.moveTo(x, worldTop);
+                  ctx.lineTo(x, worldBottom);
+                }
+                for (let y = startY; y <= endY; y += step) {
+                  if (Math.abs(y % majorStep) < 0.01) continue;
+                  ctx.moveTo(worldLeft, y);
+                  ctx.lineTo(worldRight, y);
+                }
+                ctx.strokeStyle = '#94a3b8';
+                ctx.lineWidth = 0.75 / scale;
+                ctx.stroke();
+
+                ctx.beginPath();
+                for (let x = startX; x <= endX; x += step) {
+                  if (Math.abs(x % majorStep) >= 0.01) continue;
+                  ctx.moveTo(x, worldTop);
+                  ctx.lineTo(x, worldBottom);
+                }
+                for (let y = startY; y <= endY; y += step) {
+                  if (Math.abs(y % majorStep) >= 0.01) continue;
+                  ctx.moveTo(worldLeft, y);
+                  ctx.lineTo(worldRight, y);
+                }
+                ctx.strokeStyle = '#64748b';
+                ctx.lineWidth = 1.25 / scale;
+                ctx.stroke();
+              }}
+            />
           )}
 
           {/* Ebenen-gebundene Zonen: ungeglättet als Offscreen-Canvas, geglättet als scharfe Vektor-Polygone */}
@@ -1537,6 +1870,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
 
         {/* Ebene 2: Grundriss-Formen & Arbeitsplatz-Umrandungen (hinter den Objekten) */}
         <KonvaLayer
+          ref={bgLayerRef}
           listening={
             !isPanTool &&
             !isZoneTool &&
@@ -1550,8 +1884,6 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
             const locked = isLayerEffectivelyLocked(poly.layerId, project.layers);
             const layerOpacity = getLayerEffectiveOpacity(poly.layerId, project.layers);
             const isSel = selectedPolygonSet.has(poly.id);
-            const isPolyFollower =
-              multiPolyDrag !== null && isSel && poly.id !== multiPolyDrag.anchorId;
             return (
               <FreePolygonShape
                 key={poly.id}
@@ -1562,35 +1894,18 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                 showHandles={isSel && selectedPolygonIds.length === 1 && selectedItemIds.length === 0}
                 locked={locked}
                 draggable={activeTool === 'select' && !isSpaceDown}
-                dragOffset={
-                  isPolyFollower
-                    ? { dx: multiPolyDrag.dx, dy: multiPolyDrag.dy }
-                    : multiDrag && isSel
-                      ? { dx: multiDrag.dx, dy: multiDrag.dy }
-                      : undefined
-                }
+                nodeRef={(node) => {
+                  if (node) polyNodeRefs.current.set(poly.id, node);
+                  else polyNodeRefs.current.delete(poly.id);
+                }}
                 onSelect={(additive) => {
                   if (activeTool !== 'select') return;
                   if (additive) togglePolygonSelection(poly.id);
                   else selectPolygon(poly.id);
                 }}
-                onDragDeltaMove={(dx, dy) => {
-                  const st = useLayoutStore.getState();
-                  if (st.selectedPolygonIds.length > 1 || st.selectedItemIds.length > 0) {
-                    setMultiPolyDrag({ anchorId: poly.id, dx, dy });
-                  }
-                }}
-                onMoveEnd={(dx, dy) => {
-                  setMultiPolyDrag(null);
-                  const st = useLayoutStore.getState();
-                  const movingPolys = st.selectedPolygonIds.includes(poly.id)
-                    ? st.selectedPolygonIds
-                    : [poly.id];
-                  movePolygonsBy(movingPolys, dx, dy, true);
-                  if (st.selectedItemIds.length > 0 && st.selectedPolygonIds.includes(poly.id)) {
-                    moveItemsBy(st.selectedItemIds, dx, dy, false);
-                  }
-                }}
+                onDragBegin={() => startMultiDragSession('poly', poly.id)}
+                onDragDeltaMove={(dx, dy) => applyMultiDragDelta(dx, dy)}
+                onMoveEnd={(dx, dy) => finishMultiDragSession('poly', poly.id, dx, dy)}
                 onUpdateRectOrCircle={(patch, rec) => updatePolygon(poly.id, patch, rec)}
                 onVertexDragStart={() => pushHistorySnapshot()}
                 onVertexDragMove={(vIdx, rawX, rawY, shiftKey) => {
@@ -1618,6 +1933,10 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
             return (
               <Rect
                 key={`border-${ws.id}`}
+                ref={(node) => {
+                  if (node) wsBorderNodeRefs.current.set(ws.id, node);
+                  else wsBorderNodeRefs.current.delete(ws.id);
+                }}
                 x={bounds.minX - pad}
                 y={bounds.minY - pad}
                 width={bounds.width + pad * 2}
@@ -1634,6 +1953,8 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                 strokeWidth={(isEditing || isFullySelected ? 2 : 1.2) / scale}
                 dash={[8 / scale, 5 / scale]}
                 listening={false}
+                perfectDrawEnabled={false}
+                shadowForStrokeEnabled={false}
               />
             );
           })}
@@ -1641,6 +1962,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
 
         {/* Ebene 3: Platzierte Betriebsmittel & Bauelemente */}
         <KonvaLayer
+          ref={itemsLayerRef}
           listening={
             !isPanTool &&
             !isZoneTool &&
@@ -1660,26 +1982,6 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
             const dimmedByGroupEdit =
               Boolean(editingGroupId) && item.groupId !== editingGroupId;
 
-            const isMovingFollower =
-              (multiDrag !== null && selectedSet.has(item.id) && item.id !== multiDrag.anchorId) ||
-              (multiPolyDrag !== null && selectedSet.has(item.id));
-
-            const renderX =
-              item.x +
-              (multiDrag && selectedSet.has(item.id) && item.id !== multiDrag.anchorId
-                ? multiDrag.dx
-                : multiPolyDrag && selectedSet.has(item.id)
-                  ? multiPolyDrag.dx
-                  : 0);
-            const renderY =
-              item.y +
-              (multiDrag && selectedSet.has(item.id) && item.id !== multiDrag.anchorId
-                ? multiDrag.dy
-                : multiPolyDrag && selectedSet.has(item.id)
-                  ? multiPolyDrag.dy
-                  : 0);
-            void isMovingFollower;
-
             const effectiveParts = getItemEffectiveParts(tpl, item);
             const sortedParts = [...effectiveParts].sort((a, b) =>
               a.role === 'clearance' && b.role === 'body' ? -1 : 1,
@@ -1695,8 +1997,12 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
             return (
               <Group
                 key={item.id}
-                x={renderX}
-                y={renderY}
+                ref={(node) => {
+                  if (node) itemNodeRefs.current.set(item.id, node);
+                  else itemNodeRefs.current.delete(item.id);
+                }}
+                x={item.x}
+                y={item.y}
                 rotation={item.rotation}
                 opacity={dimmedByGroupEdit ? layerOpacity * 0.35 : layerOpacity}
                 draggable={!itemLocked && activeTool === 'select' && !isSpaceDown}
@@ -1721,13 +2027,13 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                   if (!selectedSet.has(item.id)) {
                     selectItemWithGroupExpansion(item.id, false);
                   }
+                  startMultiDragSession('item', item.id);
                 }}
                 onDragMove={(e) => {
-                  const st = useLayoutStore.getState();
-                  const currentSel = st.selectedItemIds;
-                  const movingSet = new Set(
-                    currentSel.includes(item.id) ? currentSel : [item.id],
-                  );
+                  const session = dragSessionRef.current;
+                  const movingSet = session
+                    ? new Set(session.movingItems.map((m) => m.id))
+                    : new Set([item.id]);
                   const snapped = computeSnappedPosition(
                     item.id,
                     e.target.x(),
@@ -1738,24 +2044,12 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                   e.target.position(snapped);
                   const dx = snapped.x - item.x;
                   const dy = snapped.y - item.y;
-                  if (movingSet.size > 1 || st.selectedPolygonIds.length > 0) {
-                    setMultiDrag({ anchorId: item.id, dx, dy });
-                  }
+                  applyMultiDragDelta(dx, dy);
                 }}
                 onDragEnd={(e) => {
-                  setSnapGuides([]);
-                  const st = useLayoutStore.getState();
-                  const currentSel = st.selectedItemIds;
-                  const movingIds = currentSel.includes(item.id) ? currentSel : [item.id];
                   const dx = Math.round(e.target.x() - item.x);
                   const dy = Math.round(e.target.y() - item.y);
-                  setMultiDrag(null);
-                  if (dx !== 0 || dy !== 0) {
-                    moveItemsBy(movingIds, dx, dy, true);
-                    if (st.selectedPolygonIds.length > 0 && currentSel.includes(item.id)) {
-                      movePolygonsBy(st.selectedPolygonIds, dx, dy, false);
-                    }
-                  }
+                  finishMultiDragSession('item', item.id, dx, dy);
                 }}
               >
                 {sortedParts.map((part) => {
@@ -1774,6 +2068,8 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                         stroke={isSelected && !isClearance ? '#2563eb' : part.stroke}
                         strokeWidth={(isSelected && !isClearance ? 2.2 : 1.3) / scale}
                         dash={isClearance ? [6 / scale, 4 / scale] : undefined}
+                        perfectDrawEnabled={false}
+                        shadowForStrokeEnabled={false}
                       />
                     );
                   }
@@ -1794,6 +2090,8 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                           stroke={isSelected && !isClearance ? '#2563eb' : part.stroke}
                           strokeWidth={(isSelected && !isClearance ? 2.2 : 1.3) / scale}
                           dash={isClearance ? [6 / scale, 4 / scale] : undefined}
+                          perfectDrawEnabled={false}
+                          shadowForStrokeEnabled={false}
                         />
                       ) : (
                         <Rect
@@ -1806,6 +2104,8 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                           stroke={isSelected && !isClearance ? '#2563eb' : part.stroke}
                           strokeWidth={(isSelected && !isClearance ? 2.2 : 1.3) / scale}
                           dash={isClearance ? [6 / scale, 4 / scale] : undefined}
+                          perfectDrawEnabled={false}
+                          shadowForStrokeEnabled={false}
                         />
                       )}
                     </Group>
@@ -1814,7 +2114,16 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
 
                 {/* Optionale Einzel-Beschriftung: verschwindet automatisch sobald das Item gruppiert ist! */}
                 {!item.groupId && item.label && item.label.trim() && (
-                  <Group x={0} y={0} rotation={-item.rotation} listening={false}>
+                  <Group
+                    ref={(node) => {
+                      if (node) itemLabelNodeRefs.current.set(item.id, node);
+                      else itemLabelNodeRefs.current.delete(item.id);
+                    }}
+                    x={0}
+                    y={0}
+                    rotation={-item.rotation}
+                    listening={false}
+                  >
                     <Text
                       x={-Math.max(item.label.length * 8.5, 90) / (2 * scale)}
                       y={-(11.5 / scale) / 2}
@@ -1832,7 +2141,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                   </Group>
                 )}
 
-                {/* Einzelobjekt Dreh-Griff */}
+                {/* Einzelobjekt Dreh-Griff (Zero-Render Live-Drehung über Konva-Ref) */}
                 {showSingleRotateHandle && (
                   <>
                     <Circle
@@ -1863,7 +2172,11 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                       }}
                       onDragStart={(e) => {
                         e.cancelBubble = true;
-                        pushHistorySnapshot();
+                        singleRotateRef.current = {
+                          itemId: item.id,
+                          initialRot: item.rotation,
+                          currentRot: item.rotation,
+                        };
                       }}
                       onDragMove={(e) => {
                         e.cancelBubble = true;
@@ -1875,12 +2188,26 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                         const wy = (pointer.y - stagePos.y) / scale;
                         let angle = (Math.atan2(wy - item.y, wx - item.x) * 180) / Math.PI + 90;
                         angle = e.evt.shiftKey ? Math.round(angle / 15) * 15 : Math.round(angle);
-                        updateItem(item.id, { rotation: normalizeAngleDeg(angle) }, false);
+                        const normAngle = normalizeAngleDeg(angle);
+                        if (singleRotateRef.current) {
+                          singleRotateRef.current.currentRot = normAngle;
+                        }
+                        const itemNode = itemNodeRefs.current.get(item.id);
+                        if (itemNode) {
+                          itemNode.rotation(normAngle);
+                          itemLabelNodeRefs.current.get(item.id)?.rotation(-normAngle);
+                          itemNode.getLayer()?.batchDraw();
+                        }
                         e.target.position({ x: 0, y: -handleDistMm });
                       }}
                       onDragEnd={(e) => {
                         e.cancelBubble = true;
                         e.target.position({ x: 0, y: -handleDistMm });
+                        const session = singleRotateRef.current;
+                        singleRotateRef.current = null;
+                        if (session && session.currentRot !== session.initialRot) {
+                          updateItem(item.id, { rotation: session.currentRot }, true);
+                        }
                       }}
                     />
                   </>
@@ -1958,6 +2285,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
 
         {/* Ebene 4: Freie Formen (Fluchtwege/Sonderformen), Zonen-Labels, AP-Beschriftungen, Maßlinien & Texte */}
         <KonvaLayer
+          ref={fgLayerRef}
           listening={
             !isPanTool &&
             !isZoneTool &&
@@ -1971,8 +2299,6 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
             const locked = isLayerEffectivelyLocked(poly.layerId, project.layers);
             const layerOpacity = getLayerEffectiveOpacity(poly.layerId, project.layers);
             const isSel = selectedPolygonSet.has(poly.id);
-            const isPolyFollower =
-              multiPolyDrag !== null && isSel && poly.id !== multiPolyDrag.anchorId;
             return (
               <FreePolygonShape
                 key={poly.id}
@@ -1983,35 +2309,18 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                 showHandles={isSel && selectedPolygonIds.length === 1 && selectedItemIds.length === 0}
                 locked={locked}
                 draggable={activeTool === 'select' && !isSpaceDown}
-                dragOffset={
-                  isPolyFollower
-                    ? { dx: multiPolyDrag.dx, dy: multiPolyDrag.dy }
-                    : multiDrag && isSel
-                      ? { dx: multiDrag.dx, dy: multiDrag.dy }
-                      : undefined
-                }
+                nodeRef={(node) => {
+                  if (node) polyNodeRefs.current.set(poly.id, node);
+                  else polyNodeRefs.current.delete(poly.id);
+                }}
                 onSelect={(additive) => {
                   if (activeTool !== 'select') return;
                   if (additive) togglePolygonSelection(poly.id);
                   else selectPolygon(poly.id);
                 }}
-                onDragDeltaMove={(dx, dy) => {
-                  const st = useLayoutStore.getState();
-                  if (st.selectedPolygonIds.length > 1 || st.selectedItemIds.length > 0) {
-                    setMultiPolyDrag({ anchorId: poly.id, dx, dy });
-                  }
-                }}
-                onMoveEnd={(dx, dy) => {
-                  setMultiPolyDrag(null);
-                  const st = useLayoutStore.getState();
-                  const movingPolys = st.selectedPolygonIds.includes(poly.id)
-                    ? st.selectedPolygonIds
-                    : [poly.id];
-                  movePolygonsBy(movingPolys, dx, dy, true);
-                  if (st.selectedItemIds.length > 0 && st.selectedPolygonIds.includes(poly.id)) {
-                    moveItemsBy(st.selectedItemIds, dx, dy, false);
-                  }
-                }}
+                onDragBegin={() => startMultiDragSession('poly', poly.id)}
+                onDragDeltaMove={(dx, dy) => applyMultiDragDelta(dx, dy)}
+                onMoveEnd={(dx, dy) => finishMultiDragSession('poly', poly.id, dx, dy)}
                 onUpdateRectOrCircle={(patch, rec) => updatePolygon(poly.id, patch, rec)}
                 onVertexDragStart={() => pushHistorySnapshot()}
                 onVertexDragMove={(vIdx, rawX, rawY, shiftKey) => {
@@ -2105,6 +2414,10 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
             return (
               <Group
                 key={`label-${ws.id}`}
+                ref={(node) => {
+                  if (node) wsLabelNodeRefs.current.set(ws.id, node);
+                  else wsLabelNodeRefs.current.delete(ws.id);
+                }}
                 x={labelX}
                 y={labelY}
                 draggable={!locked && activeTool === 'select' && !isSpaceDown}
@@ -2224,12 +2537,16 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
             );
           })}
 
-          {/* Gemeinsamer Dreh-Griff für Mehrfachauswahl / Arbeitsplatz */}
+          {/* Gemeinsamer Dreh-Griff für Mehrfachauswahl / Arbeitsplatz (Zero-Render Live-Drehung) */}
           {multiSelectionPivot && activeTool === 'select' && (
-            <Group>
+            <Group
+              ref={pivotGroupRef}
+              x={multiSelectionPivot.cx}
+              y={multiSelectionPivot.cy}
+            >
               <Circle
-                x={multiSelectionPivot.cx}
-                y={multiSelectionPivot.cy}
+                x={0}
+                y={0}
                 radius={4 / scale}
                 fill="#4f46e5"
                 stroke="#ffffff"
@@ -2237,20 +2554,16 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                 listening={false}
               />
               <Line
-                points={[
-                  multiSelectionPivot.cx,
-                  multiSelectionPivot.cy,
-                  multiSelectionPivot.cx,
-                  multiSelectionPivot.handleY,
-                ]}
+                ref={pivotStemRef}
+                points={[0, 0, 0, multiSelectionPivot.handleOffsetY]}
                 stroke="#4f46e5"
                 strokeWidth={1.5 / scale}
                 dash={[4 / scale, 3 / scale]}
                 listening={false}
               />
               <Circle
-                x={multiSelectionPivot.cx}
-                y={multiSelectionPivot.handleY}
+                x={0}
+                y={multiSelectionPivot.handleOffsetY}
                 radius={7.5 / scale}
                 fill="#ffffff"
                 stroke="#4f46e5"
@@ -2261,44 +2574,194 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                 }}
                 onDragStart={(e) => {
                   e.cancelBubble = true;
-                  pushHistorySnapshot();
-                  lastGroupRotateAngleRef.current = 0;
+                  const st = useLayoutStore.getState();
+                  const selItemSet = new Set(st.selectedItemIds);
+                  const selPolySet = new Set(st.selectedPolygonIds);
+
+                  const items = st.project.items
+                    .filter(
+                      (it) =>
+                        selItemSet.has(it.id) &&
+                        !isLayerEffectivelyLocked(it.layerId, st.project.layers),
+                    )
+                    .map((it) => ({ id: it.id, x: it.x, y: it.y, rotation: it.rotation }));
+
+                  const polys = (st.project.polygons ?? [])
+                    .filter(
+                      (p) =>
+                        selPolySet.has(p.id) &&
+                        !isLayerEffectivelyLocked(p.layerId, st.project.layers),
+                    )
+                    .map((p) => ({
+                      id: p.id,
+                      kind: (p.kind ?? 'polygon') as 'polygon' | 'rect' | 'circle',
+                      x: p.x ?? 0,
+                      y: p.y ?? 0,
+                      rotation: p.rotation ?? 0,
+                    }));
+
+                  const rotItemIds = new Set(items.map((i) => i.id));
+                  const wsIds: string[] = [];
+                  const wsLabels: { id: string; baseX: number; baseY: number }[] = [];
+
+                  for (const ws of st.project.workstations) {
+                    if (ws.itemIds.length > 0 && ws.itemIds.every((id) => rotItemIds.has(id))) {
+                      wsIds.push(ws.id);
+                      wsBorderNodeRefs.current.get(ws.id)?.visible(false);
+                      const base = wsBoundsMapRef.current.get(ws.id);
+                      if (base) {
+                        wsLabels.push({ id: ws.id, baseX: base.labelX, baseY: base.labelY });
+                      }
+                    }
+                  }
+
+                  multiRotateSessionRef.current = {
+                    cx: multiSelectionPivot.cx,
+                    cy: multiSelectionPivot.cy,
+                    totalDelta: 0,
+                    items,
+                    polys,
+                    wsIds,
+                    wsLabels,
+                  };
+                  if (wsIds.length > 0) bgLayerRef.current?.batchDraw();
                 }}
                 onDragMove={(e) => {
                   e.cancelBubble = true;
+                  const session = multiRotateSessionRef.current;
                   const stage = stageRef.current;
-                  if (!stage) return;
+                  if (!session || !stage) return;
                   const pointer = stage.getPointerPosition();
                   if (!pointer) return;
+
                   const wx = (pointer.x - stagePos.x) / scale;
                   const wy = (pointer.y - stagePos.y) / scale;
-                  let rawAngle =
-                    (Math.atan2(wy - multiSelectionPivot.cy, wx - multiSelectionPivot.cx) * 180) /
-                      Math.PI +
-                    90;
-                  if (e.evt.shiftKey) {
-                    rawAngle = Math.round(rawAngle / 15) * 15;
-                  } else {
-                    rawAngle = Math.round(rawAngle);
+                  let totalDelta =
+                    (Math.atan2(wy - session.cy, wx - session.cx) * 180) / Math.PI + 90;
+                  totalDelta = e.evt.shiftKey
+                    ? Math.round(totalDelta / 15) * 15
+                    : Math.round(totalDelta);
+
+                  session.totalDelta = totalDelta;
+                  const rad = (totalDelta * Math.PI) / 180;
+                  const cos = Math.cos(rad);
+                  const sin = Math.sin(rad);
+
+                  for (const it of session.items) {
+                    const node = itemNodeRefs.current.get(it.id);
+                    if (!node) continue;
+                    const dx = it.x - session.cx;
+                    const dy = it.y - session.cy;
+                    const rot = normalizeAngleDeg(it.rotation + totalDelta);
+                    node.position({
+                      x: session.cx + dx * cos - dy * sin,
+                      y: session.cy + dx * sin + dy * cos,
+                    });
+                    node.rotation(rot);
+                    itemLabelNodeRefs.current.get(it.id)?.rotation(-rot);
                   }
-                  const prev = lastGroupRotateAngleRef.current ?? rawAngle;
-                  const delta = rawAngle - prev;
-                  if (delta !== 0) {
-                    rotateSelectionBy(delta, false);
-                    lastGroupRotateAngleRef.current = rawAngle;
+
+                  let touchedBg = false;
+                  for (const p of session.polys) {
+                    const node = polyNodeRefs.current.get(p.id);
+                    if (!node) continue;
+                    if (p.kind === 'rect' || p.kind === 'circle') {
+                      const dx = p.x - session.cx;
+                      const dy = p.y - session.cy;
+                      node.position({
+                        x: session.cx + dx * cos - dy * sin,
+                        y: session.cy + dx * sin + dy * cos,
+                      });
+                      node.rotation(normalizeAngleDeg(p.rotation + totalDelta));
+                    } else {
+                      node.position({
+                        x: session.cx - session.cx * cos + session.cy * sin,
+                        y: session.cy - session.cx * sin - session.cy * cos,
+                      });
+                      node.rotation(totalDelta);
+                    }
+                    if (node.getLayer() === bgLayerRef.current) touchedBg = true;
                   }
-                  e.target.position({
-                    x: multiSelectionPivot.cx,
-                    y: multiSelectionPivot.handleY,
-                  });
+
+                  for (const lbl of session.wsLabels) {
+                    const node = wsLabelNodeRefs.current.get(lbl.id);
+                    if (!node) continue;
+                    const dx = lbl.baseX - session.cx;
+                    const dy = lbl.baseY - session.cy;
+                    node.position({
+                      x: session.cx + dx * cos - dy * sin,
+                      y: session.cy + dx * sin + dy * cos,
+                    });
+                  }
+
+                  // Griff & Verbindungslinie direkt mit dem Winkel mitführen (ohne Parent-Rotation)
+                  const hx = -multiSelectionPivot.handleOffsetY * sin;
+                  const hy = multiSelectionPivot.handleOffsetY * cos;
+                  pivotStemRef.current?.points([0, 0, hx, hy]);
+                  e.target.position({ x: hx, y: hy });
+
+                  if (touchedBg) bgLayerRef.current?.batchDraw();
+                  itemsLayerRef.current?.batchDraw();
+                  fgLayerRef.current?.batchDraw();
                 }}
                 onDragEnd={(e) => {
                   e.cancelBubble = true;
-                  lastGroupRotateAngleRef.current = null;
-                  e.target.position({
-                    x: multiSelectionPivot.cx,
-                    y: multiSelectionPivot.handleY,
-                  });
+                  const session = multiRotateSessionRef.current;
+                  multiRotateSessionRef.current = null;
+
+                  pivotStemRef.current?.points([0, 0, 0, multiSelectionPivot.handleOffsetY]);
+                  e.target.position({ x: 0, y: multiSelectionPivot.handleOffsetY });
+
+                  if (!session) return;
+
+                  // Temporär versteckte Arbeitsplatz-Rahmen wieder einblenden
+                  for (const wsId of session.wsIds) {
+                    wsBorderNodeRefs.current.get(wsId)?.visible(true);
+                  }
+
+                  // Freie Polygone wieder auf Gruppen-Nullpunkt zurücksetzen (rotateSelectionBy dreht ihre Punkte)
+                  for (const p of session.polys) {
+                    if (p.kind === 'polygon') {
+                      const node = polyNodeRefs.current.get(p.id);
+                      if (node) {
+                        node.position({ x: 0, y: 0 });
+                        node.rotation(0);
+                      }
+                    }
+                  }
+
+                  const effectiveDelta = ((session.totalDelta % 360) + 360) % 360;
+                  if (effectiveDelta !== 0) {
+                    rotateSelectionBy(session.totalDelta, true);
+                  } else {
+                    // Falls wieder genau auf Ausgangswinkel: Nodes exakt zurücksetzen
+                    for (const it of session.items) {
+                      const node = itemNodeRefs.current.get(it.id);
+                      if (node) {
+                        node.position({ x: it.x, y: it.y });
+                        node.rotation(it.rotation);
+                        itemLabelNodeRefs.current.get(it.id)?.rotation(-it.rotation);
+                      }
+                    }
+                    for (const p of session.polys) {
+                      if (p.kind === 'rect' || p.kind === 'circle') {
+                        const node = polyNodeRefs.current.get(p.id);
+                        if (node) {
+                          node.position({ x: p.x, y: p.y });
+                          node.rotation(p.rotation);
+                        }
+                      }
+                    }
+                    for (const lbl of session.wsLabels) {
+                      wsLabelNodeRefs.current
+                        .get(lbl.id)
+                        ?.position({ x: lbl.baseX, y: lbl.baseY });
+                    }
+                  }
+
+                  bgLayerRef.current?.batchDraw();
+                  itemsLayerRef.current?.batchDraw();
+                  fgLayerRef.current?.batchDraw();
                 }}
               />
             </Group>
@@ -2672,11 +3135,13 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
             </>
           )}
 
-          {/* Live-Pinselvorschau für Zonen-Pinsel & Radiergummi */}
-          {isZoneTool && cursorMm && !isSpaceDown && !isPanning && (
+          {/* Live-Pinselvorschau für Zonen-Pinsel & Radiergummi (Zero-Render über Konva-Ref) */}
+          {isZoneTool && !isSpaceDown && !isPanning && (
             <Circle
-              x={cursorMm.x}
-              y={cursorMm.y}
+              ref={zoneCursorRef}
+              visible={false}
+              x={0}
+              y={0}
               radius={
                 zoneBrushRadiusCells <= 1
                   ? project.zones.cellSizeMm * 0.6
@@ -2695,12 +3160,14 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
               }
               strokeWidth={2 / scale}
               dash={activeTool === 'zone-erase' ? [6 / scale, 4 / scale] : undefined}
+              perfectDrawEnabled={false}
+              shadowForStrokeEnabled={false}
             />
           )}
         </KonvaLayer>
       </Stage>
 
-      {/* Unten links: Maßstabsbalken & Koordinaten */}
+      {/* Unten links: Maßstabsbalken & Koordinaten (Zero-Render via DOM-Ref) */}
       <div className="absolute bottom-3 left-3 z-10 flex items-center gap-3 bg-white/95 border border-slate-300 rounded-lg px-3 py-1.5 shadow-sm text-[11px] text-slate-600 pointer-events-none">
         <div className="flex flex-col items-center">
           <span className="font-mono font-semibold text-slate-800">{scaleBar.label}</span>
@@ -2709,11 +3176,13 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
             style={{ width: `${scaleBar.widthPx}px` }}
           />
         </div>
-        {cursorMm && (
-          <div className="border-l border-slate-300 pl-3 font-mono text-slate-600">
-            X: {formatLengthMm(cursorMm.x, 'm')} · Y: {formatLengthMm(cursorMm.y, 'm')}
-          </div>
-        )}
+        <div
+          ref={coordContainerRef}
+          style={{ display: 'none' }}
+          className="border-l border-slate-300 pl-3 font-mono text-slate-600"
+        >
+          <span ref={coordTextRef} />
+        </div>
       </div>
     </div>
   );

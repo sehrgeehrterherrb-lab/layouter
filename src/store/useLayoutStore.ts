@@ -366,6 +366,23 @@ function normalizeZones(
   };
 }
 
+/**
+ * Klont ein Projekt für den Undo/Redo-Verlauf ohne den ggf. mehrere MB großen
+ * Base64-String des Grundrissbildes (imageDataUrl) jedes Mal im Speicher zu duplizieren.
+ * JS-Strings sind unveränderlich – die Referenz wird sicher zwischen Snapshots geteilt.
+ */
+function cloneProjectForHistory(project: Project): Project {
+  const imgUrl = project.floorPlan.imageDataUrl;
+  if (!imgUrl) return structuredClone(project);
+  const withoutImg: Project = {
+    ...project,
+    floorPlan: { ...project.floorPlan, imageDataUrl: undefined },
+  };
+  const cloned = structuredClone(withoutImg);
+  cloned.floorPlan.imageDataUrl = imgUrl;
+  return cloned;
+}
+
 export const useLayoutStore = create<LayoutState>((set, get) => {
   const commitProject = (
     updater: (prev: Project) => Project,
@@ -386,7 +403,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         return { project: stamped };
       }
 
-      const nextPast = [...state.past, structuredClone(state.project)].slice(-MAX_HISTORY);
+      const nextPast = [...state.past, cloneProjectForHistory(state.project)].slice(-MAX_HISTORY);
       return {
         project: stamped,
         past: nextPast,
@@ -547,7 +564,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
 
     pushHistorySnapshot: () => {
       set((state) => ({
-        past: [...state.past, structuredClone(state.project)].slice(-MAX_HISTORY),
+        past: [...state.past, cloneProjectForHistory(state.project)].slice(-MAX_HISTORY),
         future: [],
       }));
     },
@@ -561,7 +578,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       set({
         project: previous,
         past: nextPast,
-        future: [structuredClone(project), ...future].slice(0, MAX_HISTORY),
+        future: [cloneProjectForHistory(project), ...future].slice(0, MAX_HISTORY),
         selectedItemIds: [],
         editingGroupId: null,
         activeLayerId: previous.layers.some((l) => l.id === get().activeLayerId)
@@ -578,7 +595,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       scheduleProjectSave(next);
       set({
         project: next,
-        past: [...past, structuredClone(project)].slice(-MAX_HISTORY),
+        past: [...past, cloneProjectForHistory(project)].slice(-MAX_HISTORY),
         future: nextFuture,
         selectedItemIds: [],
         editingGroupId: null,

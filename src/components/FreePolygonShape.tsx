@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useCallback, useRef } from 'react';
 import { Group, Line, Rect, Ellipse, Shape, Circle, Text } from 'react-konva';
+import type Konva from 'konva';
 import type { FreePolygon } from '../types/layout';
 import { getFreePolygonMetrics } from '../utils/geometry';
 import { normalizeAngleDeg } from '../utils/units';
@@ -12,8 +13,9 @@ interface FreePolygonShapeProps {
   showHandles: boolean;
   locked: boolean;
   draggable: boolean;
-  dragOffset?: { dx: number; dy: number };
+  nodeRef?: (node: Konva.Group | null) => void;
   onSelect: (additive: boolean) => void;
+  onDragBegin?: () => void;
   onDragDeltaMove?: (dxMm: number, dyMm: number) => void;
   onMoveEnd: (dxMm: number, dyMm: number) => void;
   onUpdateRectOrCircle: (
@@ -41,8 +43,9 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
   showHandles,
   locked,
   draggable,
-  dragOffset,
+  nodeRef,
   onSelect,
+  onDragBegin,
   onDragDeltaMove,
   onMoveEnd,
   onUpdateRectOrCircle,
@@ -53,16 +56,26 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
   onRemoveVertex,
   getPointerWorldMm,
 }) => {
+  const internalGroupRef = useRef<Konva.Group | null>(null);
+  const labelGroupRef = useRef<Konva.Group | null>(null);
+  const pendingRotRef = useRef<number | null>(null);
+
+  const setGroupRef = useCallback(
+    (node: Konva.Group | null) => {
+      internalGroupRef.current = node;
+      nodeRef?.(node);
+    },
+    [nodeRef],
+  );
+
   const kind = polygon.kind ?? 'polygon';
   const strokeWidth = Math.max(polygon.strokeWidthMm, (selected ? 2.5 : 1.5) / scale);
   const dash = polygon.dashed ? [Math.max(120, 8 / scale), Math.max(80, 5 / scale)] : undefined;
-  const offX = dragOffset?.dx ?? 0;
-  const offY = dragOffset?.dy ?? 0;
 
   // --- Fall 1: Rechteck oder Kreis / Ellipse direkt auf dem Haupt-Canvas ---
   if (kind === 'rect' || kind === 'circle') {
-    const cx = (polygon.x ?? 0) + offX;
-    const cy = (polygon.y ?? 0) + offY;
+    const cx = polygon.x ?? 0;
+    const cy = polygon.y ?? 0;
     const w = Math.max(50, polygon.width ?? 1000);
     const h = Math.max(50, polygon.height ?? 1000);
     const rot = polygon.rotation ?? 0;
@@ -72,6 +85,7 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
 
     return (
       <Group
+        ref={setGroupRef}
         x={cx}
         y={cy}
         rotation={rot}
@@ -88,23 +102,20 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
         onDragStart={(e) => {
           e.cancelBubble = true;
           if (!selected) onSelect(false);
+          onDragBegin?.();
         }}
         onDragMove={(e) => {
           e.cancelBubble = true;
           onDragDeltaMove?.(
-            Math.round(e.target.x() - (polygon.x ?? 0)),
-            Math.round(e.target.y() - (polygon.y ?? 0)),
+            Math.round(e.target.x() - cx),
+            Math.round(e.target.y() - cy),
           );
         }}
         onDragEnd={(e) => {
           e.cancelBubble = true;
-          const dx = Math.round(e.target.x() - (polygon.x ?? 0));
-          const dy = Math.round(e.target.y() - (polygon.y ?? 0));
-          if (dx !== 0 || dy !== 0) {
-            onMoveEnd(dx, dy);
-          } else {
-            onDragDeltaMove?.(0, 0);
-          }
+          const dx = Math.round(e.target.x() - cx);
+          const dy = Math.round(e.target.y() - cy);
+          onMoveEnd(dx, dy);
         }}
       >
         {/* Füllung */}
@@ -117,6 +128,8 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
               radiusY={hh}
               fill={polygon.fill}
               opacity={polygon.fillOpacity}
+              perfectDrawEnabled={false}
+              shadowForStrokeEnabled={false}
             />
           ) : (
             <Rect
@@ -126,6 +139,8 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
               height={h}
               fill={polygon.fill}
               opacity={polygon.fillOpacity}
+              perfectDrawEnabled={false}
+              shadowForStrokeEnabled={false}
             />
           )
         )}
@@ -134,6 +149,8 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
         {polygon.hatched && (
           <Shape
             listening={false}
+            perfectDrawEnabled={false}
+            shadowForStrokeEnabled={false}
             sceneFunc={(ctx) => {
               ctx.save();
               ctx.beginPath();
@@ -171,6 +188,8 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
             strokeWidth={strokeWidth}
             dash={dash}
             hitStrokeWidth={Math.max(strokeWidth, 14 / scale)}
+            perfectDrawEnabled={false}
+            shadowForStrokeEnabled={false}
           />
         ) : (
           <Rect
@@ -182,12 +201,14 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
             strokeWidth={strokeWidth}
             dash={dash}
             hitStrokeWidth={Math.max(strokeWidth, 14 / scale)}
+            perfectDrawEnabled={false}
+            shadowForStrokeEnabled={false}
           />
         )}
 
         {/* Optionale Beschriftung (bleibt lesbar aufrecht) */}
         {polygon.label && polygon.label.trim() && (
-          <Group x={0} y={0} rotation={-rot} listening={false}>
+          <Group ref={labelGroupRef} x={0} y={0} rotation={-rot} listening={false}>
             <Text
               x={-Math.max(polygon.label.length * 9, 100) / (2 * scale)}
               y={-(13 / scale) / 2}
@@ -208,7 +229,7 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
         {/* Griffe (Drehen + Breite/Höhe/Ecke) nur bei Einzelauswahl */}
         {showHandles && !locked && (
           <>
-            {/* Dreh-Griff oben */}
+            {/* Dreh-Griff oben (Zero-Render Live-Drehung) */}
             <Line
               points={[0, -hh, 0, -rotHandleDist]}
               stroke="#2563eb"
@@ -228,7 +249,7 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
               }}
               onDragStart={(e) => {
                 e.cancelBubble = true;
-                onVertexDragStart();
+                pendingRotRef.current = rot;
               }}
               onDragMove={(e) => {
                 e.cancelBubble = true;
@@ -236,12 +257,23 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
                 if (!pt) return;
                 let angle = (Math.atan2(pt.y - cy, pt.x - cx) * 180) / Math.PI + 90;
                 angle = e.evt.shiftKey ? Math.round(angle / 15) * 15 : Math.round(angle);
-                onUpdateRectOrCircle({ rotation: normalizeAngleDeg(angle) }, false);
+                const norm = normalizeAngleDeg(angle);
+                pendingRotRef.current = norm;
+                if (internalGroupRef.current) {
+                  internalGroupRef.current.rotation(norm);
+                  labelGroupRef.current?.rotation(-norm);
+                  internalGroupRef.current.getLayer()?.batchDraw();
+                }
                 e.target.position({ x: 0, y: -rotHandleDist });
               }}
               onDragEnd={(e) => {
                 e.cancelBubble = true;
                 e.target.position({ x: 0, y: -rotHandleDist });
+                const finalRot = pendingRotRef.current;
+                pendingRotRef.current = null;
+                if (finalRot !== null && finalRot !== rot) {
+                  onUpdateRectOrCircle({ rotation: finalRot }, true);
+                }
               }}
             />
 
@@ -377,7 +409,7 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
   }
 
   return (
-    <Group opacity={layerOpacity} x={offX} y={offY}>
+    <Group ref={setGroupRef} opacity={layerOpacity} x={0} y={0}>
       {/* Verschiebbare Hauptform */}
       <Group
         draggable={draggable && !locked}
@@ -392,6 +424,7 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
         onDragStart={(e) => {
           e.cancelBubble = true;
           if (!selected) onSelect(false);
+          onDragBegin?.();
         }}
         onDragMove={(e) => {
           e.cancelBubble = true;
@@ -402,11 +435,7 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
           const dx = Math.round(e.target.x());
           const dy = Math.round(e.target.y());
           e.target.position({ x: 0, y: 0 });
-          if (dx !== 0 || dy !== 0) {
-            onMoveEnd(dx, dy);
-          } else {
-            onDragDeltaMove?.(0, 0);
-          }
+          onMoveEnd(dx, dy);
         }}
       >
         {/* Füllung */}
@@ -420,12 +449,16 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
           lineJoin="round"
           lineCap="round"
           hitStrokeWidth={Math.max(strokeWidth, 14 / scale)}
+          perfectDrawEnabled={false}
+          shadowForStrokeEnabled={false}
         />
 
         {/* Diagonale Schraffur */}
         {polygon.closed && polygon.hatched && vertexCount >= 3 && (
           <Shape
             listening={false}
+            perfectDrawEnabled={false}
+            shadowForStrokeEnabled={false}
             sceneFunc={(ctx) => {
               ctx.save();
               ctx.beginPath();
@@ -466,6 +499,8 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
           lineJoin="round"
           lineCap="round"
           hitStrokeWidth={Math.max(strokeWidth, 14 / scale)}
+          perfectDrawEnabled={false}
+          shadowForStrokeEnabled={false}
         />
 
         {/* Optionale Beschriftung */}
