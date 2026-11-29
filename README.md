@@ -28,6 +28,14 @@ npm run build            # Web-Build (dist/)
 npm run build:singlefile # Eigenständige Einzel-HTML-Datei (dist/index.html)
 ```
 
+### Windows Desktop-App (`.exe` via Tauri v2)
+- Der Ordner `src-tauri/` verpackt die Web-App als schlanke Windows-App (~8 MB, nutzt das eingebaute Edge WebView2 – kein Admin erforderlich).
+- Der GitHub-Actions-Workflow [desktop-build.yml](.github/workflows/desktop-build.yml) baut vollautomatisch auf `windows-latest`:
+  - **`Betriebs-Layout-Planer-portable.exe`** (direkt per Doppelklick startbar, ohne Installation)
+  - **`Betriebs-Layout-Planer-setup.exe`** (deutscher User-Installer ohne Admin-Rechte)
+  - **`Betriebs-Layout-Planer-offline.html`** (eigenständige Einzel-HTML-Datei)
+- Auslöser: jederzeit per **„Run workflow“** im GitHub-Tab *Actions* oder automatisch bei jedem Versions-Tag (`v*`, erstellt direkt ein GitHub Release).
+
 ## Dokumentation für Entwickler & KI-Assistenten
 - **[ARCHITECTURE.md](ARCHITECTURE.md):** Technischer Aufbau, Konva-Layer-Modell, Zero-Render-Muster und Anleitung zum Einbinden eigener Toolboxes (`PanelRegistry`).
 - **[AGENTS.md](AGENTS.md):** Kompakter Einstieg & Architektur-Regeln speziell für KI-Coding-Agents.

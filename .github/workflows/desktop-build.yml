@@ -1,0 +1,76 @@
+name: Build Windows Desktop App (Tauri)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust build cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build Tauri Windows executable & NSIS user installer
+        run: npx --yes @tauri-apps/cli@^2 build
+
+      - name: Build offline single-file HTML
+        run: npm run build:singlefile
+
+      - name: Collect release assets
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+
+          $portable = Get-Item "src-tauri/target/release/betriebs-layout-planer.exe"
+          Copy-Item $portable.FullName "release-assets/Betriebs-Layout-Planer-portable.exe"
+
+          $installer = Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" | Select-Object -First 1
+          if ($installer) {
+            Copy-Item $installer.FullName "release-assets/Betriebs-Layout-Planer-setup.exe"
+          }
+
+          Copy-Item "dist/index.html" "release-assets/Betriebs-Layout-Planer-offline.html"
+          Get-ChildItem release-assets | Format-Table Name, Length -AutoSize
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Betriebs-Layout-Planer-Windows
+          path: release-assets/
+          retention-days: 30
+
+      - name: Publish GitHub Release on version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-assets/Betriebs-Layout-Planer-portable.exe
+            release-assets/Betriebs-Layout-Planer-setup.exe
+            release-assets/Betriebs-Layout-Planer-offline.html

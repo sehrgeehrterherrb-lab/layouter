@@ -152,4 +152,5 @@ npm run build            # TypeScript-Prüfung (tsc -b) + Produktions-Web-Build 
 npm run build:singlefile # Eigenständige Offline-Einzeldatei (dist/index.html)
 ```
 
-Der GitHub-Pages-Workflow (`.github/workflows/deploy.yml`) führt bei jedem Push auf `main` automatisch `npm ci` → `npm test` → `npm run build` aus.
+Der GitHub-Pages-Workflow (`.github/workflows/deploy.yml`) führt bei jedem Push auf `main` automatisch `npm ci` → `npm test` → `npm run build` aus.  
+Zusätzlich baut der Desktop-Workflow (`.github/workflows/desktop-build.yml`) über **Tauri v2** (`src-tauri/`) auf Knopfdruck oder bei `v*`-Tags automatisch eine portable Windows-`.exe`, einen deutschen User-Installer (`currentUser`, ohne Admin-Rechte) und die Offline-Einzeldatei (`dist/index.html`).
