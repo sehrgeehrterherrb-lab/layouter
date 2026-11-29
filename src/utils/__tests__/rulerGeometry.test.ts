@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { EquipmentTemplate, FreePolygon, PlacedItem } from '../../types/layout';
-import { buildRulerScene, computeAutoRuler } from '../rulerGeometry';
+import {
+  buildRulerScene,
+  computeAutoRuler,
+  type FloorPlanEdgeMap,
+} from '../rulerGeometry';
 
 const boxTemplate: EquipmentTemplate = {
   id: 'tpl-box',
@@ -87,5 +91,59 @@ describe('rulerGeometry (PowerToys Auto-Abstand)', () => {
 
     const distances = res.lines.map((l) => l.distanceMm).sort((a, b) => a - b);
     expect(distances).toEqual([800, 1000, 1500]);
+  });
+
+  it('kombiniert im Hybrid-Modus gescannte Grundriss-Wände mit Vektor-Objekten', () => {
+    // Synthetische Grundriss-Kantenkarte: 400×200 px, 10 mm/px (= 4000×2000 mm), weißer Grund (255)
+    // Linke dicke Wand bei x = 20..24 px (= 200..240 mm) -> Innenkante bei 240 mm (von rechts kommend: 240 mm)
+    const width = 400;
+    const height = 200;
+    const luma = new Uint8Array(width * height).fill(255);
+    for (let y = 0; y < height; y++) {
+      for (let x = 20; x <= 24; x++) {
+        luma[y * width + x] = 20; // schwarze 5-px-Wand
+      }
+      // Dünne 1-px-Hilfslinie bei x = 100 px (= 1000 mm)
+      luma[y * width + 100] = 60;
+    }
+    const edgeMap: FloorPlanEdgeMap = {
+      width,
+      height,
+      offsetX: 0,
+      offsetY: 0,
+      mmPerPx: 10,
+      luma,
+    };
+
+    // Platziertes Regal rechts: X = 2000..3000, Y = 500..1500
+    const items: PlacedItem[] = [
+      { id: 'shelf', templateId: boxTemplate.id, layerId: 'l', x: 2500, y: 1000, rotation: 0 },
+    ];
+    const scene = buildRulerScene(items, [], resolve, false);
+
+    // 1) Modus 'off' (Nur Objekte): ignoriert den Grundriss komplett -> nur rechts zum Regal gebunden
+    const offRes = computeAutoRuler(scene, 1500, 1000, { edgeMap, mode: 'off' });
+    const offH = offRes.lines.find((l) => l.orientation === 'h')!;
+    expect(offH.bothBounded).toBe(false);
+    expect(offH.distanceMm).toBe(500);
+
+    // 2) Modus 'normal' (+ Grundriss): erkennt auch die scharfe 1-px-Linie bei x = 1000 mm -> Breite 1000..2000 = 1000 mm
+    const normRes = computeAutoRuler(scene, 1500, 1000, { edgeMap, mode: 'normal' });
+    const normH = normRes.lines.find((l) => l.orientation === 'h')!;
+    expect(normH.bothBounded).toBe(true);
+    expect(normH.distanceMm).toBe(1000);
+
+    // 3) Modus 'strong' (+ Dicke Wände): ignoriert die 1-px-Linie und misst bis zur dicken Wand bei x = 240 mm -> 2000 - 240 = 1760 mm
+    const strongRes = computeAutoRuler(scene, 1500, 1000, { edgeMap, mode: 'strong' });
+    const strongH = strongRes.lines.find((l) => l.orientation === 'h')!;
+    expect(strongH.bothBounded).toBe(true);
+    expect(strongH.distanceMm).toBe(1760);
+
+    // 4) Objekt-Abstands-Modus über dem Regal (X = 2000..3000) misst in 'strong' direkt zur gescannten Wand bei x = 240 mm!
+    const objRes = computeAutoRuler(scene, 2500, 1000, { edgeMap, mode: 'strong' });
+    expect(objRes.mode).toBe('object');
+    const leftGap = objRes.lines.find((l) => l.orientation === 'h' && l.x2 === 2000);
+    expect(leftGap).toBeDefined();
+    expect(leftGap!.distanceMm).toBe(1760);
   });
 });

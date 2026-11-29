@@ -60,6 +60,174 @@ export interface RulerAutoResult {
   lines: RulerGapLine[];
 }
 
+export type RulerFloorPlanMode = 'off' | 'normal' | 'strong';
+
+/**
+ * Graustufen-Kantenkarte des importierten Grundriss-Bildes (PNG/JPG/PDF/SVG)
+ * für echtes PowerToys-Pixel-Raycasting gegen gezeichnete Wände ohne Nachzeichnen.
+ */
+export interface FloorPlanEdgeMap {
+  width: number;
+  height: number;
+  offsetX: number;
+  offsetY: number;
+  /** Reale Millimeter pro Pixel dieser Kantenkarte */
+  mmPerPx: number;
+  /** Graustufenwerte 0 (schwarz) .. 255 (weiß), bei Transparenz auf Weiß geblendet */
+  luma: Uint8Array;
+}
+
+export interface RulerFloorPlanOptions {
+  edgeMap: FloorPlanEdgeMap | null;
+  mode: RulerFloorPlanMode;
+}
+
+const MAX_EDGE_MAP_DIM = 2048;
+
+/**
+ * Erzeugt einmalig eine kompakte 1-Byte-Graustufenkarte aus einem geladenen Grundrissbild.
+ * Transparente PNG/SVG-Bereiche werden vorher auf Weiß geblendet, damit leerer Raum nicht schwarz erscheint.
+ */
+export function buildFloorPlanEdgeMap(
+  img: HTMLImageElement,
+  offsetX: number,
+  offsetY: number,
+  pxPerMm: number,
+  maxDim = MAX_EDGE_MAP_DIM,
+): FloorPlanEdgeMap | null {
+  if (!pxPerMm || pxPerMm <= 0) return null;
+  const natW = img.naturalWidth || img.width;
+  const natH = img.naturalHeight || img.height;
+  if (natW <= 0 || natH <= 0) return null;
+
+  const scaleFactor = Math.min(1, maxDim / Math.max(natW, natH));
+  const width = Math.max(1, Math.round(natW * scaleFactor));
+  const height = Math.max(1, Math.round(natH * scaleFactor));
+  const mmPerPx = 1 / (pxPerMm * scaleFactor);
+
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const data = ctx.getImageData(0, 0, width, height).data;
+    const luma = new Uint8Array(width * height);
+    for (let i = 0, p = 0; p < luma.length; i += 4, p++) {
+      luma[p] = (77 * data[i] + 150 * data[i + 1] + 29 * data[i + 2]) >> 8;
+    }
+
+    return { width, height, offsetX, offsetY, mmPerPx, luma };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Schießt einen einzelnen Pixel-Strahl entlang (dxStep, dyStep) durch die Grundriss-Kantenkarte.
+ * Gibt die getroffene Welt-Koordinate (X bei horizontal, Y bei vertikal) in mm zurück oder null.
+ */
+export function castFloorPlanPixelRay(
+  edgeMap: FloorPlanEdgeMap,
+  startXMm: number,
+  startYMm: number,
+  dxStep: -1 | 0 | 1,
+  dyStep: -1 | 0 | 1,
+  mode: Exclude<RulerFloorPlanMode, 'off'>,
+): number | null {
+  const { width, height, offsetX, offsetY, mmPerPx, luma } = edgeMap;
+  const sx = Math.round((startXMm - offsetX) / mmPerPx);
+  const sy = Math.round((startYMm - offsetY) / mmPerPx);
+  if (sx < 0 || sx >= width || sy < 0 || sy >= height) return null;
+
+  // Lokale Hintergrund-Helligkeit um den Startpunkt (3×3-Mittelwert)
+  let sum = 0;
+  let cnt = 0;
+  for (let oy = -1; oy <= 1; oy++) {
+    const ny = sy + oy;
+    if (ny < 0 || ny >= height) continue;
+    for (let ox = -1; ox <= 1; ox++) {
+      const nx = sx + ox;
+      if (nx < 0 || nx >= width) continue;
+      sum += luma[ny * width + nx];
+      cnt++;
+    }
+  }
+  const startLuma = cnt > 0 ? sum / cnt : 255;
+  // Liegt der Startpunkt selbst auf einer dunklen Linie, keinen 0-mm-Fehltreffer melden
+  if (startLuma < 125) return null;
+
+  const isStrong = mode === 'strong';
+  const maxLuma = isStrong ? 130 : 185;
+  const minContrast = isStrong ? 65 : 35;
+  const minRun = isStrong ? 3 : 2;
+  const perpDx = dyStep !== 0 ? 1 : 0;
+  const perpDy = dxStep !== 0 ? 1 : 0;
+
+  const isWallPx = (x: number, y: number): boolean => {
+    if (x < 0 || x >= width || y < 0 || y >= height) return false;
+    const v = luma[y * width + x];
+    return v < maxLuma && startLuma - v >= minContrast;
+  };
+
+  let x = sx + dxStep;
+  let y = sy + dyStep;
+  let run = 0;
+  let runStartX = x;
+  let runStartY = y;
+
+  while (x >= 0 && x < width && y >= 0 && y < height) {
+    const v = luma[y * width + x];
+    if (v < maxLuma && startLuma - v >= minContrast) {
+      if (run === 0) {
+        runStartX = x;
+        runStartY = y;
+      }
+      run++;
+
+      // Modus 'normal': 2 zusammenhängende dunkle Pixel ODER scharfe 1px-CAD-Linie mit Quer-Nachbar
+      if (!isStrong) {
+        if (run >= minRun) {
+          return dxStep !== 0
+            ? offsetX + runStartX * mmPerPx
+            : offsetY + runStartY * mmPerPx;
+        }
+        if (v < 95) {
+          const hasPerpNeighbor =
+            isWallPx(x - perpDx, y - perpDy) || isWallPx(x + perpDx, y + perpDy);
+          if (hasPerpNeighbor) {
+            return dxStep !== 0 ? offsetX + x * mmPerPx : offsetY + y * mmPerPx;
+          }
+        }
+      } else if (run >= minRun) {
+        // Modus 'strong': dicke Linie (>= 3 px) UND senkrechte Kontinuität (>= 3 von 5 Quer-Pixeln dunkel)
+        let perpHits = 0;
+        for (let k = -2; k <= 2; k++) {
+          if (isWallPx(runStartX + perpDx * k, runStartY + perpDy * k)) {
+            perpHits++;
+          }
+        }
+        if (perpHits >= 3) {
+          return dxStep !== 0
+            ? offsetX + runStartX * mmPerPx
+            : offsetY + runStartY * mmPerPx;
+        }
+      }
+    } else {
+      run = 0;
+    }
+    x += dxStep;
+    y += dyStep;
+  }
+
+  return null;
+}
+
 const CIRCLE_STEPS = 24;
 
 function makeSegment(ownerId: string, x1: number, y1: number, x2: number, y2: number): RulerSegment {
@@ -376,8 +544,19 @@ function clipSegmentToXBand(
  * Berechnet für die aktuelle Mausposition (px, py) die PowerToys-Abstandslinien:
  * - Über einem Objekt: 4 kürzeste Abstände zu Nachbarelementen/Wänden (L/R/O/U).
  * - Im freien Raum (Gang/Raum): 4-Wege-Raycasting für lichte Breite (↔) und lichte Höhe (↕).
+ * Optional kombiniert als Hybrid-Engine mit Pixel-Kantenerkennung auf dem Grundrissbild.
  */
-export function computeAutoRuler(scene: RulerScene, px: number, py: number): RulerAutoResult {
+export function computeAutoRuler(
+  scene: RulerScene,
+  px: number,
+  py: number,
+  floorPlan?: RulerFloorPlanOptions,
+): RulerAutoResult {
+  const fpMap =
+    floorPlan && floorPlan.mode !== 'off' && floorPlan.edgeMap ? floorPlan.edgeMap : null;
+  const fpMode: Exclude<RulerFloorPlanMode, 'off'> =
+    floorPlan && floorPlan.mode !== 'off' ? floorPlan.mode : 'normal';
+
   const hovered = findHoveredItem(scene, px, py);
 
   // --- Modus A: Objekt-Abstand zu Nachbarelementen in alle 4 Richtungen ---
@@ -445,6 +624,52 @@ export function computeAutoRuler(scene: RulerScene, px: number, py: number): Rul
             bestBottomDist = dist;
             const x = Math.abs(cy1 - cy2) < 1 ? (cx1 + cx2) / 2 : cy1 < cy2 ? cx1 : cx2;
             bestBottomHit = { x, y: segMinY };
+          }
+        }
+      }
+    }
+
+    // Hybrid: Zusätzlich je 5 Strahlen pro Objekt-Außenkante gegen die Grundriss-Kantenkarte
+    if (fpMap) {
+      const sampleFractions = [0.15, 0.325, 0.5, 0.675, 0.85];
+      const stepOut = Math.max(4, fpMap.mmPerPx * 2);
+      const objW = hovered.maxX - hovered.minX;
+      const objH = hovered.maxY - hovered.minY;
+
+      for (const f of sampleFractions) {
+        const sy = hovered.minY + objH * f;
+        const hitL = castFloorPlanPixelRay(fpMap, hovered.minX - stepOut, sy, -1, 0, fpMode);
+        if (hitL !== null) {
+          const dist = hovered.minX - hitL;
+          if (dist >= eps && dist < bestLeftDist) {
+            bestLeftDist = dist;
+            bestLeftHit = { x: hitL, y: sy };
+          }
+        }
+        const hitR = castFloorPlanPixelRay(fpMap, hovered.maxX + stepOut, sy, 1, 0, fpMode);
+        if (hitR !== null) {
+          const dist = hitR - hovered.maxX;
+          if (dist >= eps && dist < bestRightDist) {
+            bestRightDist = dist;
+            bestRightHit = { x: hitR, y: sy };
+          }
+        }
+
+        const sx = hovered.minX + objW * f;
+        const hitT = castFloorPlanPixelRay(fpMap, sx, hovered.minY - stepOut, 0, -1, fpMode);
+        if (hitT !== null) {
+          const dist = hovered.minY - hitT;
+          if (dist >= eps && dist < bestTopDist) {
+            bestTopDist = dist;
+            bestTopHit = { x: sx, y: hitT };
+          }
+        }
+        const hitB = castFloorPlanPixelRay(fpMap, sx, hovered.maxY + stepOut, 0, 1, fpMode);
+        if (hitB !== null) {
+          const dist = hitB - hovered.maxY;
+          if (dist >= eps && dist < bestBottomDist) {
+            bestBottomDist = dist;
+            bestBottomHit = { x: sx, y: hitB };
           }
         }
       }
@@ -556,6 +781,18 @@ export function computeAutoRuler(scene: RulerScene, px: number, py: number): Rul
         }
       }
     }
+  }
+
+  // Hybrid: Pixel-Strahlen auf dem Grundrissbild mit den Vektor-Treffern zusammenführen (näherer gewinnt!)
+  if (fpMap) {
+    const fpL = castFloorPlanPixelRay(fpMap, px, py, -1, 0, fpMode);
+    if (fpL !== null && fpL < px - eps && fpL > leftX) leftX = fpL;
+    const fpR = castFloorPlanPixelRay(fpMap, px, py, 1, 0, fpMode);
+    if (fpR !== null && fpR > px + eps && fpR < rightX) rightX = fpR;
+    const fpT = castFloorPlanPixelRay(fpMap, px, py, 0, -1, fpMode);
+    if (fpT !== null && fpT < py - eps && fpT > topY) topY = fpT;
+    const fpB = castFloorPlanPixelRay(fpMap, px, py, 0, 1, fpMode);
+    if (fpB !== null && fpB > py + eps && fpB < bottomY) bottomY = fpB;
   }
 
   const lines: RulerGapLine[] = [];

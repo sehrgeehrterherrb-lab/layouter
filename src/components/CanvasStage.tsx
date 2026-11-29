@@ -36,9 +36,11 @@ import {
   renderRasterZoneToOffscreenCanvas,
 } from '../utils/zoneCanvas';
 import {
+  buildFloorPlanEdgeMap,
   buildRulerScene,
   computeAutoRuler,
   type RulerAutoResult,
+  type RulerFloorPlanMode,
 } from '../utils/rulerGeometry';
 import { DimensionLineShape } from './DimensionLineShape';
 import { AnnotationShape } from './AnnotationShape';
@@ -186,6 +188,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
 
   const [snapGuides, setSnapGuides] = useState<SnapGuide[]>([]);
   const [floorPlanImg, setFloorPlanImg] = useState<HTMLImageElement | null>(null);
+  const [rulerFloorPlanMode, setRulerFloorPlanMode] = useState<RulerFloorPlanMode>('normal');
 
   const project = useLayoutStore((s) => s.project);
   const selectedItemIds = useLayoutStore((s) => s.selectedItemIds);
@@ -367,6 +370,28 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     if (!isRulerTool) return null;
     return buildRulerScene(visibleItems, visiblePolygons, resolveTemplate, showClearance);
   }, [isRulerTool, resolveTemplate, showClearance, visibleItems, visiblePolygons]);
+
+  // Einmalige Graustufen-Kantenkarte des geladenen Grundrisses (nur im Lineal-Modus aktiv)
+  const floorPlanEdgeMap = useMemo(() => {
+    if (!isRulerTool || rulerFloorPlanMode === 'off') return null;
+    const fpData = project.floorPlan;
+    if (!floorPlanImg || !fpData.pxPerMm) return null;
+    if (!isLayerEffectivelyVisible(ROOT_FLOORPLAN_LAYER_ID, project.layers)) return null;
+    return buildFloorPlanEdgeMap(
+      floorPlanImg,
+      fpData.offsetX,
+      fpData.offsetY,
+      fpData.pxPerMm,
+    );
+  }, [
+    floorPlanImg,
+    isRulerTool,
+    project.floorPlan.offsetX,
+    project.floorPlan.offsetY,
+    project.floorPlan.pxPerMm,
+    project.layers,
+    rulerFloorPlanMode,
+  ]);
 
   // Punkt-Snapping für Maßlinien (Ecken & Kantenmittelpunkte aller sichtbaren Objekte + Shift-Ortho + Raster)
   const snapPointForDimension = useCallback(
@@ -908,7 +933,10 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
             m.snappedEnd = snapped.snappedToObj;
             rulerAutoRef.current = null;
           } else if (rulerScene) {
-            rulerAutoRef.current = computeAutoRuler(rulerScene, xMm, yMm);
+            rulerAutoRef.current = computeAutoRuler(rulerScene, xMm, yMm, {
+              edgeMap: floorPlanEdgeMap,
+              mode: rulerFloorPlanMode,
+            });
           }
           rulerShapeRef.current?.getLayer()?.batchDraw();
           return;
@@ -1708,10 +1736,43 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       onDrop={handleDrop}
       className={`flex-1 relative bg-slate-50 rounded-lg border-2 border-slate-400/80 shadow-inner overflow-hidden ${cursorClass}`}
     >
-      {/* PowerToys-Lineal Banner */}
+      {/* PowerToys-Lineal Banner inkl. Engine-Umschalter (Objekte vs. Hybrid + Grundriss) */}
       {isRulerTool && (
-        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 bg-rose-600 text-white px-4 py-1.5 rounded-full shadow-lg text-xs font-medium pointer-events-none">
-          Lineal (M): Maus bewegen = Auto-Abstände · Ziehen = Punkt-zu-Punkt messen (Shift = 90°/45°) · Rechtsklick = Messung löschen · Esc = Beenden
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2.5 bg-rose-600/95 text-white pl-3.5 pr-2 py-1.5 rounded-full shadow-lg text-xs font-medium">
+          <span className="pointer-events-none whitespace-nowrap">
+            Lineal (M): Drüberfahren = Auto-Abstand · Ziehen = Punkt-zu-Punkt
+          </span>
+          {fpVisible && floorPlanImg && fp.pxPerMm ? (
+            <div
+              className="flex items-center bg-rose-800/80 rounded-full p-0.5 gap-0.5 border border-white/20"
+              title="Wählen, ob das Lineal zusätzlich gezeichnete Wände im importierten Grundriss-Bild erkennt"
+            >
+              {(
+                [
+                  { id: 'off', label: 'Nur Objekte' },
+                  { id: 'normal', label: '+ Grundriss' },
+                  { id: 'strong', label: '+ Dicke Wände' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setRulerFloorPlanMode(opt.id);
+                    rulerAutoRef.current = null;
+                    rulerShapeRef.current?.getLayer()?.batchDraw();
+                  }}
+                  className={`px-2 py-0.5 rounded-full text-[11px] font-semibold transition cursor-pointer ${
+                    rulerFloorPlanMode === opt.id
+                      ? 'bg-white text-rose-700 shadow-2xs'
+                      : 'text-rose-100 hover:bg-rose-700/80'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
         </div>
       )}
 
