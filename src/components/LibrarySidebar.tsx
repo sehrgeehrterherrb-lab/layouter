@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { EquipmentTemplate } from '../types/layout';
 import { useLayoutStore } from '../store/useLayoutStore';
+import { showToast } from '../store/useToastStore';
 import { getPartsBounds, getPolygonTransformedPoints } from '../utils/geometry';
 import { formatSmartMm } from '../utils/units';
 import { downloadJsonFile, readJsonFile } from '../utils/storage';
@@ -155,6 +156,11 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
       version: '2.1.0',
       templates: localItems,
     });
+    showToast(
+      `Bibliothek exportiert (${localItems.length} Vorlagen)`,
+      'success',
+      'eigene-betriebsmittel.layouter-bib',
+    );
   };
 
   const handleImportLibrary = async (e: React.ChangeEvent<HTMLInputElement>) => {

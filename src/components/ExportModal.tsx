@@ -10,6 +10,7 @@ import {
   Printer,
 } from 'lucide-react';
 import { useLayoutStore } from '../store/useLayoutStore';
+import { showToast } from '../store/useToastStore';
 import {
   exportBillOfMaterialsCsv,
   exportPlanToPdf,
@@ -184,6 +185,9 @@ export const ExportModal: React.FC = () => {
     persistMetaFields();
     try {
       await exportPlanToPdf(project, resolveTemplate, currentOptions);
+      showToast('PDF-Stellplan erfolgreich erstellt', 'success', `${project.meta.name || 'Stellplan'}.pdf`);
+    } catch {
+      showToast('PDF-Export fehlgeschlagen', 'error');
     } finally {
       setBusy(null);
     }
@@ -194,6 +198,9 @@ export const ExportModal: React.FC = () => {
     persistMetaFields();
     try {
       await exportPlanToPng(project, resolveTemplate, currentOptions);
+      showToast('PNG-Bild erfolgreich gespeichert', 'success', `${project.meta.name || 'Stellplan'}.png`);
+    } catch {
+      showToast('PNG-Export fehlgeschlagen', 'error');
     } finally {
       setBusy(null);
     }
@@ -202,6 +209,7 @@ export const ExportModal: React.FC = () => {
   const handleExportCsv = () => {
     persistMetaFields();
     exportBillOfMaterialsCsv(project, resolveTemplate, currentOptions);
+    showToast('Stückliste (CSV) erfolgreich gespeichert', 'success', `${project.meta.name || 'Stellplan'}-stueckliste.csv`);
   };
 
   return (

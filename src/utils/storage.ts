@@ -73,6 +73,129 @@ export async function loadLocalLibraryFromDb(): Promise<EquipmentTemplate[] | nu
 }
 
 /**
+ * Minimale Typisierung für die Browser File System Access API (Chrome/Edge/WebView2),
+ * damit „Speichern“ (Strg+S) eine bestehende `.layouter`-Datei direkt überschreiben kann.
+ */
+interface FileSystemWritableFileStreamLike {
+  write(data: Blob | string): Promise<void>;
+  close(): Promise<void>;
+}
+
+interface FileSystemFileHandleLike {
+  name: string;
+  getFile(): Promise<File>;
+  createWritable(): Promise<FileSystemWritableFileStreamLike>;
+}
+
+interface FilePickerWindow extends Window {
+  showOpenFilePicker?: (options?: {
+    multiple?: boolean;
+    types?: { description?: string; accept: Record<string, string[]> }[];
+  }) => Promise<FileSystemFileHandleLike[]>;
+  showSaveFilePicker?: (options?: {
+    suggestedName?: string;
+    types?: { description?: string; accept: Record<string, string[]> }[];
+  }) => Promise<FileSystemFileHandleLike>;
+}
+
+let currentProjectFileHandle: FileSystemFileHandleLike | null = null;
+
+export function hasFileSystemAccessApi(): boolean {
+  const w = window as FilePickerWindow;
+  return typeof w.showSaveFilePicker === 'function' && typeof w.showOpenFilePicker === 'function';
+}
+
+export function getCurrentProjectFileName(): string | null {
+  return currentProjectFileHandle?.name ?? null;
+}
+
+export function clearCurrentProjectFileHandle(): void {
+  currentProjectFileHandle = null;
+}
+
+/**
+ * Öffnet eine `.layouter`-Projektdatei über die File System Access API (falls unterstützt)
+ * und merkt sich das Handle, damit „Speichern“ danach direkt überschreiben kann.
+ * Gibt `null` zurück, wenn der Nutzer abgebrochen hat, oder `'unsupported'` für `<input>`-Fallback.
+ */
+export async function openProjectFileNative(): Promise<
+  { status: 'ok'; file: File; filename: string } | { status: 'cancelled' } | { status: 'unsupported' }
+> {
+  const w = window as FilePickerWindow;
+  if (typeof w.showOpenFilePicker !== 'function') {
+    return { status: 'unsupported' };
+  }
+  try {
+    const [handle] = await w.showOpenFilePicker({
+      multiple: false,
+      types: [
+        {
+          description: 'Stellplan-Projekt (.layouter)',
+          accept: { 'application/octet-stream': ['.layouter'] },
+        },
+      ],
+    });
+    if (!handle) return { status: 'cancelled' };
+    const file = await handle.getFile();
+    currentProjectFileHandle = handle;
+    return { status: 'ok', file, filename: handle.name };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      return { status: 'cancelled' };
+    }
+    return { status: 'unsupported' };
+  }
+}
+
+/**
+ * Speichert das Projekt entweder direkt in das aktuelle File-Handle (`saveAs = false`)
+ * oder über „Speichern unter…“ (`saveAs = true`).
+ * Fällt in Browsern ohne File System Access API sauber auf den klassischen Download zurück.
+ */
+export async function saveProjectFileNative(
+  suggestedFilename: string,
+  payload: unknown,
+  saveAs = false,
+): Promise<{ status: 'saved'; filename: string; overwritten: boolean } | { status: 'cancelled' }> {
+  const json = JSON.stringify(payload, null, 2);
+  const w = window as FilePickerWindow;
+
+  if (typeof w.showSaveFilePicker === 'function') {
+    try {
+      let handle = saveAs ? null : currentProjectFileHandle;
+      let overwritten = Boolean(handle);
+
+      if (!handle) {
+        handle = await w.showSaveFilePicker({
+          suggestedName: suggestedFilename,
+          types: [
+            {
+              description: 'Stellplan-Projekt (.layouter)',
+              accept: { 'application/octet-stream': ['.layouter'] },
+            },
+          ],
+        });
+        overwritten = false;
+      }
+
+      const writable = await handle.createWritable();
+      await writable.write(new Blob([json], { type: 'application/octet-stream' }));
+      await writable.close();
+      currentProjectFileHandle = handle;
+      return { status: 'saved', filename: handle.name, overwritten };
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return { status: 'cancelled' };
+      }
+      // Falls Schreibrechte verloren gingen oder API blockiert: auf Download zurückfallen
+    }
+  }
+
+  downloadJsonFile(suggestedFilename, payload);
+  return { status: 'saved', filename: suggestedFilename, overwritten: false };
+}
+
+/**
  * Lädt eine JSON-basierte Datei (.layouter / .layouter-bib) als Download im Browser herunter.
  * `application/octet-stream` verhindert, dass Browser automatisch `.json` anhängen.
  */

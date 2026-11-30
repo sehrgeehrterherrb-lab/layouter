@@ -236,6 +236,8 @@ export function computeExportLegendData(
     if (!inRect(it.x, it.y, 400)) continue;
     const tpl = resolveTemplate(it.templateId);
     if (!tpl) continue;
+    // Bauelemente (Wände, Türen, Fenster, Säulen, Tore) gehören nicht in die Betriebsmittel-Stückliste
+    if (tpl.category === 'Bauelemente') continue;
     totalItems += 1;
 
     const existing = eqMap.get(tpl.id);
@@ -1074,7 +1076,15 @@ export function renderPlanViewportToCanvas(
         : ann.align === 'right'
           ? wPx / 2 - padX
           : 0;
-    let textY = -hPx / 2 + padY;
+    const vAlign = ann.verticalAlign ?? 'middle';
+    const totalTextH = Math.max(lineH, wrappedLines.length * lineH);
+    const innerH = Math.max(lineH, hPx - padY * 2);
+    let textY =
+      vAlign === 'top'
+        ? -hPx / 2 + padY
+        : vAlign === 'bottom'
+          ? hPx / 2 - padY - totalTextH
+          : -hPx / 2 + padY + (innerH - totalTextH) / 2;
 
     for (const line of wrappedLines) {
       if (!ann.backgroundColor) {

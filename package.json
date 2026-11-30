@@ -17,6 +17,7 @@
     "konva": "^9.3.20",
     "lucide-react": "^0.475.0",
     "pdfjs-dist": "^6.5.438",
+    "polygon-clipping": "^0.15.7",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-konva": "^19.0.3",

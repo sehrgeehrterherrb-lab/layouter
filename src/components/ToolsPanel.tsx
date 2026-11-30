@@ -11,6 +11,7 @@ import { useLayoutStore } from '../store/useLayoutStore';
 import { isLayerEffectivelyVisible } from '../utils/layerTree';
 import { formatSmartMm } from '../utils/units';
 import { PanelBox } from './PanelBox';
+import { ColorPickerPopover } from './ColorPickerPopover';
 
 export const DIMENSION_COLOR_SWATCHES = [
   { color: '#0369a1', label: 'Blau' },
@@ -105,12 +106,11 @@ export const ToolsPanel: React.FC<ToolsPanelProps> = ({ onQuickAddAnnotation }) 
                   />
                 );
               })}
-              <input
-                type="color"
+              <ColorPickerPopover
                 value={dimensionColor}
-                onChange={(e) => setDimensionColor(e.target.value)}
-                className="w-5 h-5 rounded border border-slate-300 cursor-pointer ml-0.5"
-                title="Eigene Maßlinien-Farbe wählen"
+                onChange={setDimensionColor}
+                size="sm"
+                title="Farbpalette für Maßlinien öffnen"
               />
             </div>
           </div>

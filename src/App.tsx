@@ -17,6 +17,7 @@ import { CanvasStage, type CanvasStageHandle } from './components/CanvasStage';
 import { CalibrationModal } from './components/CalibrationModal';
 import { SaveToLibraryModal } from './components/SaveToLibraryModal';
 import { ExportModal } from './components/ExportModal';
+import { ToastHost } from './components/ToastHost';
 
 interface DockColumnProps {
   side: 'left' | 'right';
@@ -406,6 +407,7 @@ export const App: React.FC = () => {
       <CalibrationModal />
       <SaveToLibraryModal />
       <ExportModal />
+      <ToastHost />
     </div>
   );
 };

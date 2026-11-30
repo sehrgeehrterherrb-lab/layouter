@@ -16,6 +16,7 @@ import { computeSingleZoneStats } from '../utils/zoneCanvas';
 import { isLayerEffectivelyLocked, isLayerEffectivelyVisible } from '../utils/layerTree';
 import { formatSmartMm } from '../utils/units';
 import { PanelBox } from './PanelBox';
+import { ColorPickerPopover } from './ColorPickerPopover';
 
 export const ZonesPanel: React.FC = () => {
   const project = useLayoutStore((s) => s.project);
@@ -233,13 +234,11 @@ export const ZonesPanel: React.FC = () => {
                       : 'bg-white/90 border-rose-200 hover:border-rose-400'
                   } ${!layerVis ? 'opacity-55' : ''}`}
                 >
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="color"
+                  <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                    <ColorPickerPopover
                       value={z.color}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => updateZoneDef(z.id, { color: e.target.value })}
-                      className="w-5 h-5 rounded border border-slate-300 cursor-pointer shrink-0 p-0"
+                      onChange={(color) => updateZoneDef(z.id, { color })}
+                      size="sm"
                       title="Zonenfarbe ändern"
                     />
                     <input

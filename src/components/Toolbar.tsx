@@ -1,8 +1,9 @@
-import React, { useRef } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import {
   MousePointer2,
   Hand,
   Ruler,
+  MoveHorizontal,
   Eye,
   EyeOff,
   Magnet,
@@ -11,6 +12,7 @@ import {
   FlipHorizontal2,
   FlipVertical2,
   Save,
+  SaveAll,
   FolderOpen,
   FilePlus2,
   Maximize2,
@@ -27,7 +29,13 @@ import {
 import type { Project } from '../types/layout';
 import { useLayoutStore } from '../store/useLayoutStore';
 import { useWorkspaceLayout } from '../store/useWorkspaceLayout';
-import { downloadJsonFile, readJsonFile } from '../utils/storage';
+import { showToast } from '../store/useToastStore';
+import {
+  clearCurrentProjectFileHandle,
+  openProjectFileNative,
+  readJsonFile,
+  saveProjectFileNative,
+} from '../utils/storage';
 
 interface ToolbarProps {
   onResetView: () => void;
@@ -43,6 +51,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
   const activeTool = useLayoutStore((s) => s.activeTool);
   const showClearance = useLayoutStore((s) => s.showClearance);
   const snapEnabled = useLayoutStore((s) => s.snapEnabled);
+  const showLiveDragDistances = useLayoutStore((s) => s.showLiveDragDistances);
   const gridSizeMm = useLayoutStore((s) => s.gridSizeMm);
   const showGrid = useLayoutStore((s) => s.showGrid);
   const gridOpacity = useLayoutStore((s) => s.gridOpacity);
@@ -54,6 +63,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
   const setActiveTool = useLayoutStore((s) => s.setActiveTool);
   const toggleClearance = useLayoutStore((s) => s.toggleClearance);
   const toggleSnap = useLayoutStore((s) => s.toggleSnap);
+  const toggleLiveDragDistances = useLayoutStore((s) => s.toggleLiveDragDistances);
   const setGridSizeMm = useLayoutStore((s) => s.setGridSizeMm);
   const toggleGrid = useLayoutStore((s) => s.toggleGrid);
   const setGridOpacity = useLayoutStore((s) => s.setGridOpacity);
@@ -78,22 +88,44 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
     (it) => selectedItemIds.includes(it.id) && Boolean(it.groupId),
   );
 
-  const handleExportProject = () => {
+  const handleSaveProject = useCallback(async (saveAs: boolean) => {
+    const curProject = useLayoutStore.getState().project;
     const safeName =
-      project.meta.name
+      curProject.meta.name
         .trim()
         .toLowerCase()
         .replace(/[^a-z0-9äöüß_-]+/gi, '-')
         .replace(/^-+|-+$/g, '') || 'stellplan';
-    downloadJsonFile(`${safeName}.layouter`, {
-      ...project,
-      fileType: 'layouter-project' as const,
-    });
-  };
+    const res = await saveProjectFileNative(
+      `${safeName}.layouter`,
+      {
+        ...curProject,
+        fileType: 'layouter-project' as const,
+      },
+      saveAs,
+    );
+    if (res.status === 'saved') {
+      showToast(
+        res.overwritten ? 'Projekt erfolgreich überschrieben' : 'Projekt erfolgreich gespeichert',
+        'success',
+        res.filename,
+      );
+    }
+  }, []);
 
-  const handleImportProject = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  // Globales Strg+S (Speichern) & Strg+Shift+S (Speichern unter)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
+        e.preventDefault();
+        void handleSaveProject(e.shiftKey);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleSaveProject]);
+
+  const parseAndLoadProjectFile = async (file: File, displayName?: string) => {
     try {
       const parsed = await readJsonFile<
         Omit<Partial<Project>, 'fileType'> & { type?: string; fileType?: string }
@@ -103,8 +135,10 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
         parsed?.fileType === 'layouter-library' ||
         parsed?.type === 'layouter-library'
       ) {
-        alert(
-          'Das ist eine Bibliotheksdatei (.layouter-bib). Bitte im Bibliothek-Panel über „Import“ laden.',
+        showToast(
+          'Das ist eine Bibliotheksdatei (.layouter-bib)',
+          'error',
+          'Bitte im Bibliothek-Panel über „Import“ laden.',
         );
         return;
       }
@@ -122,8 +156,32 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
 
       loadProject(parsed as Project);
       onResetView();
+      showToast('Projekt geladen', 'success', displayName ?? file.name);
     } catch {
-      alert('Die Datei ist keine gültige Stellplan-Projektdatei (.layouter).');
+      showToast(
+        'Ungültige Projektdatei',
+        'error',
+        'Die Datei ist keine gültige Stellplan-Projektdatei (.layouter).',
+      );
+    }
+  };
+
+  const handleOpenProjectClick = async () => {
+    const native = await openProjectFileNative();
+    if (native.status === 'ok') {
+      await parseAndLoadProjectFile(native.file, native.filename);
+      return;
+    }
+    if (native.status === 'cancelled') return;
+    projectInputRef.current?.click();
+  };
+
+  const handleImportProject = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      clearCurrentProjectFileHandle();
+      await parseAndLoadProjectFile(file);
     } finally {
       e.target.value = '';
     }
@@ -153,6 +211,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
             type="button"
             onClick={() => {
               if (confirm('Neues leeres Projekt starten?')) {
+                clearCurrentProjectFileHandle();
                 newProject();
                 onResetView();
               }
@@ -165,7 +224,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
           </button>
           <button
             type="button"
-            onClick={() => projectInputRef.current?.click()}
+            onClick={() => void handleOpenProjectClick()}
             className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-slate-700 hover:bg-slate-200"
             title="Stellplan-Projekt (.layouter) öffnen"
           >
@@ -174,12 +233,20 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
           </button>
           <button
             type="button"
-            onClick={handleExportProject}
+            onClick={() => void handleSaveProject(false)}
             className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-slate-800 hover:bg-slate-200"
-            title="Stellplan-Projekt (.layouter) speichern"
+            title="Stellplan speichern (Strg+S – überschreibt bestehende Datei)"
           >
             <Save className="w-3.5 h-3.5" />
             <span className="hidden xl:inline">Speichern</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleSaveProject(true)}
+            className="inline-flex items-center gap-1 px-1.5 py-1 rounded text-xs font-medium text-slate-700 hover:bg-slate-200"
+            title="Speichern unter… (Strg+Shift+S – neuen Namen/Ordner wählen)"
+          >
+            <SaveAll className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
@@ -264,6 +331,20 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
           >
             <Ruler className="w-3.5 h-3.5" />
             <span className="hidden lg:inline">Lineal</span>
+          </button>
+          <div className="w-px h-4 bg-slate-300 mx-0.5" />
+          <button
+            type="button"
+            onClick={toggleLiveDragDistances}
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition ${
+              showLiveDragDistances
+                ? 'bg-rose-100 text-rose-800 ring-1 ring-rose-400 shadow-2xs'
+                : 'text-slate-600 hover:bg-slate-200'
+            }`}
+            title="Live-Abstände beim Verschieben ein-/ausschalten (zeigt Abstände zu Nachbarn & Wänden direkt beim Platzieren)"
+          >
+            <MoveHorizontal className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">Abstände</span>
           </button>
         </div>
 

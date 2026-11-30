@@ -48,6 +48,8 @@ import {
   normalizeLayerTree,
 } from '../utils/layerTree';
 import { smoothZoneCellsToPolygons } from '../utils/zoneSmoothing';
+import { unionFreeShapes } from '../utils/polygonUnion';
+import { showToast } from './useToastStore';
 
 const MAX_HISTORY = 50;
 
@@ -150,6 +152,7 @@ interface LayoutState {
   showClearance: boolean;
   snapEnabled: boolean;
   polygonAngleSnap: boolean;
+  showLiveDragDistances: boolean;
   gridSizeMm: number;
   /** Visuelles Raster über dem Grundriss */
   showGrid: boolean;
@@ -294,6 +297,7 @@ interface LayoutState {
   duplicateSelectedPolygons: () => void;
   deletePolygon: (polyId: string) => void;
   deleteSelectedPolygons: () => void;
+  mergeSelectedPolygons: () => boolean;
 
   // Speichern der Auswahl in die Bibliothek + Zerlegen in bearbeitbare Einzelformen
   openSaveLibraryModal: () => void;
@@ -310,6 +314,7 @@ interface LayoutState {
   toggleClearance: () => void;
   toggleSnap: () => void;
   togglePolygonAngleSnap: () => void;
+  toggleLiveDragDistances: () => void;
   setGridSizeMm: (mm: number) => void;
   toggleGrid: () => void;
   setGridOpacity: (opacity: number) => void;
@@ -461,6 +466,24 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     return { newItems, newGroups };
   };
 
+  const ensureUnlockedTargetLayer = (layerId: string): string | null => {
+    const { project } = get();
+    const layer = project.layers.find((l) => l.id === layerId);
+    if (!layer) {
+      showToast('Keine aktive Ebene gewählt', 'error');
+      return null;
+    }
+    if (isLayerEffectivelyLocked(layer.id, project.layers)) {
+      showToast(
+        `Ebene „${layer.name}“ ist gesperrt – Aktion nicht möglich`,
+        'error',
+        'Bitte Ebene entsperren oder eine andere aktive Ebene wählen.',
+      );
+      return null;
+    }
+    return layer.id;
+  };
+
   const initialProject = createEmptyProject();
 
   return {
@@ -490,6 +513,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     showClearance: true,
     snapEnabled: true,
     polygonAngleSnap: true,
+    showLiveDragDistances: false,
     gridSizeMm: 100,
     showGrid: true,
     gridOpacity: 0.45,
@@ -1286,17 +1310,8 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         state.library.find((t) => t.id === templateId);
       if (!tpl) return null;
 
-      let targetLayerId = state.activeLayerId;
-      if (
-        !state.project.layers.some((l) => l.id === targetLayerId) ||
-        isLayerEffectivelyLocked(targetLayerId, state.project.layers)
-      ) {
-        const unlocked = state.project.layers.find(
-          (l) => !isLayerEffectivelyLocked(l.id, state.project.layers),
-        );
-        if (!unlocked) return null;
-        targetLayerId = unlocked.id;
-      }
+      const targetLayerId = ensureUnlockedTargetLayer(state.activeLayerId);
+      if (!targetLayerId) return null;
 
       const newItem: PlacedItem = {
         id: makeId('item'),
@@ -1654,8 +1669,8 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       const state = get();
       if (!state.clipboard || state.clipboard.items.length === 0) return;
 
-      const targetLayerId = state.activeLayerId;
-      if (isLayerEffectivelyLocked(targetLayerId, state.project.layers)) return;
+      const targetLayerId = ensureUnlockedTargetLayer(state.activeLayerId);
+      if (!targetLayerId) return;
 
       const nextPasteCount = state.clipboard.pasteCount + 1;
       const offset = nextPasteCount * 400; // 40 cm Versatz pro Einfügevorgang
@@ -2012,17 +2027,8 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
           isLayerEffectivelyVisible(l.id, state.project.layers) &&
           !isLayerEffectivelyLocked(l.id, state.project.layers),
       );
-      let targetLayerId = dimLayer?.id ?? state.activeLayerId;
-      if (
-        !state.project.layers.some((l) => l.id === targetLayerId && l.type !== 'floorplan') ||
-        isLayerEffectivelyLocked(targetLayerId, state.project.layers)
-      ) {
-        const unlocked = state.project.layers.find(
-          (l) => l.type !== 'floorplan' && !isLayerEffectivelyLocked(l.id, state.project.layers),
-        );
-        if (!unlocked) return null;
-        targetLayerId = unlocked.id;
-      }
+      const targetLayerId = ensureUnlockedTargetLayer(dimLayer?.id ?? state.activeLayerId);
+      if (!targetLayerId) return null;
 
       const newDim: DimensionLine = {
         id: makeId('dim'),
@@ -2087,17 +2093,8 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
           isLayerEffectivelyVisible(l.id, state.project.layers) &&
           !isLayerEffectivelyLocked(l.id, state.project.layers),
       );
-      let targetLayerId = annLayer?.id ?? state.activeLayerId;
-      if (
-        !state.project.layers.some((l) => l.id === targetLayerId && l.type !== 'floorplan') ||
-        isLayerEffectivelyLocked(targetLayerId, state.project.layers)
-      ) {
-        const unlocked = state.project.layers.find(
-          (l) => l.type !== 'floorplan' && !isLayerEffectivelyLocked(l.id, state.project.layers),
-        );
-        if (!unlocked) return null;
-        targetLayerId = unlocked.id;
-      }
+      const targetLayerId = ensureUnlockedTargetLayer(annLayer?.id ?? state.activeLayerId);
+      if (!targetLayerId) return null;
 
       const mode = preset ?? (kind === 'callout' ? 'callout' : 'plain');
       const isCallout = kind === 'callout' || mode === 'callout';
@@ -2117,6 +2114,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         bold: mode === 'plain',
         italic: false,
         align: mode === 'plain' ? 'center' : 'left',
+        verticalAlign: 'middle',
         textColor: '#0f172a',
         backgroundColor:
           mode === 'plain'
@@ -2233,17 +2231,8 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     addPolygon: (points, closed, preset) => {
       if (points.length < 4) return null;
       const state = get();
-      let targetLayerId = state.activeLayerId;
-      if (
-        !state.project.layers.some((l) => l.id === targetLayerId) ||
-        isLayerEffectivelyLocked(targetLayerId, state.project.layers)
-      ) {
-        const unlocked = state.project.layers.find(
-          (l) => !isLayerEffectivelyLocked(l.id, state.project.layers),
-        );
-        if (!unlocked) return null;
-        targetLayerId = unlocked.id;
-      }
+      const targetLayerId = ensureUnlockedTargetLayer(state.activeLayerId);
+      if (!targetLayerId) return null;
 
       const stylePreset = preset ?? state.polygonPreset;
       const style =
@@ -2320,17 +2309,8 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
 
     addFreeRectOrCircle: (kind, cxMm, cyMm, widthMm, heightMm, preset) => {
       const state = get();
-      let targetLayerId = state.activeLayerId;
-      if (
-        !state.project.layers.some((l) => l.id === targetLayerId) ||
-        isLayerEffectivelyLocked(targetLayerId, state.project.layers)
-      ) {
-        const unlocked = state.project.layers.find(
-          (l) => !isLayerEffectivelyLocked(l.id, state.project.layers),
-        );
-        if (!unlocked) return null;
-        targetLayerId = unlocked.id;
-      }
+      const targetLayerId = ensureUnlockedTargetLayer(state.activeLayerId);
+      if (!targetLayerId) return null;
 
       const stylePreset = preset ?? state.polygonPreset;
       const style =
@@ -2631,6 +2611,71 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       set({ selectedPolygonIds: [] });
     },
 
+    mergeSelectedPolygons: () => {
+      const state = get();
+      const selSet = new Set(state.selectedPolygonIds);
+      const selected = (state.project.polygons ?? []).filter(
+        (p) => selSet.has(p.id) && !isLayerEffectivelyLocked(p.layerId, state.project.layers),
+      );
+      const closedShapes = selected.filter(
+        (p) => (p.kind ?? 'polygon') !== 'polygon' || p.closed,
+      );
+      if (closedShapes.length < 2) {
+        showToast(
+          'Mindestens 2 geschlossene Formen auswählen',
+          'error',
+          'Offene Linien können nicht verschmolzen werden.',
+        );
+        return false;
+      }
+
+      const result = unionFreeShapes(closedShapes);
+      if (!result.ok) {
+        showToast('Formen nicht verschmolzen', 'error', result.reason);
+        return false;
+      }
+
+      const base = closedShapes[0];
+      const mergedIds = new Set(closedShapes.map((p) => p.id));
+      const newPolys: FreePolygon[] = result.polygons.map((pts, idx) => ({
+        id: makeId('poly'),
+        layerId: base.layerId,
+        kind: 'polygon',
+        role: base.role,
+        points: pts,
+        closed: true,
+        stroke: base.stroke,
+        strokeWidthMm: base.strokeWidthMm,
+        fill: base.fill,
+        fillOpacity: base.fillOpacity,
+        dashed: base.dashed,
+        hatched: base.hatched,
+        label: idx === 0 ? base.label : undefined,
+        labelColor: base.labelColor,
+      }));
+
+      commitProject((prev) => ({
+        ...prev,
+        polygons: [
+          ...(prev.polygons ?? []).filter((p) => !mergedIds.has(p.id)),
+          ...newPolys,
+        ],
+      }));
+      set({
+        selectedPolygonIds: newPolys.map((p) => p.id),
+        selectedItemIds: [],
+        selectedDimensionId: null,
+        selectedAnnotationId: null,
+      });
+      showToast(
+        newPolys.length === 1
+          ? `${closedShapes.length} Formen zu 1 Polygon verschmolzen`
+          : `${closedShapes.length} Formen zu ${newPolys.length} Polygonen verschmolzen`,
+        'success',
+      );
+      return true;
+    },
+
     // --- Direkt aus der Auswahl im Plan in die Bibliothek speichern & Objekte zerlegen ---
     openSaveLibraryModal: () => set({ saveLibraryModalOpen: true }),
     closeSaveLibraryModal: () => set({ saveLibraryModalOpen: false }),
@@ -2750,17 +2795,8 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         state.library.find((t) => t.id === templateId);
       if (!tpl) return;
 
-      let targetLayerId = state.activeLayerId;
-      if (
-        !state.project.layers.some((l) => l.id === targetLayerId) ||
-        isLayerEffectivelyLocked(targetLayerId, state.project.layers)
-      ) {
-        const unlocked = state.project.layers.find(
-          (l) => !isLayerEffectivelyLocked(l.id, state.project.layers),
-        );
-        if (!unlocked) return;
-        targetLayerId = unlocked.id;
-      }
+      const targetLayerId = ensureUnlockedTargetLayer(state.activeLayerId);
+      if (!targetLayerId) return;
 
       const dummyItem: PlacedItem = {
         id: 'tmp',
@@ -2796,6 +2832,8 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     toggleClearance: () => set((s) => ({ showClearance: !s.showClearance })),
     toggleSnap: () => set((s) => ({ snapEnabled: !s.snapEnabled })),
     togglePolygonAngleSnap: () => set((s) => ({ polygonAngleSnap: !s.polygonAngleSnap })),
+    toggleLiveDragDistances: () =>
+      set((s) => ({ showLiveDragDistances: !s.showLiveDragDistances })),
     setGridSizeMm: (mm) => set({ gridSizeMm: mm }),
     toggleGrid: () => set((s) => ({ showGrid: !s.showGrid })),
     setGridOpacity: (opacity) =>

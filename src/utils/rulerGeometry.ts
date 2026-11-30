@@ -868,3 +868,181 @@ export function computeAutoRuler(
     lines,
   };
 }
+
+/**
+ * Berechnet die 4 kürzesten Abstände einer gegebenen Welt-Bounding-Box (z. B. eines gerade
+ * verschobenen Objekts / Arbeitsplatzes) zu allen Segmenten in `scene` + optionalen Grundriss-Kanten.
+ * Ideal für Live-Abstände beim Verschieben (Zero-Render in `onDragMove`).
+ */
+export function computeBoxAutoRuler(
+  scene: RulerScene,
+  box: { minX: number; minY: number; maxX: number; maxY: number },
+  floorPlan?: RulerFloorPlanOptions,
+): RulerAutoResult {
+  const fpMap =
+    floorPlan && floorPlan.mode !== 'off' && floorPlan.edgeMap ? floorPlan.edgeMap : null;
+  const fpMode: Exclude<RulerFloorPlanMode, 'off'> =
+    floorPlan && floorPlan.mode !== 'off' ? floorPlan.mode : 'normal';
+
+  const lines: RulerGapLine[] = [];
+  const eps = 2;
+  const bandPadY = Math.min(5, Math.max(0, (box.maxY - box.minY) * 0.05));
+  const bandPadX = Math.min(5, Math.max(0, (box.maxX - box.minX) * 0.05));
+
+  let bestLeftDist = Infinity;
+  let bestLeftHit: { x: number; y: number } | null = null;
+  let bestRightDist = Infinity;
+  let bestRightHit: { x: number; y: number } | null = null;
+  let bestTopDist = Infinity;
+  let bestTopHit: { x: number; y: number } | null = null;
+  let bestBottomDist = Infinity;
+  let bestBottomHit: { x: number; y: number } | null = null;
+
+  for (const s of scene.segments) {
+    const cy = clipSegmentToYBand(s, box.minY + bandPadY, box.maxY - bandPadY);
+    if (cy) {
+      const [cx1, cy1, cx2, cy2] = cy;
+      const segMaxX = Math.max(cx1, cx2);
+      const segMinX = Math.min(cx1, cx2);
+
+      if (segMaxX <= box.minX + eps) {
+        const dist = box.minX - segMaxX;
+        if (dist >= eps && dist < bestLeftDist) {
+          bestLeftDist = dist;
+          const y = Math.abs(cx1 - cx2) < 1 ? (cy1 + cy2) / 2 : cx1 > cx2 ? cy1 : cy2;
+          bestLeftHit = { x: segMaxX, y };
+        }
+      }
+      if (segMinX >= box.maxX - eps) {
+        const dist = segMinX - box.maxX;
+        if (dist >= eps && dist < bestRightDist) {
+          bestRightDist = dist;
+          const y = Math.abs(cx1 - cx2) < 1 ? (cy1 + cy2) / 2 : cx1 < cx2 ? cy1 : cy2;
+          bestRightHit = { x: segMinX, y };
+        }
+      }
+    }
+
+    const cx = clipSegmentToXBand(s, box.minX + bandPadX, box.maxX - bandPadX);
+    if (cx) {
+      const [cx1, cy1, cx2, cy2] = cx;
+      const segMaxY = Math.max(cy1, cy2);
+      const segMinY = Math.min(cy1, cy2);
+
+      if (segMaxY <= box.minY + eps) {
+        const dist = box.minY - segMaxY;
+        if (dist >= eps && dist < bestTopDist) {
+          bestTopDist = dist;
+          const x = Math.abs(cy1 - cy2) < 1 ? (cx1 + cx2) / 2 : cy1 > cy2 ? cx1 : cx2;
+          bestTopHit = { x, y: segMaxY };
+        }
+      }
+      if (segMinY >= box.maxY - eps) {
+        const dist = segMinY - box.maxY;
+        if (dist >= eps && dist < bestBottomDist) {
+          bestBottomDist = dist;
+          const x = Math.abs(cy1 - cy2) < 1 ? (cx1 + cx2) / 2 : cy1 < cy2 ? cx1 : cx2;
+          bestBottomHit = { x, y: segMinY };
+        }
+      }
+    }
+  }
+
+  if (fpMap) {
+    const sampleFractions = [0.15, 0.325, 0.5, 0.675, 0.85];
+    const stepOut = Math.max(4, fpMap.mmPerPx * 2);
+    const objW = box.maxX - box.minX;
+    const objH = box.maxY - box.minY;
+
+    for (const f of sampleFractions) {
+      const sy = box.minY + objH * f;
+      const hitL = castFloorPlanPixelRay(fpMap, box.minX - stepOut, sy, -1, 0, fpMode);
+      if (hitL !== null) {
+        const dist = box.minX - hitL;
+        if (dist >= eps && dist < bestLeftDist) {
+          bestLeftDist = dist;
+          bestLeftHit = { x: hitL, y: sy };
+        }
+      }
+      const hitR = castFloorPlanPixelRay(fpMap, box.maxX + stepOut, sy, 1, 0, fpMode);
+      if (hitR !== null) {
+        const dist = hitR - box.maxX;
+        if (dist >= eps && dist < bestRightDist) {
+          bestRightDist = dist;
+          bestRightHit = { x: hitR, y: sy };
+        }
+      }
+
+      const sx = box.minX + objW * f;
+      const hitT = castFloorPlanPixelRay(fpMap, sx, box.minY - stepOut, 0, -1, fpMode);
+      if (hitT !== null) {
+        const dist = box.minY - hitT;
+        if (dist >= eps && dist < bestTopDist) {
+          bestTopDist = dist;
+          bestTopHit = { x: sx, y: hitT };
+        }
+      }
+      const hitB = castFloorPlanPixelRay(fpMap, sx, box.maxY + stepOut, 0, 1, fpMode);
+      if (hitB !== null) {
+        const dist = hitB - box.maxY;
+        if (dist >= eps && dist < bestBottomDist) {
+          bestBottomDist = dist;
+          bestBottomHit = { x: sx, y: hitB };
+        }
+      }
+    }
+  }
+
+  if (bestLeftHit) {
+    lines.push({
+      x1: bestLeftHit.x,
+      y1: bestLeftHit.y,
+      x2: box.minX,
+      y2: bestLeftHit.y,
+      distanceMm: Math.round(bestLeftDist),
+      orientation: 'h',
+      bothBounded: true,
+    });
+  }
+  if (bestRightHit) {
+    lines.push({
+      x1: box.maxX,
+      y1: bestRightHit.y,
+      x2: bestRightHit.x,
+      y2: bestRightHit.y,
+      distanceMm: Math.round(bestRightDist),
+      orientation: 'h',
+      bothBounded: true,
+    });
+  }
+  if (bestTopHit) {
+    lines.push({
+      x1: bestTopHit.x,
+      y1: bestTopHit.y,
+      x2: bestTopHit.x,
+      y2: box.minY,
+      distanceMm: Math.round(bestTopDist),
+      orientation: 'v',
+      bothBounded: true,
+    });
+  }
+  if (bestBottomHit) {
+    lines.push({
+      x1: bestBottomHit.x,
+      y1: box.maxY,
+      x2: bestBottomHit.x,
+      y2: bestBottomHit.y,
+      distanceMm: Math.round(bestBottomDist),
+      orientation: 'v',
+      bothBounded: true,
+    });
+  }
+
+  return {
+    mode: 'object',
+    cursorX: (box.minX + box.maxX) / 2,
+    cursorY: (box.minY + box.maxY) / 2,
+    hoveredBox: box,
+    lines,
+  };
+}

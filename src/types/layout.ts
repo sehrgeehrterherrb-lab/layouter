@@ -195,6 +195,7 @@ export interface DimensionLine {
 export type AnnotationKind = 'text' | 'callout';
 export type AnnotationFontFamily = 'sans' | 'serif' | 'mono';
 export type AnnotationAlign = 'left' | 'center' | 'right';
+export type AnnotationVerticalAlign = 'top' | 'middle' | 'bottom';
 
 /**
  * Freie Beschriftung / Kommentar / Sprechblase auf dem Plan (ebenengebunden).
@@ -209,6 +210,8 @@ export interface Annotation {
   y: number;
   /** Breite der Textbox in mm */
   width: number;
+  /** Optionale feste Höhe der Textbox in mm (undefined = automatisch aus Text) */
+  height?: number;
   /** Zielpunkt der Sprechblasen-Spitze in Welt-mm (nur bei kind === 'callout') */
   pointerX?: number;
   pointerY?: number;
@@ -218,6 +221,8 @@ export interface Annotation {
   bold: boolean;
   italic: boolean;
   align: AnnotationAlign;
+  /** Vertikale Ausrichtung innerhalb der Textbox (Standard: 'middle') */
+  verticalAlign?: AnnotationVerticalAlign;
   textColor: string;
   /** null = kein Hintergrund (transparent) */
   backgroundColor: string | null;
@@ -268,6 +273,7 @@ export type ActiveTool =
   | 'polygon'
   | 'shape-rect'
   | 'shape-circle'
+  | 'shape-line'
   | 'annotation-text'
   | 'annotation-callout'
   | 'export-area';

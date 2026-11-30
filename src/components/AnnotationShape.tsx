@@ -29,7 +29,11 @@ export function estimateAnnotationBoxHeightMm(ann: Annotation): number {
     totalLines += Math.max(1, Math.ceil(para.length / charsPerLine));
   }
   const lineH = ann.fontSizeMm * 1.28;
-  return Math.max(ann.fontSizeMm * 1.6, totalLines * lineH + padY * 2);
+  const autoH = Math.max(ann.fontSizeMm * 1.6, totalLines * lineH + padY * 2);
+  if (ann.height !== undefined && ann.height > 0) {
+    return Math.max(ann.height, autoH);
+  }
+  return autoH;
 }
 
 interface AnnotationShapeProps {
@@ -165,12 +169,14 @@ export const AnnotationShape: React.FC<AnnotationShapeProps> = ({
           x={-halfW + padX}
           y={-halfH + padY}
           width={Math.max(50, ann.width - padX * 2)}
+          height={Math.max(50, boxH - padY * 2)}
           text={ann.text || ' '}
           fontSize={ann.fontSizeMm}
           lineHeight={1.25}
           fontFamily={resolveFontFamilyCss(ann.fontFamily)}
           fontStyle={fontStyle}
           align={ann.align}
+          verticalAlign={ann.verticalAlign ?? 'middle'}
           fill={ann.textColor}
           stroke={!ann.backgroundColor ? 'rgba(255,255,255,0.88)' : undefined}
           strokeWidth={!ann.backgroundColor ? Math.max(2 / scale, ann.fontSizeMm * 0.12) : 0}

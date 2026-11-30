@@ -39,8 +39,10 @@ import {
   buildFloorPlanEdgeMap,
   buildRulerScene,
   computeAutoRuler,
+  computeBoxAutoRuler,
   type RulerAutoResult,
   type RulerFloorPlanMode,
+  type RulerScene,
 } from '../utils/rulerGeometry';
 import { DimensionLineShape } from './DimensionLineShape';
 import { AnnotationShape } from './AnnotationShape';
@@ -98,6 +100,10 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   const zoneCursorRef = useRef<Konva.Circle | null>(null);
   const rulerShapeRef = useRef<Konva.Shape | null>(null);
   const rulerAutoRef = useRef<RulerAutoResult | null>(null);
+  const dragRulerRef = useRef<{
+    scene: RulerScene;
+    baseBox: { minX: number; minY: number; maxX: number; maxY: number };
+  } | null>(null);
   const rulerMeasureRef = useRef<{
     x1: number;
     y1: number;
@@ -174,9 +180,9 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     angleSnapped?: boolean;
   } | null>(null);
 
-  // Direktes Rechteck / Kreis im Aufziehen
+  // Direktes Rechteck / Kreis / Linie im Aufziehen
   const [shapeDraft, setShapeDraft] = useState<{
-    kind: 'rect' | 'circle';
+    kind: 'rect' | 'circle' | 'line';
     x1: number;
     y1: number;
     x2: number;
@@ -204,6 +210,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   const showClearance = useLayoutStore((s) => s.showClearance);
   const snapEnabled = useLayoutStore((s) => s.snapEnabled);
   const polygonAngleSnap = useLayoutStore((s) => s.polygonAngleSnap);
+  const showLiveDragDistances = useLayoutStore((s) => s.showLiveDragDistances);
   const gridSizeMm = useLayoutStore((s) => s.gridSizeMm);
   const showGrid = useLayoutStore((s) => s.showGrid);
   const gridOpacity = useLayoutStore((s) => s.gridOpacity);
@@ -250,7 +257,8 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   const isZoneTool = activeTool === 'zone-paint' || activeTool === 'zone-erase';
   const isDimensionTool = activeTool === 'dimension';
   const isPolygonTool = activeTool === 'polygon';
-  const isShapeDrawTool = activeTool === 'shape-rect' || activeTool === 'shape-circle';
+  const isShapeDrawTool =
+    activeTool === 'shape-rect' || activeTool === 'shape-circle' || activeTool === 'shape-line';
   const isExportCropTool = activeTool === 'export-area';
   const zonesOpacity = project.zones.opacity ?? 0.38;
 
@@ -371,9 +379,9 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     return buildRulerScene(visibleItems, visiblePolygons, resolveTemplate, showClearance);
   }, [isRulerTool, resolveTemplate, showClearance, visibleItems, visiblePolygons]);
 
-  // Einmalige Graustufen-Kantenkarte des geladenen Grundrisses (nur im Lineal-Modus aktiv)
+  // Einmalige Graustufen-Kantenkarte des geladenen Grundrisses (für Lineal & Live-Abstände beim Ziehen)
   const floorPlanEdgeMap = useMemo(() => {
-    if (!isRulerTool || rulerFloorPlanMode === 'off') return null;
+    if ((!isRulerTool && !showLiveDragDistances) || rulerFloorPlanMode === 'off') return null;
     const fpData = project.floorPlan;
     if (!floorPlanImg || !fpData.pxPerMm) return null;
     if (!isLayerEffectivelyVisible(ROOT_FLOORPLAN_LAYER_ID, project.layers)) return null;
@@ -391,6 +399,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     project.floorPlan.pxPerMm,
     project.layers,
     rulerFloorPlanMode,
+    showLiveDragDistances,
   ]);
 
   // Punkt-Snapping für Maßlinien (Ecken & Kantenmittelpunkte aller sichtbaren Objekte + Shift-Ortho + Raster)
@@ -809,11 +818,16 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       return;
     }
 
-    // Direktes Rechteck / Kreis aufziehen
+    // Direktes Rechteck / Kreis / Linie aufziehen
     if (isShapeDrawTool && e.evt.button === 0) {
       const snapped = snapPointForDimension(xMm, yMm, null, false);
       setShapeDraft({
-        kind: activeTool === 'shape-circle' ? 'circle' : 'rect',
+        kind:
+          activeTool === 'shape-circle'
+            ? 'circle'
+            : activeTool === 'shape-line'
+              ? 'line'
+              : 'rect',
         x1: snapped.x,
         y1: snapped.y,
         x2: snapped.x,
@@ -973,6 +987,16 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         }
 
         if (shapeDraft) {
+          if (shapeDraft.kind === 'line') {
+            const snapped = snapPointForDimension(
+              xMm,
+              yMm,
+              { x: shapeDraft.x1, y: shapeDraft.y1 },
+              e.evt.shiftKey,
+            );
+            setShapeDraft((prev) => (prev ? { ...prev, x2: snapped.x, y2: snapped.y } : null));
+            return;
+          }
           const snapped = snapPointForDimension(xMm, yMm, null, false);
           let nx = snapped.x;
           let ny = snapped.y;
@@ -1035,22 +1059,32 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     }
 
     if (shapeDraft) {
-      const minX = Math.min(shapeDraft.x1, shapeDraft.x2);
-      const maxX = Math.max(shapeDraft.x1, shapeDraft.x2);
-      const minY = Math.min(shapeDraft.y1, shapeDraft.y2);
-      const maxY = Math.max(shapeDraft.y1, shapeDraft.y2);
+      const kind = shapeDraft.kind;
+      const { x1, y1, x2, y2 } = shapeDraft;
+      setShapeDraft(null);
+      if (kind === 'line') {
+        if (Math.hypot(x2 - x1, y2 - y1) >= 20) {
+          addPolygon([Math.round(x1), Math.round(y1), Math.round(x2), Math.round(y2)], false);
+        } else {
+          // Einzelklick erzeugt eine 2 m lange horizontale Linie
+          addPolygon([Math.round(x1), Math.round(y1), Math.round(x1 + 2000), Math.round(y1)], false);
+        }
+        return;
+      }
+      const minX = Math.min(x1, x2);
+      const maxX = Math.max(x1, x2);
+      const minY = Math.min(y1, y2);
+      const maxY = Math.max(y1, y2);
       const w = maxX - minX;
       const h = maxY - minY;
-      const kind = shapeDraft.kind;
-      setShapeDraft(null);
       if (w >= 50 && h >= 50) {
         addFreeRectOrCircle(kind, minX + w / 2, minY + h / 2, w, h);
       } else {
         // Ein einzelner Klick ohne Ziehen legt eine handliche 2 m × 1 m bzw. 1,5 m Standardform an
         addFreeRectOrCircle(
           kind,
-          shapeDraft.x1,
-          shapeDraft.y1,
+          x1,
+          y1,
           kind === 'circle' ? 1500 : 2000,
           kind === 'circle' ? 1500 : 1000,
         );
@@ -1362,8 +1396,54 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       if (anchorType === 'item') {
         buildSnapTargetsCache(anchorId, movingItemSet, movingPolySet);
       }
+
+      // Live-Abstände beim Verschieben vorbereiten (einmalig bei DragStart, 0 Re-Renders)
+      if (st.showLiveDragDistances) {
+        const staticItems = visibleItems.filter((it) => !movingItemSet.has(it.id));
+        const staticPolys = visiblePolygons.filter((p) => !movingPolySet.has(p.id));
+        const scene = buildRulerScene(staticItems, staticPolys, resolveTemplate, showClearance);
+
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+
+        for (const it of visibleItems) {
+          if (!movingItemSet.has(it.id)) continue;
+          const tpl = resolveTemplate(it.templateId);
+          if (!tpl) continue;
+          const effParts = getItemEffectiveParts(tpl, it);
+          const activeParts = showClearance
+            ? effParts
+            : effParts.filter((p) => p.role === 'body');
+          const b = getWorldBoundsForParts(
+            activeParts.length > 0 ? activeParts : effParts,
+            it.x,
+            it.y,
+            it.rotation,
+          );
+          if (b.minX < minX) minX = b.minX;
+          if (b.minY < minY) minY = b.minY;
+          if (b.maxX > maxX) maxX = b.maxX;
+          if (b.maxY > maxY) maxY = b.maxY;
+        }
+        for (const p of visiblePolygons) {
+          if (!movingPolySet.has(p.id)) continue;
+          const m = getFreeShapeMetrics(p);
+          if (m.minX < minX) minX = m.minX;
+          if (m.minY < minY) minY = m.minY;
+          if (m.maxX > maxX) maxX = m.maxX;
+          if (m.maxY > maxY) maxY = m.maxY;
+        }
+
+        dragRulerRef.current = Number.isFinite(minX)
+          ? { scene, baseBox: { minX, minY, maxX, maxY } }
+          : null;
+      } else {
+        dragRulerRef.current = null;
+      }
     },
-    [buildSnapTargetsCache],
+    [buildSnapTargetsCache, resolveTemplate, showClearance, visibleItems, visiblePolygons],
   );
 
   // Verschiebt alle Follower-Nodes synchron im selben Konva-Frame (0 React-Re-Renders)
@@ -1424,13 +1504,34 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     if (touchedBg) bgLayerRef.current?.batchDraw();
     if (touchedItems) itemsLayerRef.current?.batchDraw();
     if (touchedFg) fgLayerRef.current?.batchDraw();
-  }, []);
+
+    // Live-Abstände beim Verschieben direkt ins Zero-Render-Lineal-Overlay zeichnen
+    if (dragRulerRef.current) {
+      const { scene, baseBox } = dragRulerRef.current;
+      rulerAutoRef.current = computeBoxAutoRuler(
+        scene,
+        {
+          minX: baseBox.minX + dx,
+          minY: baseBox.minY + dy,
+          maxX: baseBox.maxX + dx,
+          maxY: baseBox.maxY + dy,
+        },
+        { edgeMap: floorPlanEdgeMap, mode: rulerFloorPlanMode },
+      );
+      rulerShapeRef.current?.getLayer()?.batchDraw();
+    }
+  }, [floorPlanEdgeMap, rulerFloorPlanMode]);
 
   // Beendet eine Multi-Drag-Session und committet einmalig sauber in den Store
   const finishMultiDragSession = useCallback(
     (anchorType: 'item' | 'poly', anchorId: string, dx: number, dy: number) => {
       snapTargetsCacheRef.current = null;
       updateSnapGuidesDeduped([]);
+      if (dragRulerRef.current || rulerAutoRef.current) {
+        dragRulerRef.current = null;
+        rulerAutoRef.current = null;
+        rulerShapeRef.current?.getLayer()?.batchDraw();
+      }
 
       const session = dragSessionRef.current;
       dragSessionRef.current = null;
@@ -1783,12 +1884,14 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         </div>
       )}
 
-      {/* Rechteck-/Kreis-Zeichenwerkzeug Banner */}
+      {/* Rechteck-/Kreis-/Linien-Zeichenwerkzeug Banner */}
       {isShapeDrawTool && (
         <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 bg-emerald-700 text-white px-4 py-1.5 rounded-full shadow-lg text-xs font-medium pointer-events-none">
           {activeTool === 'shape-circle'
-            ? 'Kreis / Ellipse zeichnen: Auf dem Plan aufziehen (Shift = perfekter Kreis) · Esc = Beenden'
-            : 'Rechteck zeichnen: Auf dem Plan aufziehen (Shift = Quadrat) · Maße danach exakt im Inspektor änderbar · Esc = Beenden'}
+            ? 'Kreis / Oval zeichnen: Auf dem Plan aufziehen (Shift = perfekter Kreis) · Esc = Beenden'
+            : activeTool === 'shape-line'
+              ? 'Linie zeichnen: Startpunkt drücken & ziehen (Shift = 90°/45°, rastet an Ecken ein) · Esc = Beenden'
+              : 'Rechteck zeichnen: Auf dem Plan aufziehen (Shift = Quadrat) · Maße danach exakt im Inspektor änderbar · Esc = Beenden'}
         </div>
       )}
 
@@ -3042,8 +3145,38 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
             );
           })()}
 
-          {/* Live-Vorschau beim Aufziehen eines freien Rechtecks oder Kreises */}
+          {/* Live-Vorschau beim Aufziehen eines freien Rechtecks, Kreises oder einer Linie */}
           {shapeDraft && (() => {
+            if (shapeDraft.kind === 'line') {
+              const len = Math.hypot(shapeDraft.x2 - shapeDraft.x1, shapeDraft.y2 - shapeDraft.y1);
+              return (
+                <Group>
+                  <Line
+                    points={[shapeDraft.x1, shapeDraft.y1, shapeDraft.x2, shapeDraft.y2]}
+                    stroke="#059669"
+                    strokeWidth={2.5 / scale}
+                    dash={[6 / scale, 4 / scale]}
+                    lineCap="round"
+                  />
+                  {len >= 20 && (
+                    <Text
+                      x={(shapeDraft.x1 + shapeDraft.x2) / 2 - 55 / scale}
+                      y={(shapeDraft.y1 + shapeDraft.y2) / 2 - 18 / scale}
+                      width={110 / scale}
+                      align="center"
+                      text={formatSmartMm(len)}
+                      fontSize={12.5 / scale}
+                      fontStyle="bold"
+                      fontFamily="ui-monospace, monospace"
+                      fill="#065f46"
+                      stroke="#ffffff"
+                      strokeWidth={3.5 / scale}
+                      fillAfterStrokeEnabled={true}
+                    />
+                  )}
+                </Group>
+              );
+            }
             const rx = Math.min(shapeDraft.x1, shapeDraft.x2);
             const ry = Math.min(shapeDraft.y1, shapeDraft.y2);
             const rw = Math.abs(shapeDraft.x2 - shapeDraft.x1);
@@ -3299,8 +3432,8 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
             </>
           )}
 
-          {/* PowerToys-Lineal & Punkt-zu-Punkt-Messung (Zero-Render über Konva-Shape) */}
-          {isRulerTool && (
+          {/* PowerToys-Lineal, Live-Abstände beim Ziehen & Punkt-zu-Punkt-Messung (Zero-Render) */}
+          {(isRulerTool || showLiveDragDistances) && (
             <Shape
               ref={rulerShapeRef}
               listening={false}

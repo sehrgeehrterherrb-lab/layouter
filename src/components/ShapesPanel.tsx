@@ -3,6 +3,7 @@ import {
   Square,
   Circle,
   Pentagon,
+  Minus,
   MousePointer2,
   Shapes,
 } from 'lucide-react';
@@ -56,6 +57,7 @@ export const ShapesPanel: React.FC = () => {
   const isShapeToolActive =
     activeTool === 'shape-rect' ||
     activeTool === 'shape-circle' ||
+    activeTool === 'shape-line' ||
     activeTool === 'polygon';
 
   const polygons = project.polygons ?? [];
@@ -82,14 +84,14 @@ export const ShapesPanel: React.FC = () => {
       }
     >
       <div className="p-2.5 space-y-2.5 max-h-80 overflow-y-auto">
-        {/* 3 Grundformen: Rechteck, Kreis, Polygon */}
-        <div className="grid grid-cols-3 gap-1">
+        {/* 4 Grundformen: Rechteck, Kreis/Oval, Polygon, Linie */}
+        <div className="grid grid-cols-4 gap-1">
           <button
             type="button"
             onClick={() =>
               setActiveTool(activeTool === 'shape-rect' ? 'select' : 'shape-rect')
             }
-            className={`flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[11px] font-semibold border transition ${
+            className={`flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[10px] font-semibold border transition ${
               activeTool === 'shape-rect'
                 ? 'bg-violet-700 text-white border-violet-800 shadow-xs'
                 : 'bg-white text-violet-950 border-violet-300 hover:bg-violet-100'
@@ -104,12 +106,12 @@ export const ShapesPanel: React.FC = () => {
             onClick={() =>
               setActiveTool(activeTool === 'shape-circle' ? 'select' : 'shape-circle')
             }
-            className={`flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[11px] font-semibold border transition ${
+            className={`flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[10px] font-semibold border transition ${
               activeTool === 'shape-circle'
                 ? 'bg-violet-700 text-white border-violet-800 shadow-xs'
                 : 'bg-white text-violet-950 border-violet-300 hover:bg-violet-100'
             }`}
-            title="Kreis / Ellipse direkt im Plan aufziehen (Shift = Kreis)"
+            title="Kreis / Oval direkt im Plan aufziehen (Shift = perfekter Kreis)"
           >
             <Circle className="w-4 h-4" />
             <span>Kreis</span>
@@ -119,7 +121,7 @@ export const ShapesPanel: React.FC = () => {
             onClick={() =>
               setActiveTool(activeTool === 'polygon' ? 'select' : 'polygon')
             }
-            className={`flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[11px] font-semibold border transition ${
+            className={`flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[10px] font-semibold border transition ${
               activeTool === 'polygon'
                 ? 'bg-violet-700 text-white border-violet-800 shadow-xs'
                 : 'bg-white text-violet-950 border-violet-300 hover:bg-violet-100'
@@ -128,6 +130,21 @@ export const ShapesPanel: React.FC = () => {
           >
             <Pentagon className="w-4 h-4" />
             <span>Polygon</span>
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setActiveTool(activeTool === 'shape-line' ? 'select' : 'shape-line')
+            }
+            className={`flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[10px] font-semibold border transition ${
+              activeTool === 'shape-line'
+                ? 'bg-violet-700 text-white border-violet-800 shadow-xs'
+                : 'bg-white text-violet-950 border-violet-300 hover:bg-violet-100'
+            }`}
+            title="Gerade Linie direkt aufziehen (Startpunkt drücken & ziehen, Shift = 90°/45°)"
+          >
+            <Minus className="w-4 h-4 -rotate-45" />
+            <span>Linie</span>
           </button>
         </div>
 

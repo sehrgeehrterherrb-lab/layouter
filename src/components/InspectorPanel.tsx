@@ -18,10 +18,18 @@ import {
   AlignLeft,
   AlignCenter,
   AlignRight,
+  AlignVerticalJustifyStart,
+  AlignVerticalJustifyCenter,
+  AlignVerticalJustifyEnd,
   PackagePlus,
   Scissors,
+  Combine,
 } from 'lucide-react';
-import type { AnnotationAlign, AnnotationFontFamily } from '../types/layout';
+import type {
+  AnnotationAlign,
+  AnnotationFontFamily,
+  AnnotationVerticalAlign,
+} from '../types/layout';
 import { useLayoutStore } from '../store/useLayoutStore';
 import {
   getFreeShapeMetrics,
@@ -32,6 +40,7 @@ import {
 import { formatSmartMm, normalizeAngleDeg } from '../utils/units';
 import { PanelBox } from './PanelBox';
 import { DecimalInput } from './DecimalInput';
+import { ColorPickerPopover } from './ColorPickerPopover';
 import { DIMENSION_COLOR_SWATCHES } from './ToolsPanel';
 
 /**
@@ -185,6 +194,7 @@ export const ObjectInspectorPanel: React.FC = () => {
   const duplicateSelectedPolygons = useLayoutStore((s) => s.duplicateSelectedPolygons);
   const deletePolygon = useLayoutStore((s) => s.deletePolygon);
   const deleteSelectedPolygons = useLayoutStore((s) => s.deleteSelectedPolygons);
+  const mergeSelectedPolygons = useLayoutStore((s) => s.mergeSelectedPolygons);
   const movePolygonsToLayer = useLayoutStore((s) => s.movePolygonsToLayer);
   const openSaveLibraryModal = useLayoutStore((s) => s.openSaveLibraryModal);
   const explodeItemToShapes = useLayoutStore((s) => s.explodeItemToShapes);
@@ -766,14 +776,10 @@ export const ObjectInspectorPanel: React.FC = () => {
                     );
                   })}
                 </div>
-                <input
-                  type="color"
+                <ColorPickerPopover
                   value={selectedDimension.color || '#0369a1'}
-                  onChange={(e) =>
-                    updateDimension(selectedDimension.id, { color: e.target.value })
-                  }
-                  className="w-7 h-6 rounded border border-slate-300 cursor-pointer"
-                  title="Eigene Farbe wählen"
+                  onChange={(color) => updateDimension(selectedDimension.id, { color })}
+                  title="Farbpalette öffnen"
                 />
               </div>
             </div>
@@ -980,14 +986,15 @@ export const ObjectInspectorPanel: React.FC = () => {
                 <div className="flex items-center gap-0.5">
                   {(
                     [
-                      ['left', AlignLeft],
-                      ['center', AlignCenter],
-                      ['right', AlignRight],
-                    ] as [AnnotationAlign, typeof AlignLeft][]
-                  ).map(([al, Icon]) => (
+                      ['left', AlignLeft, 'Linksbündig'],
+                      ['center', AlignCenter, 'Horizontal zentriert'],
+                      ['right', AlignRight, 'Rechtsbündig'],
+                    ] as [AnnotationAlign, typeof AlignLeft, string][]
+                  ).map(([al, Icon, label]) => (
                     <button
                       key={al}
                       type="button"
+                      title={label}
                       onClick={() => updateAnnotation(selectedAnnotation.id, { align: al })}
                       className={`p-1.5 rounded border ${
                         selectedAnnotation.align === al
@@ -998,20 +1005,41 @@ export const ObjectInspectorPanel: React.FC = () => {
                       <Icon className="w-3.5 h-3.5" />
                     </button>
                   ))}
+                  <div className="w-px h-4 bg-slate-300 mx-0.5" />
+                  {(
+                    [
+                      ['top', AlignVerticalJustifyStart, 'Vertikal oben'],
+                      ['middle', AlignVerticalJustifyCenter, 'Vertikal mittig'],
+                      ['bottom', AlignVerticalJustifyEnd, 'Vertikal unten'],
+                    ] as [AnnotationVerticalAlign, typeof AlignVerticalJustifyStart, string][]
+                  ).map(([val, Icon, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      title={label}
+                      onClick={() => updateAnnotation(selectedAnnotation.id, { verticalAlign: val })}
+                      className={`p-1.5 rounded border ${
+                        (selectedAnnotation.verticalAlign ?? 'middle') === val
+                          ? 'bg-slate-800 text-white border-slate-800'
+                          : 'bg-white text-slate-700 border-slate-300'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                    </button>
+                  ))}
                 </div>
               </div>
 
-              {/* Farben */}
+              {/* Farben (Excel-Schnellauswahl) */}
               <div className="space-y-1.5 pt-1 border-t border-slate-200 text-xs">
                 <div className="flex items-center justify-between">
                   <span className="text-slate-600">Textfarbe</span>
-                  <input
-                    type="color"
+                  <ColorPickerPopover
                     value={selectedAnnotation.textColor}
-                    onChange={(e) =>
-                      updateAnnotation(selectedAnnotation.id, { textColor: e.target.value })
+                    onChange={(color) =>
+                      updateAnnotation(selectedAnnotation.id, { textColor: color })
                     }
-                    className="w-7 h-6 rounded border border-slate-300 cursor-pointer"
+                    title="Textfarbe wählen"
                   />
                 </div>
 
@@ -1030,15 +1058,17 @@ export const ObjectInspectorPanel: React.FC = () => {
                     Hintergrund
                   </label>
                   {selectedAnnotation.backgroundColor !== null && (
-                    <input
-                      type="color"
+                    <ColorPickerPopover
                       value={selectedAnnotation.backgroundColor}
-                      onChange={(e) =>
-                        updateAnnotation(selectedAnnotation.id, {
-                          backgroundColor: e.target.value,
-                        })
+                      onChange={(color) =>
+                        updateAnnotation(selectedAnnotation.id, { backgroundColor: color })
                       }
-                      className="w-7 h-6 rounded border border-slate-300 cursor-pointer"
+                      allowNone
+                      onClear={() =>
+                        updateAnnotation(selectedAnnotation.id, { backgroundColor: null })
+                      }
+                      noneLabel="Kein"
+                      title="Hintergrundfarbe wählen"
                     />
                   )}
                 </div>
@@ -1077,23 +1107,20 @@ export const ObjectInspectorPanel: React.FC = () => {
                           <option value={2}>Normal</option>
                           <option value={3}>Stark</option>
                         </select>
-                        <input
-                          type="color"
+                        <ColorPickerPopover
                           value={selectedAnnotation.borderColor}
-                          onChange={(e) =>
-                            updateAnnotation(selectedAnnotation.id, {
-                              borderColor: e.target.value,
-                            })
+                          onChange={(color) =>
+                            updateAnnotation(selectedAnnotation.id, { borderColor: color })
                           }
-                          className="w-7 h-6 rounded border border-slate-300 cursor-pointer"
+                          title="Rahmenfarbe wählen"
                         />
                       </div>
                     )}
                 </div>
               </div>
 
-              {/* Breite & Drehung */}
-              <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-200">
+              {/* Breite, optionale Höhe & Drehung */}
+              <div className="grid grid-cols-3 gap-1.5 pt-1 border-t border-slate-200">
                 <div>
                   <label className="block text-[11px] text-slate-600 mb-0.5">Breite (cm)</label>
                   <input
@@ -1106,7 +1133,29 @@ export const ObjectInspectorPanel: React.FC = () => {
                         width: Math.max(400, Number(e.target.value) * 10),
                       })
                     }
-                    className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono"
+                    className="w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label
+                    className="block text-[11px] text-slate-600 mb-0.5"
+                    title="Leer oder 0 = automatisch an Text anpassen"
+                  >
+                    Höhe (cm)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={20}
+                    placeholder="Auto"
+                    value={selectedAnnotation.height ? Math.round(selectedAnnotation.height / 10) : ''}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      updateAnnotation(selectedAnnotation.id, {
+                        height: v > 0 ? Math.max(200, v * 10) : undefined,
+                      });
+                    }}
+                    className="w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-xs font-mono"
                   />
                 </div>
                 <div>
@@ -1508,13 +1557,15 @@ export const ObjectInspectorPanel: React.FC = () => {
                         Füllung
                       </label>
                       {selectedPolygon.fill !== null && (
-                        <input
-                          type="color"
+                        <ColorPickerPopover
                           value={selectedPolygon.fill}
-                          onChange={(e) =>
-                            updatePolygon(selectedPolygon.id, { fill: e.target.value })
+                          onChange={(color) =>
+                            updatePolygon(selectedPolygon.id, { fill: color })
                           }
-                          className="w-8 h-6 rounded border border-slate-300 cursor-pointer"
+                          allowNone
+                          onClear={() => updatePolygon(selectedPolygon.id, { fill: null })}
+                          noneLabel="Keine"
+                          title="Füllfarbe wählen"
                         />
                       )}
                       <label className="inline-flex items-center gap-1.5 text-xs text-slate-800 cursor-pointer">
@@ -1559,13 +1610,12 @@ export const ObjectInspectorPanel: React.FC = () => {
                 <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200">
                   <div className="flex items-center gap-1.5">
                     <span className="text-xs text-slate-700">Rand</span>
-                    <input
-                      type="color"
+                    <ColorPickerPopover
                       value={selectedPolygon.stroke}
-                      onChange={(e) =>
-                        updatePolygon(selectedPolygon.id, { stroke: e.target.value })
+                      onChange={(color) =>
+                        updatePolygon(selectedPolygon.id, { stroke: color })
                       }
-                      className="w-7 h-6 rounded border border-slate-300 cursor-pointer"
+                      title="Randfarbe wählen"
                     />
                   </div>
                   <div className="flex items-center gap-1">
@@ -1638,6 +1688,19 @@ export const ObjectInspectorPanel: React.FC = () => {
               <PackagePlus className="w-4 h-4" />
               In Bibliothek speichern
             </button>
+
+            {selectedPolygons.filter((p) => (p.kind ?? 'polygon') !== 'polygon' || p.closed)
+              .length >= 2 && (
+              <button
+                type="button"
+                onClick={() => mergeSelectedPolygons()}
+                className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-semibold bg-violet-700 hover:bg-violet-800 text-white shadow-xs"
+                title="Sich berührende / überlappende Formen zu einem einzigen sauberen Polygon zusammenschweißen (z. B. L-Tisch)"
+              >
+                <Combine className="w-4 h-4" />
+                Formen verschmelzen (Union)
+              </button>
+            )}
 
             <GroupTransformControls
               angleDeg={multiAngle}
