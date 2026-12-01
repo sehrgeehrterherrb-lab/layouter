@@ -1,0 +1,1104 @@
+[
+  {
+    "id": "tpl-ea9c9882",
+    "name": "Gen3 Teil1",
+    "category": "Tische",
+    "parts": [
+      {
+        "id": "part-2842u6",
+        "kind": "rect",
+        "role": "body",
+        "x": -620,
+        "y": -320,
+        "width": 1240,
+        "height": 640,
+        "rotation": 0,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      }
+    ]
+  },
+  {
+    "id": "tpl-a62faa52",
+    "name": "Gen3 Teil2",
+    "category": "Tische",
+    "parts": [
+      {
+        "id": "part-x7fptt",
+        "kind": "rect",
+        "role": "body",
+        "x": -610,
+        "y": -320,
+        "width": 1220,
+        "height": 640,
+        "rotation": 0,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      }
+    ]
+  },
+  {
+    "id": "tpl-05979ec9",
+    "name": "Gen3 L-Form",
+    "category": "Tische",
+    "parts": [
+      {
+        "id": "part-norcg5",
+        "kind": "rect",
+        "role": "clearance",
+        "x": -939,
+        "y": 28,
+        "width": 1240,
+        "height": 1200,
+        "rotation": 0,
+        "fill": "#ffff00",
+        "stroke": "#ffff00"
+      },
+      {
+        "id": "part-idociq",
+        "kind": "rect",
+        "role": "body",
+        "x": 10,
+        "y": -320,
+        "width": 1220,
+        "height": 640,
+        "rotation": 90,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      },
+      {
+        "id": "part-2sq9t4",
+        "kind": "rect",
+        "role": "body",
+        "x": -940,
+        "y": -610,
+        "width": 1240,
+        "height": 640,
+        "rotation": 0,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      }
+    ]
+  },
+  {
+    "id": "tpl-dcca36ec",
+    "name": "Gen3 180°",
+    "category": "Tische",
+    "parts": [
+      {
+        "id": "part-ljff3u",
+        "kind": "rect",
+        "role": "clearance",
+        "x": -1231,
+        "y": 327.5,
+        "width": 2460,
+        "height": 1200,
+        "rotation": 0,
+        "fill": "#ffff00",
+        "stroke": "#ffff00"
+      },
+      {
+        "id": "part-hh4rse",
+        "kind": "rect",
+        "role": "body",
+        "x": 9,
+        "y": -319.5,
+        "width": 1220,
+        "height": 640,
+        "rotation": 0,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      },
+      {
+        "id": "part-por5zb",
+        "kind": "rect",
+        "role": "body",
+        "x": -1229,
+        "y": -320.5,
+        "width": 1240,
+        "height": 640,
+        "rotation": 0,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      }
+    ]
+  },
+  {
+    "id": "tpl-9cb183c2",
+    "name": "Gen4 Teil1 (groß)",
+    "category": "Tische",
+    "parts": [
+      {
+        "id": "part-kwohfy",
+        "kind": "rect",
+        "role": "body",
+        "x": -610,
+        "y": -330,
+        "width": 1220,
+        "height": 660,
+        "rotation": 0,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      }
+    ]
+  },
+  {
+    "id": "tpl-ff297085",
+    "name": "Gen4 Teil2 (klein)",
+    "category": "Tische",
+    "parts": [
+      {
+        "id": "part-zmgmnz",
+        "kind": "rect",
+        "role": "body",
+        "x": -350,
+        "y": -225,
+        "width": 700,
+        "height": 450,
+        "rotation": 0,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      }
+    ]
+  },
+  {
+    "id": "tpl-7ecce3fa",
+    "name": "Gen4 komplett, klassisch",
+    "category": "Tische",
+    "parts": [
+      {
+        "id": "part-uszl2n",
+        "kind": "rect",
+        "role": "body",
+        "x": -1065,
+        "y": 105,
+        "width": 700,
+        "height": 450,
+        "rotation": 270,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      },
+      {
+        "id": "part-kt59kg",
+        "kind": "rect",
+        "role": "body",
+        "x": 0,
+        "y": -400,
+        "width": 1220,
+        "height": 660,
+        "rotation": 90,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      },
+      {
+        "id": "part-w9gsy3",
+        "kind": "rect",
+        "role": "body",
+        "x": -940,
+        "y": -680,
+        "width": 1220,
+        "height": 660,
+        "rotation": 0,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      },
+      {
+        "id": "part-xcmhjb",
+        "kind": "rect",
+        "role": "clearance",
+        "x": -952.5,
+        "y": -20,
+        "width": 1895,
+        "height": 1204,
+        "rotation": 0,
+        "fill": "#ffff00",
+        "stroke": "#ffff00"
+      }
+    ]
+  },
+  {
+    "id": "tpl-525a5017",
+    "name": "Gen4 180°",
+    "category": "Tische",
+    "parts": [
+      {
+        "id": "part-cnkky9",
+        "kind": "rect",
+        "role": "body",
+        "x": 0,
+        "y": -330,
+        "width": 1220,
+        "height": 660,
+        "rotation": 0,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      },
+      {
+        "id": "part-822f8i",
+        "kind": "rect",
+        "role": "body",
+        "x": -1220,
+        "y": -330,
+        "width": 1220,
+        "height": 660,
+        "rotation": 0,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      },
+      {
+        "id": "part-pej0vf",
+        "kind": "rect",
+        "role": "clearance",
+        "x": -1220,
+        "y": 330,
+        "width": 2450,
+        "height": 1204,
+        "rotation": 0,
+        "fill": "#ffff00",
+        "stroke": "#ffff00"
+      }
+    ]
+  },
+  {
+    "id": "tpl-45a93ece",
+    "name": "80x80 Tisch",
+    "category": "Tische",
+    "parts": [
+      {
+        "id": "part-ihz97c",
+        "kind": "rect",
+        "role": "body",
+        "x": -400,
+        "y": -400,
+        "width": 800,
+        "height": 800,
+        "rotation": 0,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      }
+    ]
+  },
+  {
+    "id": "tpl-6c1e0e7a",
+    "name": "120x80 Tisch",
+    "category": "Tische",
+    "parts": [
+      {
+        "id": "part-jepdqq",
+        "kind": "rect",
+        "role": "body",
+        "x": -600,
+        "y": -400,
+        "width": 1200,
+        "height": 800,
+        "rotation": 0,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      }
+    ]
+  },
+  {
+    "id": "tpl-82d86ca0",
+    "name": "160x80 Tisch",
+    "category": "Tische",
+    "parts": [
+      {
+        "id": "part-t1ci0d",
+        "kind": "rect",
+        "role": "body",
+        "x": -800,
+        "y": -400,
+        "width": 1600,
+        "height": 800,
+        "rotation": 0,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      }
+    ]
+  },
+  {
+    "id": "tpl-8732ca46",
+    "name": "30er Regal",
+    "category": "Regale",
+    "parts": [
+      {
+        "id": "part-clrusu",
+        "kind": "rect",
+        "role": "body",
+        "x": -175,
+        "y": -150,
+        "width": 350,
+        "height": 300,
+        "rotation": 90,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      },
+      {
+        "id": "part-7e7b61",
+        "kind": "rect",
+        "role": "clearance",
+        "x": -152,
+        "y": 174,
+        "width": 300,
+        "height": 1200,
+        "rotation": 0,
+        "fill": "#ffff00",
+        "stroke": "#ffff00"
+      }
+    ]
+  },
+  {
+    "id": "tpl-76388bb6",
+    "name": "45er Regal",
+    "category": "Regale",
+    "parts": [
+      {
+        "id": "part-nzmbrs",
+        "kind": "rect",
+        "role": "body",
+        "x": -175,
+        "y": -225,
+        "width": 350,
+        "height": 450,
+        "rotation": 90,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      },
+      {
+        "id": "part-zoej64",
+        "kind": "rect",
+        "role": "clearance",
+        "x": -227,
+        "y": 174,
+        "width": 450,
+        "height": 1200,
+        "rotation": 0,
+        "fill": "#ffff00",
+        "stroke": "#ffff00"
+      }
+    ]
+  },
+  {
+    "id": "tpl-562b6ea6",
+    "name": "60er Regal",
+    "category": "Regale",
+    "parts": [
+      {
+        "id": "part-u3d9jh",
+        "kind": "rect",
+        "role": "body",
+        "x": -175,
+        "y": -305,
+        "width": 350,
+        "height": 610,
+        "rotation": 90,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      },
+      {
+        "id": "part-amsgzh",
+        "kind": "rect",
+        "role": "clearance",
+        "x": -302,
+        "y": 174,
+        "width": 600,
+        "height": 1200,
+        "rotation": 0,
+        "fill": "#ffff00",
+        "stroke": "#ffff00"
+      }
+    ]
+  },
+  {
+    "id": "tpl-2afc442d",
+    "name": "80er Regal",
+    "category": "Regale",
+    "parts": [
+      {
+        "id": "part-umer9s",
+        "kind": "rect",
+        "role": "body",
+        "x": -175,
+        "y": -400,
+        "width": 350,
+        "height": 800,
+        "rotation": 90,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      },
+      {
+        "id": "part-1hsnk2",
+        "kind": "rect",
+        "role": "clearance",
+        "x": -402,
+        "y": 174,
+        "width": 800,
+        "height": 1200,
+        "rotation": 0,
+        "fill": "#ffff00",
+        "stroke": "#ffff00"
+      }
+    ]
+  },
+  {
+    "id": "tpl-a5af9beb",
+    "name": "100er Regal",
+    "category": "Regale",
+    "parts": [
+      {
+        "id": "part-wpo49r",
+        "kind": "rect",
+        "role": "body",
+        "x": -175,
+        "y": -500,
+        "width": 350,
+        "height": 1000,
+        "rotation": 90,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      },
+      {
+        "id": "part-3lzxaq",
+        "kind": "rect",
+        "role": "clearance",
+        "x": -502,
+        "y": 174,
+        "width": 1000,
+        "height": 1200,
+        "rotation": 0,
+        "fill": "#ffff00",
+        "stroke": "#ffff00"
+      }
+    ]
+  },
+  {
+    "id": "tpl-aba7fc57",
+    "name": "120er Regal",
+    "category": "Regale",
+    "parts": [
+      {
+        "id": "part-wr7adg",
+        "kind": "rect",
+        "role": "body",
+        "x": -175,
+        "y": -600,
+        "width": 350,
+        "height": 1200,
+        "rotation": 90,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      },
+      {
+        "id": "part-lefqx2",
+        "kind": "rect",
+        "role": "clearance",
+        "x": -602,
+        "y": 174,
+        "width": 1200,
+        "height": 1200,
+        "rotation": 0,
+        "fill": "#ffff00",
+        "stroke": "#ffff00"
+      }
+    ]
+  },
+  {
+    "id": "tpl-fos-regal-120",
+    "name": "FOS-Regal 120er",
+    "category": "Regale",
+    "widthMm": 1200,
+    "depthMm": 500,
+    "clearanceDepthMm": 1200,
+    "fill": "#cbd5e1",
+    "stroke": "#334155",
+    "clearanceFill": "#ffff00",
+    "clearanceStroke": "#ffff00"
+  },
+  {
+    "id": "tpl-fos-regal-150",
+    "name": "FOS-Regal 150er",
+    "category": "Regale",
+    "widthMm": 1500,
+    "depthMm": 500,
+    "clearanceDepthMm": 1200,
+    "fill": "#cbd5e1",
+    "stroke": "#334155",
+    "clearanceFill": "#ffff00",
+    "clearanceStroke": "#ffff00"
+  },
+  {
+    "id": "tpl-693a5ac2",
+    "name": "Verteilregal 0,88m",
+    "category": "Möbel",
+    "parts": [
+      {
+        "id": "part-aygx4b",
+        "kind": "rect",
+        "role": "body",
+        "x": -440,
+        "y": -250,
+        "width": 880,
+        "height": 500,
+        "rotation": 180,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      },
+      {
+        "id": "part-35cc4q",
+        "kind": "rect",
+        "role": "clearance",
+        "x": -442,
+        "y": 247,
+        "width": 880,
+        "height": 1200,
+        "rotation": 0,
+        "fill": "#ffff00",
+        "stroke": "#ffff00"
+      }
+    ]
+  },
+  {
+    "id": "tpl-e348fa3a",
+    "name": "Verteilregal 1m",
+    "category": "Möbel",
+    "parts": [
+      {
+        "id": "part-u23y88",
+        "kind": "rect",
+        "role": "body",
+        "x": -500,
+        "y": -250,
+        "width": 1000,
+        "height": 500,
+        "rotation": 180,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      },
+      {
+        "id": "part-rg7sxs",
+        "kind": "rect",
+        "role": "clearance",
+        "x": -502,
+        "y": 247,
+        "width": 1000,
+        "height": 1200,
+        "rotation": 0,
+        "fill": "#ffff00",
+        "stroke": "#ffff00"
+      }
+    ]
+  },
+  {
+    "id": "tpl-15f145c2",
+    "name": "Verteilregal 1,15m",
+    "category": "Möbel",
+    "parts": [
+      {
+        "id": "part-rl3im9",
+        "kind": "rect",
+        "role": "body",
+        "x": -575,
+        "y": -250,
+        "width": 1150,
+        "height": 500,
+        "rotation": 180,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      },
+      {
+        "id": "part-ba03ml",
+        "kind": "rect",
+        "role": "clearance",
+        "x": -577,
+        "y": 247,
+        "width": 1150,
+        "height": 1200,
+        "rotation": 0,
+        "fill": "#ffff00",
+        "stroke": "#ffff00"
+      }
+    ]
+  },
+  {
+    "id": "tpl-30abb609",
+    "name": "Verteilregal 1,52m",
+    "category": "Möbel",
+    "parts": [
+      {
+        "id": "part-3yd72d",
+        "kind": "rect",
+        "role": "body",
+        "x": -760,
+        "y": -250,
+        "width": 1520,
+        "height": 500,
+        "rotation": 180,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      },
+      {
+        "id": "part-i40idx",
+        "kind": "rect",
+        "role": "clearance",
+        "x": -762,
+        "y": 247,
+        "width": 1520,
+        "height": 1200,
+        "rotation": 0,
+        "fill": "#ffff00",
+        "stroke": "#ffff00"
+      }
+    ]
+  },
+  {
+    "id": "tpl-3978d3ee",
+    "name": "Verteilregal 1,63m",
+    "category": "Möbel",
+    "parts": [
+      {
+        "id": "part-k3fiml",
+        "kind": "rect",
+        "role": "body",
+        "x": -815,
+        "y": -250,
+        "width": 1630,
+        "height": 500,
+        "rotation": 180,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      },
+      {
+        "id": "part-tta7la",
+        "kind": "rect",
+        "role": "clearance",
+        "x": -817,
+        "y": 247,
+        "width": 1630,
+        "height": 1200,
+        "rotation": 0,
+        "fill": "#ffff00",
+        "stroke": "#ffff00"
+      }
+    ]
+  },
+  {
+    "id": "tpl-34c1eb76",
+    "name": "Verteilregal 1,75m",
+    "category": "Möbel",
+    "parts": [
+      {
+        "id": "part-0zfba8",
+        "kind": "rect",
+        "role": "body",
+        "x": -875,
+        "y": -250,
+        "width": 1750,
+        "height": 500,
+        "rotation": 180,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      },
+      {
+        "id": "part-8zvmmf",
+        "kind": "rect",
+        "role": "clearance",
+        "x": -877,
+        "y": 247,
+        "width": 1750,
+        "height": 1200,
+        "rotation": 0,
+        "fill": "#ffff00",
+        "stroke": "#ffff00"
+      }
+    ]
+  },
+  {
+    "id": "tpl-20001b6f",
+    "name": "Formblattschrank",
+    "category": "Möbel",
+    "parts": [
+      {
+        "id": "part-lilwat",
+        "kind": "rect",
+        "role": "body",
+        "x": -675,
+        "y": -225,
+        "width": 1350,
+        "height": 450,
+        "rotation": 180,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      }
+    ]
+  },
+  {
+    "id": "tpl-4865a422",
+    "name": "Ableitgestell",
+    "category": "Möbel",
+    "parts": [
+      {
+        "id": "part-kzuzte",
+        "kind": "rect",
+        "role": "body",
+        "x": -750,
+        "y": -275,
+        "width": 1500,
+        "height": 550,
+        "rotation": 180,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      }
+    ]
+  },
+  {
+    "id": "tpl-3ece6bf3",
+    "name": "Bügelwagen",
+    "category": "Transportmittel",
+    "parts": [
+      {
+        "id": "part-hepm1r",
+        "kind": "rect",
+        "role": "body",
+        "x": -610,
+        "y": -285,
+        "width": 1220,
+        "height": 570,
+        "rotation": 0,
+        "fill": "#bbf7d0",
+        "stroke": "#166534"
+      }
+    ]
+  },
+  {
+    "id": "tpl-f65a1739",
+    "name": "Paketwagen klein/alt",
+    "category": "Transportmittel",
+    "parts": [
+      {
+        "id": "part-5luh2a",
+        "kind": "rect",
+        "role": "body",
+        "x": -600,
+        "y": -400,
+        "width": 1200,
+        "height": 800,
+        "rotation": 0,
+        "fill": "#bbf7d0",
+        "stroke": "#166534"
+      }
+    ]
+  },
+  {
+    "id": "tpl-79e25ef6",
+    "name": "Paketwagen groß/neu",
+    "category": "Transportmittel",
+    "parts": [
+      {
+        "id": "part-azozyz",
+        "kind": "rect",
+        "role": "body",
+        "x": -595,
+        "y": -495,
+        "width": 1190,
+        "height": 990,
+        "rotation": 0,
+        "fill": "#bbf7d0",
+        "stroke": "#166534"
+      }
+    ]
+  },
+  {
+    "id": "tpl-117f7874",
+    "name": "RBeh",
+    "category": "Transportmittel",
+    "parts": [
+      {
+        "id": "part-yuneze",
+        "kind": "rect",
+        "role": "body",
+        "x": -640,
+        "y": -500,
+        "width": 1280,
+        "height": 1000,
+        "rotation": 0,
+        "fill": "#bbf7d0",
+        "stroke": "#166534"
+      }
+    ]
+  },
+  {
+    "id": "tpl-2ce1f779",
+    "name": "Etagenwagen klein",
+    "category": "Transportmittel",
+    "parts": [
+      {
+        "id": "part-3uprbh",
+        "kind": "rect",
+        "role": "body",
+        "x": -450,
+        "y": -250,
+        "width": 900,
+        "height": 500,
+        "rotation": 0,
+        "fill": "#bbf7d0",
+        "stroke": "#166534"
+      }
+    ]
+  },
+  {
+    "id": "tpl-585cac92",
+    "name": "Startklar x+60 (einzel)",
+    "category": "Transportmittel",
+    "parts": [
+      {
+        "id": "part-1dwjen",
+        "kind": "rect",
+        "role": "clearance",
+        "x": -950,
+        "y": 311,
+        "width": 1875,
+        "height": 1200,
+        "rotation": 0,
+        "fill": "#ffff00",
+        "stroke": "#ffff00"
+      },
+      {
+        "id": "part-3dpanm",
+        "kind": "rect",
+        "role": "body",
+        "x": 325.5,
+        "y": -300,
+        "width": 600,
+        "height": 600,
+        "rotation": 0,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      },
+      {
+        "id": "part-mh9su4",
+        "kind": "rect",
+        "role": "body",
+        "x": -925.5,
+        "y": -300,
+        "width": 1220,
+        "height": 600,
+        "rotation": 0,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      }
+    ]
+  },
+  {
+    "id": "tpl-8d318982",
+    "name": "Startklar Lang x+90+x",
+    "category": "Transportmittel",
+    "parts": [
+      {
+        "id": "part-cr3rt0",
+        "kind": "rect",
+        "role": "clearance",
+        "x": -1670,
+        "y": 298.5,
+        "width": 3340,
+        "height": 1200,
+        "rotation": 0,
+        "fill": "#ffff00",
+        "stroke": "#ffff00"
+      },
+      {
+        "id": "part-pt5adl",
+        "kind": "rect",
+        "role": "body",
+        "x": -1669,
+        "y": -299.5,
+        "width": 1220,
+        "height": 600,
+        "rotation": 0,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      },
+      {
+        "id": "part-7951wm",
+        "kind": "rect",
+        "role": "body",
+        "x": 449,
+        "y": -299.5,
+        "width": 1220,
+        "height": 600,
+        "rotation": 0,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      },
+      {
+        "id": "part-u3ouoy",
+        "kind": "rect",
+        "role": "body",
+        "x": -453,
+        "y": -300.5,
+        "width": 900,
+        "height": 600,
+        "rotation": 0,
+        "fill": "#cbd5e1",
+        "stroke": "#334155"
+      }
+    ]
+  },
+  {
+    "id": "tpl-7c208e29",
+    "name": "Trommelwertgelass",
+    "category": "Allgemein",
+    "parts": [
+      {
+        "id": "part-5ez2sf",
+        "kind": "rect",
+        "role": "body",
+        "x": -190,
+        "y": -200,
+        "width": 380,
+        "height": 400,
+        "rotation": 0,
+        "fill": "#c8ffc8",
+        "stroke": "#000000"
+      }
+    ]
+  },
+  {
+    "id": "tpl-040ee427",
+    "name": "Ladeschrank Fahrräder",
+    "category": "Allgemein",
+    "parts": [
+      {
+        "id": "part-yzyqsl",
+        "kind": "rect",
+        "role": "body",
+        "x": -330,
+        "y": -260,
+        "width": 660,
+        "height": 520,
+        "rotation": 0,
+        "fill": "#c8ffc8",
+        "stroke": "#000000"
+      }
+    ]
+  },
+  {
+    "id": "tpl-bau-wand-200",
+    "name": "Wand",
+    "category": "Bauelemente",
+    "widthMm": 5000,
+    "depthMm": 250,
+    "resizable": true,
+    "fill": "#475569",
+    "stroke": "#0f172a"
+  },
+  {
+    "id": "tpl-bau-wand-100",
+    "name": "Trennwand",
+    "category": "Bauelemente",
+    "widthMm": 2000,
+    "depthMm": 150,
+    "resizable": true,
+    "fill": "#94a3b8",
+    "stroke": "#334155"
+  },
+  {
+    "id": "tpl-bau-saeule-40",
+    "name": "Säule / Träger",
+    "category": "Bauelemente",
+    "widthMm": 400,
+    "depthMm": 400,
+    "resizable": true,
+    "fill": "#475569",
+    "stroke": "#0f172a"
+  },
+  {
+    "id": "tpl-bau-tuer-100",
+    "name": "Tür",
+    "category": "Bauelemente",
+    "widthMm": 800,
+    "depthMm": 150,
+    "clearanceDepthMm": 800,
+    "resizable": true,
+    "clearanceScalesWithWidth": true,
+    "fill": "#92400e",
+    "stroke": "#451a03",
+    "clearanceFill": "#f59e0b",
+    "clearanceStroke": "#b45309"
+  },
+  {
+    "id": "tpl-bau-tor-300",
+    "name": "Hallentor",
+    "category": "Bauelemente",
+    "resizable": true,
+    "parts": [
+      {
+        "id": "tpl-bau-tor-frame",
+        "kind": "rect",
+        "role": "body",
+        "x": 0,
+        "y": 0,
+        "width": 3000,
+        "height": 280,
+        "rotation": 0,
+        "fill": "#f97316",
+        "stroke": "#9a3412"
+      },
+      {
+        "id": "tpl-bau-tor-leaf",
+        "kind": "rect",
+        "role": "body",
+        "x": 120,
+        "y": 70,
+        "width": 2760,
+        "height": 140,
+        "rotation": 0,
+        "fill": "#fed7aa",
+        "stroke": "#c2410c"
+      },
+      {
+        "id": "tpl-bau-tor-clearance",
+        "kind": "rect",
+        "role": "clearance",
+        "x": 0,
+        "y": 280,
+        "width": 3000,
+        "height": 2000,
+        "rotation": 0,
+        "fill": "#fb923c",
+        "stroke": "#ea580c"
+      }
+    ]
+  },
+  {
+    "id": "tpl-bau-fenster-120",
+    "name": "Fenster",
+    "category": "Bauelemente",
+    "resizable": true,
+    "parts": [
+      {
+        "id": "tpl-bau-fenster-frame",
+        "kind": "rect",
+        "role": "body",
+        "x": 0,
+        "y": 0,
+        "width": 1200,
+        "height": 200,
+        "rotation": 0,
+        "fill": "#e0f2fe",
+        "stroke": "#0369a1"
+      },
+      {
+        "id": "tpl-bau-fenster-glass",
+        "kind": "rect",
+        "role": "body",
+        "x": 40,
+        "y": 75,
+        "width": 1120,
+        "height": 50,
+        "rotation": 0,
+        "fill": "#7dd3fc",
+        "stroke": "#0284c7"
+      }
+    ]
+  }
+]
