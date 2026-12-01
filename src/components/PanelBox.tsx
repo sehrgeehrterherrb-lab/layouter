@@ -17,50 +17,58 @@ const TONE_STYLES: Record<
     wrapper: string;
     header: string;
     title: string;
+    iconBtn: string;
     body: string;
   }
 > = {
   indigo: {
-    wrapper: 'border-indigo-300 bg-indigo-50/75 shadow-xs',
-    header: 'bg-indigo-100/95 border-b border-indigo-200/90 hover:bg-indigo-200/60',
-    title: 'text-indigo-950',
-    body: 'bg-indigo-50/50',
+    wrapper: 'border-amber-400/90 bg-white/95 shadow-xs',
+    header: 'bg-[#FFCC00] border-b border-amber-500/70 hover:bg-[#f5c400]',
+    title: 'text-neutral-900',
+    iconBtn: 'text-neutral-800 hover:bg-black/10',
+    body: 'bg-white/95',
   },
   amber: {
-    wrapper: 'border-amber-300 bg-amber-50/70 shadow-xs',
-    header: 'bg-amber-100/95 border-b border-amber-200/90 hover:bg-amber-200/55',
-    title: 'text-amber-950',
-    body: 'bg-amber-50/45',
-  },
-  emerald: {
-    wrapper: 'border-emerald-300 bg-emerald-50/70 shadow-xs',
-    header: 'bg-emerald-100/95 border-b border-emerald-200/90 hover:bg-emerald-200/55',
-    title: 'text-emerald-950',
-    body: 'bg-emerald-50/45',
-  },
-  rose: {
-    wrapper: 'border-rose-300 bg-rose-50/70 shadow-xs',
-    header: 'bg-rose-100/95 border-b border-rose-200/90 hover:bg-rose-200/55',
-    title: 'text-rose-950',
-    body: 'bg-rose-50/45',
-  },
-  violet: {
-    wrapper: 'border-violet-300 bg-violet-50/70 shadow-xs',
-    header: 'bg-violet-100/95 border-b border-violet-200/90 hover:bg-violet-200/55',
-    title: 'text-violet-950',
-    body: 'bg-violet-50/45',
+    wrapper: 'border-amber-400/90 bg-white/95 shadow-xs',
+    header: 'bg-[#FFCC00] border-b border-amber-500/70 hover:bg-[#f5c400]',
+    title: 'text-neutral-900',
+    iconBtn: 'text-neutral-800 hover:bg-black/10',
+    body: 'bg-white/95',
   },
   sky: {
-    wrapper: 'border-sky-300 bg-sky-50/70 shadow-xs',
-    header: 'bg-sky-100/95 border-b border-sky-200/90 hover:bg-sky-200/55',
-    title: 'text-sky-950',
-    body: 'bg-sky-50/45',
+    wrapper: 'border-neutral-700/80 bg-white/95 shadow-xs',
+    header: 'bg-neutral-800 border-b-2 border-[#D40511] hover:bg-neutral-700',
+    title: 'text-white',
+    iconBtn: 'text-neutral-200 hover:bg-white/15',
+    body: 'bg-white/95',
+  },
+  emerald: {
+    wrapper: 'border-neutral-400/80 bg-white/95 shadow-xs',
+    header: 'bg-neutral-800 border-b border-neutral-700 hover:bg-neutral-700',
+    title: 'text-white',
+    iconBtn: 'text-neutral-300 hover:bg-white/15',
+    body: 'bg-white/95',
+  },
+  rose: {
+    wrapper: 'border-neutral-400/80 bg-white/95 shadow-xs',
+    header: 'bg-neutral-800 border-b border-neutral-700 hover:bg-neutral-700',
+    title: 'text-white',
+    iconBtn: 'text-neutral-300 hover:bg-white/15',
+    body: 'bg-white/95',
+  },
+  violet: {
+    wrapper: 'border-neutral-400/80 bg-white/95 shadow-xs',
+    header: 'bg-neutral-800 border-b border-neutral-700 hover:bg-neutral-700',
+    title: 'text-white',
+    iconBtn: 'text-neutral-300 hover:bg-white/15',
+    body: 'bg-white/95',
   },
   stone: {
-    wrapper: 'border-stone-300 bg-stone-100/90 shadow-xs',
-    header: 'bg-stone-200/90 border-b border-stone-300/80 hover:bg-stone-300/60',
-    title: 'text-stone-800',
-    body: 'bg-stone-100/70',
+    wrapper: 'border-neutral-400/80 bg-white/95 shadow-xs',
+    header: 'bg-neutral-800 border-b border-neutral-700 hover:bg-neutral-700',
+    title: 'text-white',
+    iconBtn: 'text-neutral-300 hover:bg-white/15',
+    body: 'bg-neutral-50/95',
   },
 };
 
@@ -240,7 +248,7 @@ export const PanelBox: React.FC<PanelBoxProps> = ({
               <button
                 type="button"
                 onClick={() => movePanelToDock(panelId, 'left')}
-                className="p-1 rounded hover:bg-black/10 text-slate-700"
+                className={`p-1 rounded ${styles.iconBtn}`}
                 title="Links andocken"
               >
                 <PanelLeft className="w-3 h-3" />
@@ -248,7 +256,7 @@ export const PanelBox: React.FC<PanelBoxProps> = ({
               <button
                 type="button"
                 onClick={() => movePanelToDock(panelId, 'right')}
-                className="p-1 rounded hover:bg-black/10 text-slate-700"
+                className={`p-1 rounded ${styles.iconBtn}`}
                 title="Rechts andocken"
               >
                 <PanelRight className="w-3 h-3" />
@@ -258,7 +266,7 @@ export const PanelBox: React.FC<PanelBoxProps> = ({
             <button
               type="button"
               onClick={() => floatPanel(panelId)}
-              className="p-1 rounded hover:bg-black/10 text-slate-600 opacity-65 hover:opacity-100"
+              className={`p-1 rounded opacity-75 hover:opacity-100 ${styles.iconBtn}`}
               title="Fenster abdocken (frei verschiebbar)"
             >
               <ExternalLink className="w-3 h-3" />

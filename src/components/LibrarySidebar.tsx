@@ -200,7 +200,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
     <PanelBox
       panelId="library"
       title="Bibliothek"
-      icon={<Package className="w-3.5 h-3.5 text-amber-800" />}
+      icon={<Package className="w-3.5 h-3.5 text-neutral-900" />}
       tone="amber"
       growWhenOpen={true}
     >

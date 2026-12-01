@@ -206,10 +206,10 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
           style={{ paddingLeft: `${depth * 12 + 6}px` }}
           className={`flex items-center gap-1.5 pr-1.5 py-1 rounded-md text-xs transition border cursor-pointer ${
             isActive
-              ? 'bg-indigo-600 text-white border-indigo-700 font-medium shadow-xs'
+              ? 'bg-neutral-800 text-white border-neutral-900 border-l-4 border-l-[#FFCC00] font-medium shadow-xs'
               : isRoot
-                ? 'bg-indigo-100/85 text-indigo-950 border-indigo-300 font-semibold hover:bg-indigo-200/70'
-                : 'bg-white/85 text-slate-800 border-indigo-200/60 hover:bg-indigo-100/60'
+                ? 'bg-amber-50/90 text-neutral-900 border-amber-300 font-semibold hover:bg-amber-100/80'
+                : 'bg-white text-slate-800 border-slate-200 hover:bg-amber-50/60'
           } ${!effVisible && !isActive ? 'opacity-55' : ''}`}
           title={
             isRoot
@@ -225,7 +225,7 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
                 toggleLayerCollapsed(layer.id);
               }}
               className={`p-0.5 rounded shrink-0 ${
-                isActive ? 'hover:bg-indigo-500' : 'hover:bg-indigo-200/70 text-indigo-700'
+                isActive ? 'hover:bg-neutral-700 text-[#FFCC00]' : 'hover:bg-amber-200/60 text-neutral-700'
               }`}
             >
               {layer.collapsed ? (
@@ -239,15 +239,15 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
           )}
 
           {isRoot ? (
-            <MapIcon className="w-3.5 h-3.5 shrink-0 text-indigo-700" />
+            <MapIcon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-[#FFCC00]' : 'text-neutral-700'}`} />
           ) : layer.parentId === ROOT_FLOORPLAN_LAYER_ID ? (
             <FolderTree
-              className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-indigo-100' : 'text-indigo-600'}`}
+              className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-[#FFCC00]' : 'text-neutral-600'}`}
             />
           ) : (
             <span
               className={`w-2 h-2 rounded-full shrink-0 ${
-                isActive ? 'bg-white' : 'bg-indigo-400'
+                isActive ? 'bg-[#FFCC00]' : 'bg-amber-500'
               }`}
             />
           )}
@@ -412,13 +412,13 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
     <PanelBox
       panelId="layers"
       title="Ebenen & Varianten"
-      icon={<Layers className="w-3.5 h-3.5 text-indigo-700" />}
+      icon={<Layers className="w-3.5 h-3.5 text-neutral-900" />}
       tone="indigo"
       headerRight={
         <button
           type="button"
           onClick={() => addLayer(ROOT_FLOORPLAN_LAYER_ID)}
-          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] font-medium bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs"
+          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] font-semibold bg-neutral-900 hover:bg-neutral-800 text-[#FFCC00] shadow-xs"
           title="Neue Stellplan-Variante unter Grundriss anlegen"
         >
           <Plus className="w-3 h-3" />

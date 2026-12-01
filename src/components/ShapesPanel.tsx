@@ -66,7 +66,7 @@ export const ShapesPanel: React.FC = () => {
     <PanelBox
       panelId="shapes"
       title="Formen zeichnen"
-      icon={<Shapes className="w-3.5 h-3.5 text-violet-800" />}
+      icon={<Shapes className="w-3.5 h-3.5 text-neutral-200" />}
       tone="violet"
       autoOpenWhen={isShapeToolActive}
       headerRight={

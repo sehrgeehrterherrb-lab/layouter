@@ -274,8 +274,8 @@ export const ObjectInspectorPanel: React.FC = () => {
     <PanelBox
       panelId="inspector"
       title="Objekt & Arbeitsplatz"
-      icon={<SlidersHorizontal className="w-3.5 h-3.5 text-emerald-800" />}
-      tone="emerald"
+      icon={<SlidersHorizontal className="w-3.5 h-3.5 text-[#FFCC00]" />}
+      tone="sky"
       growWhenOpen={true}
     >
       <div className="p-3 space-y-3.5 overflow-y-auto flex-1">
@@ -1841,7 +1841,7 @@ export const ShortcutsPanel: React.FC = () => {
     <PanelBox
       panelId="shortcuts"
       title="Tastenkürzel"
-      icon={<Keyboard className="w-3.5 h-3.5 text-stone-700" />}
+      icon={<Keyboard className="w-3.5 h-3.5 text-neutral-300" />}
       tone="stone"
     >
       <ul className="p-2.5 text-[11px] text-stone-700 space-y-1 overflow-y-auto">

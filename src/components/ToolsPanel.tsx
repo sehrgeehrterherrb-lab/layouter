@@ -48,8 +48,8 @@ export const ToolsPanel: React.FC<ToolsPanelProps> = ({ onQuickAddAnnotation }) 
     <PanelBox
       panelId="tools"
       title="Maße & Beschriftungen"
-      icon={<PenTool className="w-3.5 h-3.5 text-sky-800" />}
-      tone="sky"
+      icon={<PenTool className="w-3.5 h-3.5 text-neutral-200" />}
+      tone="emerald"
       autoOpenWhen={isToolActive}
       headerRight={
         isToolActive ? (
