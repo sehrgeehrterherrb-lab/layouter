@@ -18,6 +18,7 @@ import {
   loadImageAsync,
   renderCompleteSheetToCanvas,
   type ExportOptions,
+  type ExportStyle,
   type PaperFormat,
   type PaperOrientation,
   type ScaleMode,
@@ -49,6 +50,7 @@ export const ExportModal: React.FC = () => {
   const [paperFormat, setPaperFormat] = useState<PaperFormat>('a4');
   const [orientation, setOrientation] = useState<PaperOrientation>('landscape');
   const [scaleMode, setScaleMode] = useState<ScaleMode>('fit');
+  const [exportStyle, setExportStyle] = useState<ExportStyle>('color');
   const [cropMode, setCropMode] = useState<'all' | 'custom'>('all');
 
   const [includeFloorPlan, setIncludeFloorPlan] = useState(true);
@@ -104,6 +106,7 @@ export const ExportModal: React.FC = () => {
     paperFormat,
     orientation,
     scaleMode,
+    exportStyle,
     cropMode: cropMode === 'custom' && exportCropRect ? 'custom' : 'all',
     cropRect: exportCropRect,
     includeFloorPlan,
@@ -155,6 +158,7 @@ export const ExportModal: React.FC = () => {
     paperFormat,
     orientation,
     scaleMode,
+    exportStyle,
     cropMode,
     exportCropRect,
     includeFloorPlan,
@@ -413,6 +417,19 @@ export const ExportModal: React.FC = () => {
                       {opt.label}
                     </option>
                   ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] text-slate-600 mb-1">Darstellungsstil</label>
+                <select
+                  value={exportStyle}
+                  onChange={(e) => setExportStyle(e.target.value as ExportStyle)}
+                  className="w-full rounded-md border border-indigo-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-indigo-600"
+                >
+                  <option value="color">Farbe (Original)</option>
+                  <option value="bw">Schwarz-Weiß (Druck)</option>
+                  <option value="blueprint">Blaupause (Technisch)</option>
                 </select>
               </div>
             </div>

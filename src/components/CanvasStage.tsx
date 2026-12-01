@@ -44,6 +44,10 @@ import {
   type RulerFloorPlanMode,
   type RulerScene,
 } from '../utils/rulerGeometry';
+import {
+  buildProcessedFloorPlanSource,
+  DEFAULT_FLOORPLAN_BW_THRESHOLD,
+} from '../utils/floorPlanFilter';
 import { DimensionLineShape } from './DimensionLineShape';
 import { AnnotationShape } from './AnnotationShape';
 import { FreePolygonShape } from './FreePolygonShape';
@@ -98,6 +102,14 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   const coordContainerRef = useRef<HTMLDivElement | null>(null);
   const coordTextRef = useRef<HTMLSpanElement | null>(null);
   const zoneCursorRef = useRef<Konva.Circle | null>(null);
+  const fpEraseRectRef = useRef<Konva.Rect | null>(null);
+  const fpEraseBrushLineRef = useRef<Konva.Line | null>(null);
+  const fpEraseCursorRef = useRef<Konva.Circle | null>(null);
+  const fpEraseDraftRef = useRef<
+    | { kind: 'rect'; x1: number; y1: number; x2: number; y2: number }
+    | { kind: 'brush'; pointsMm: number[] }
+    | null
+  >(null);
   const rulerShapeRef = useRef<Konva.Shape | null>(null);
   const rulerAutoRef = useRef<RulerAutoResult | null>(null);
   const dragRulerRef = useRef<{
@@ -251,9 +263,13 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   const openExportModal = useLayoutStore((s) => s.openExportModal);
   const resolveTemplate = useLayoutStore((s) => s.resolveTemplate);
   const updateFloorPlanSettings = useLayoutStore((s) => s.updateFloorPlanSettings);
+  const addFloorPlanEraseOp = useLayoutStore((s) => s.addFloorPlanEraseOp);
+  const floorPlanEraserSizeMm = useLayoutStore((s) => s.floorPlanEraserSizeMm);
 
   const isPanTool = activeTool === 'pan';
   const isRulerTool = activeTool === 'ruler';
+  const isFloorPlanEraseTool =
+    activeTool === 'floorplan-erase-rect' || activeTool === 'floorplan-erase-brush';
   const isZoneTool = activeTool === 'zone-paint' || activeTool === 'zone-erase';
   const isDimensionTool = activeTool === 'dimension';
   const isPolygonTool = activeTool === 'polygon';
@@ -379,20 +395,36 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     return buildRulerScene(visibleItems, visiblePolygons, resolveTemplate, showClearance);
   }, [isRulerTool, resolveTemplate, showClearance, visibleItems, visiblePolygons]);
 
+  // Gefiltertes & radiertes Grundriss-Bild (zerstörungsfrei gecacht für Canvas + Lineal)
+  const processedFloorPlanImg = useMemo(() => {
+    if (!floorPlanImg) return null;
+    const fpData = project.floorPlan;
+    return buildProcessedFloorPlanSource(floorPlanImg, {
+      mode: fpData.displayMode ?? 'color',
+      bwThreshold: fpData.bwThreshold ?? DEFAULT_FLOORPLAN_BW_THRESHOLD,
+      eraserOps: fpData.eraserOps,
+    });
+  }, [
+    floorPlanImg,
+    project.floorPlan.displayMode,
+    project.floorPlan.bwThreshold,
+    project.floorPlan.eraserOps,
+  ]);
+
   // Einmalige Graustufen-Kantenkarte des geladenen Grundrisses (für Lineal & Live-Abstände beim Ziehen)
   const floorPlanEdgeMap = useMemo(() => {
     if ((!isRulerTool && !showLiveDragDistances) || rulerFloorPlanMode === 'off') return null;
     const fpData = project.floorPlan;
-    if (!floorPlanImg || !fpData.pxPerMm) return null;
+    if (!processedFloorPlanImg || !fpData.pxPerMm) return null;
     if (!isLayerEffectivelyVisible(ROOT_FLOORPLAN_LAYER_ID, project.layers)) return null;
     return buildFloorPlanEdgeMap(
-      floorPlanImg,
+      processedFloorPlanImg,
       fpData.offsetX,
       fpData.offsetY,
       fpData.pxPerMm,
     );
   }, [
-    floorPlanImg,
+    processedFloorPlanImg,
     isRulerTool,
     project.floorPlan.offsetX,
     project.floorPlan.offsetY,
@@ -887,6 +919,25 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       return;
     }
 
+    if (isFloorPlanEraseTool && e.evt.button === 0) {
+      const fpData = project.floorPlan;
+      if (!fpData.imageDataUrl || !fpData.pxPerMm) return;
+      if (activeTool === 'floorplan-erase-rect') {
+        fpEraseDraftRef.current = { kind: 'rect', x1: xMm, y1: yMm, x2: xMm, y2: yMm };
+        if (fpEraseRectRef.current) {
+          fpEraseRectRef.current.setAttrs({ x: xMm, y: yMm, width: 0, height: 0, visible: true });
+          fpEraseRectRef.current.getLayer()?.batchDraw();
+        }
+      } else {
+        fpEraseDraftRef.current = { kind: 'brush', pointsMm: [xMm, yMm] };
+        if (fpEraseBrushLineRef.current) {
+          fpEraseBrushLineRef.current.setAttrs({ points: [xMm, yMm, xMm + 0.1, yMm], visible: true });
+          fpEraseBrushLineRef.current.getLayer()?.batchDraw();
+        }
+      }
+      return;
+    }
+
     const clickedEmpty =
       e.target === e.target.getStage() ||
       e.target.name() === 'floorplan-image' ||
@@ -954,6 +1005,48 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
           }
           rulerShapeRef.current?.getLayer()?.batchDraw();
           return;
+        }
+
+        // Zero-Render Update für Grundriss-Radiergummi (Rechteck & Pinsel)
+        if (isFloorPlanEraseTool && !isSpaceDown && !isPanning) {
+          if (activeTool === 'floorplan-erase-brush' && fpEraseCursorRef.current) {
+            fpEraseCursorRef.current.position({ x: xMm, y: yMm });
+            if (!fpEraseCursorRef.current.visible()) {
+              fpEraseCursorRef.current.visible(true);
+            }
+            fpEraseCursorRef.current.getLayer()?.batchDraw();
+          }
+
+          const draft = fpEraseDraftRef.current;
+          if (draft?.kind === 'rect') {
+            draft.x2 = xMm;
+            draft.y2 = yMm;
+            if (fpEraseRectRef.current) {
+              fpEraseRectRef.current.setAttrs({
+                x: Math.min(draft.x1, draft.x2),
+                y: Math.min(draft.y1, draft.y2),
+                width: Math.abs(draft.x2 - draft.x1),
+                height: Math.abs(draft.y2 - draft.y1),
+                visible: true,
+              });
+              fpEraseRectRef.current.getLayer()?.batchDraw();
+            }
+            return;
+          }
+          if (draft?.kind === 'brush') {
+            const pts = draft.pointsMm;
+            const lastX = pts[pts.length - 2];
+            const lastY = pts[pts.length - 1];
+            const minStep = Math.max(12, floorPlanEraserSizeMm * 0.12);
+            if (Math.hypot(xMm - lastX, yMm - lastY) >= minStep) {
+              pts.push(xMm, yMm);
+              if (fpEraseBrushLineRef.current) {
+                fpEraseBrushLineRef.current.points(pts);
+                fpEraseBrushLineRef.current.getLayer()?.batchDraw();
+              }
+            }
+            return;
+          }
         }
 
         // Zero-Render Update der Zonen-Pinsel-Vorschau direkt auf dem Konva-Node
@@ -1045,6 +1138,57 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   };
 
   const handleStageMouseUp = () => {
+    if (fpEraseDraftRef.current) {
+      const draft = fpEraseDraftRef.current;
+      fpEraseDraftRef.current = null;
+      if (fpEraseRectRef.current?.visible()) {
+        fpEraseRectRef.current.visible(false);
+        fpEraseRectRef.current.getLayer()?.batchDraw();
+      }
+      if (fpEraseBrushLineRef.current?.visible()) {
+        fpEraseBrushLineRef.current.visible(false);
+        fpEraseBrushLineRef.current.points([]);
+        fpEraseBrushLineRef.current.getLayer()?.batchDraw();
+      }
+
+      const fpData = project.floorPlan;
+      if (fpData.pxPerMm && fpData.pxPerMm > 0) {
+        const pxPerMm = fpData.pxPerMm;
+        const id = `fpe-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+        if (draft.kind === 'rect') {
+          const rxMm = Math.min(draft.x1, draft.x2);
+          const ryMm = Math.min(draft.y1, draft.y2);
+          const rwMm = Math.abs(draft.x2 - draft.x1);
+          const rhMm = Math.abs(draft.y2 - draft.y1);
+          if (rwMm * pxPerMm >= 2 && rhMm * pxPerMm >= 2) {
+            addFloorPlanEraseOp({
+              id,
+              kind: 'rect',
+              x: (rxMm - fpData.offsetX) * pxPerMm,
+              y: (ryMm - fpData.offsetY) * pxPerMm,
+              width: rwMm * pxPerMm,
+              height: rhMm * pxPerMm,
+            });
+          }
+        } else if (draft.kind === 'brush' && draft.pointsMm.length >= 2) {
+          const pointsPx: number[] = [];
+          for (let i = 0; i < draft.pointsMm.length; i += 2) {
+            pointsPx.push(
+              (draft.pointsMm[i] - fpData.offsetX) * pxPerMm,
+              (draft.pointsMm[i + 1] - fpData.offsetY) * pxPerMm,
+            );
+          }
+          addFloorPlanEraseOp({
+            id,
+            kind: 'brush',
+            sizePx: Math.max(2, floorPlanEraserSizeMm * pxPerMm),
+            points: pointsPx,
+          });
+        }
+      }
+      return;
+    }
+
     if (rulerMeasureRef.current?.dragging) {
       const m = rulerMeasureRef.current;
       const distPx = Math.hypot(m.x2 - m.x1, m.y2 - m.y1) * scale;
@@ -1797,6 +1941,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       ? 'cursor-grab'
       : activeTool === 'calibrate' ||
           isRulerTool ||
+          isFloorPlanEraseTool ||
           isZoneTool ||
           isDimensionTool ||
           isPolygonTool ||
@@ -1987,6 +2132,10 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
             zoneCursorRef.current.visible(false);
             zoneCursorRef.current.getLayer()?.batchDraw();
           }
+          if (fpEraseCursorRef.current?.visible()) {
+            fpEraseCursorRef.current.visible(false);
+            fpEraseCursorRef.current.getLayer()?.batchDraw();
+          }
           if (rulerAutoRef.current) {
             rulerAutoRef.current = null;
             rulerShapeRef.current?.getLayer()?.batchDraw();
@@ -1996,10 +2145,10 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       >
         {/* Ebene 1: Grundriss-Bild -> darüber Raster -> darüber Zonen-Overlay */}
         <KonvaLayer>
-          {fpVisible && floorPlanImg && fpWidthMm > 0 && fpHeightMm > 0 && (
+          {fpVisible && processedFloorPlanImg && fpWidthMm > 0 && fpHeightMm > 0 && (
             <KonvaImage
               name="floorplan-image"
-              image={floorPlanImg}
+              image={processedFloorPlanImg}
               x={fp.offsetX}
               y={fp.offsetY}
               width={fpWidthMm}
@@ -3680,6 +3829,56 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                 }
               }}
             />
+          )}
+
+          {/* Live-Vorschau für Grundriss-Radiergummi (Zero-Render über Konva-Refs) */}
+          {isFloorPlanEraseTool && !isSpaceDown && !isPanning && (
+            <>
+              <Rect
+                ref={fpEraseRectRef}
+                visible={false}
+                x={0}
+                y={0}
+                width={0}
+                height={0}
+                fill="#ffffff"
+                opacity={0.78}
+                stroke="#e11d48"
+                strokeWidth={2 / scale}
+                dash={[6 / scale, 4 / scale]}
+                listening={false}
+                perfectDrawEnabled={false}
+              />
+              <Line
+                ref={fpEraseBrushLineRef}
+                visible={false}
+                points={[]}
+                stroke="#ffffff"
+                strokeWidth={floorPlanEraserSizeMm}
+                lineCap="round"
+                lineJoin="round"
+                opacity={0.85}
+                listening={false}
+                perfectDrawEnabled={false}
+              />
+              {activeTool === 'floorplan-erase-brush' && (
+                <Circle
+                  ref={fpEraseCursorRef}
+                  visible={false}
+                  x={0}
+                  y={0}
+                  radius={floorPlanEraserSizeMm / 2}
+                  fill="#ffffff"
+                  opacity={0.45}
+                  stroke="#e11d48"
+                  strokeWidth={2 / scale}
+                  dash={[5 / scale, 3 / scale]}
+                  listening={false}
+                  perfectDrawEnabled={false}
+                  shadowForStrokeEnabled={false}
+                />
+              )}
+            </>
           )}
 
           {/* Live-Pinselvorschau für Zonen-Pinsel & Radiergummi (Zero-Render über Konva-Ref) */}

@@ -8,6 +8,7 @@ import type {
   DimensionLine,
   EquipmentTemplate,
   FloorPlanData,
+  FloorPlanEraseOp,
   FreePolygon,
   Layer,
   PlacedItem,
@@ -143,6 +144,8 @@ interface LayoutState {
   // Tools
   activeTool: ActiveTool;
   calibrationPoints: CalibrationPoint[];
+  /** Pinsel-Durchmesser für den Grundriss-Radiergummi in mm */
+  floorPlanEraserSizeMm: number;
 
   // Zone brush state
   activeZoneId: string | null;
@@ -183,6 +186,9 @@ interface LayoutState {
   importFloorPlanImage: (imageDataUrl: string, widthPx: number, heightPx: number) => void;
   setFloorPlanCalibration: (pxPerMm: number) => void;
   updateFloorPlanSettings: (patch: Partial<FloorPlanData>) => void;
+  addFloorPlanEraseOp: (op: FloorPlanEraseOp) => void;
+  clearFloorPlanEraseOps: () => void;
+  setFloorPlanEraserSizeMm: (sizeMm: number) => void;
   removeFloorPlan: () => void;
 
   // Calibration tool
@@ -509,6 +515,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
 
     activeZoneId: null,
     zoneBrushRadiusCells: 3,
+    floorPlanEraserSizeMm: 450,
 
     showClearance: true,
     snapEnabled: true,
@@ -716,6 +723,8 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
           offsetX: 0,
           offsetY: 0,
           locked: true,
+          displayMode: 'color',
+          eraserOps: [],
         },
       }));
       set({ activeTool: 'calibrate', calibrationPoints: [], selectedItemIds: [], editingGroupId: null });
@@ -751,6 +760,30 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         false,
       );
     },
+
+    addFloorPlanEraseOp: (op) => {
+      commitProject((prev) => ({
+        ...prev,
+        floorPlan: {
+          ...prev.floorPlan,
+          eraserOps: [...(prev.floorPlan.eraserOps ?? []), op],
+        },
+      }));
+    },
+
+    clearFloorPlanEraseOps: () => {
+      if ((get().project.floorPlan.eraserOps?.length ?? 0) === 0) return;
+      commitProject((prev) => ({
+        ...prev,
+        floorPlan: {
+          ...prev.floorPlan,
+          eraserOps: [],
+        },
+      }));
+    },
+
+    setFloorPlanEraserSizeMm: (sizeMm) =>
+      set({ floorPlanEraserSizeMm: Math.max(50, Math.min(3000, Math.round(sizeMm))) }),
 
     removeFloorPlan: () => {
       commitProject((prev) => ({

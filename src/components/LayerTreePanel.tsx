@@ -17,8 +17,13 @@ import {
   ArrowDown,
   ImagePlus,
   Ruler,
+  Eraser,
+  Square,
+  Paintbrush,
+  RotateCcw,
 } from 'lucide-react';
-import type { Layer } from '../types/layout';
+import type { FloorPlanDisplayMode, Layer } from '../types/layout';
+import { DEFAULT_FLOORPLAN_BW_THRESHOLD } from '../utils/floorPlanFilter';
 import { useLayoutStore } from '../store/useLayoutStore';
 import {
   ROOT_FLOORPLAN_LAYER_ID,
@@ -57,6 +62,9 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
   const deleteLayerSubtree = useLayoutStore((s) => s.deleteLayerSubtree);
   const importFloorPlanImage = useLayoutStore((s) => s.importFloorPlanImage);
   const updateFloorPlanSettings = useLayoutStore((s) => s.updateFloorPlanSettings);
+  const clearFloorPlanEraseOps = useLayoutStore((s) => s.clearFloorPlanEraseOps);
+  const floorPlanEraserSizeMm = useLayoutStore((s) => s.floorPlanEraserSizeMm);
+  const setFloorPlanEraserSizeMm = useLayoutStore((s) => s.setFloorPlanEraserSizeMm);
   const removeFloorPlan = useLayoutStore((s) => s.removeFloorPlan);
   const setActiveTool = useLayoutStore((s) => s.setActiveTool);
 
@@ -68,6 +76,11 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
   const floorPlan = project.floorPlan;
   const hasFloorPlan = Boolean(floorPlan.imageDataUrl);
   const isRootSelected = activeLayerId === ROOT_FLOORPLAN_LAYER_ID;
+  const isFpEraseTool =
+    activeTool === 'floorplan-erase-rect' || activeTool === 'floorplan-erase-brush';
+  const fpDisplayMode: FloorPlanDisplayMode = floorPlan.displayMode ?? 'color';
+  const fpBwThreshold = floorPlan.bwThreshold ?? DEFAULT_FLOORPLAN_BW_THRESHOLD;
+  const fpEraseCount = floorPlan.eraserOps?.length ?? 0;
   const fpWidthMm =
     floorPlan.imageWidthPx && floorPlan.pxPerMm
       ? floorPlan.imageWidthPx / floorPlan.pxPerMm
@@ -318,6 +331,29 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
                 >
                   <Ruler className="w-3.5 h-3.5" />
                 </button>
+                <button
+                  type="button"
+                  disabled={!hasFloorPlan}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (isFpEraseTool) {
+                      setActiveTool('select');
+                    } else {
+                      setActiveLayer(ROOT_FLOORPLAN_LAYER_ID);
+                      setActiveTool('floorplan-erase-rect');
+                    }
+                  }}
+                  className={`p-0.5 rounded disabled:opacity-30 ${
+                    isFpEraseTool
+                      ? 'bg-rose-600 text-white'
+                      : isActive
+                        ? 'hover:bg-indigo-500 text-rose-200'
+                        : 'hover:bg-indigo-200 text-rose-700'
+                  }`}
+                  title="Grundriss-Radiergummi (störende Maßlinien & Texte weiß wegradieren)"
+                >
+                  <Eraser className="w-3.5 h-3.5" />
+                </button>
               </>
             )}
 
@@ -407,43 +443,167 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
         }}
       />
 
-      {/* Kompakte Grundriss-Leiste (Deckkraft, Maße & Entfernen – erscheint wenn Grundriss-Ebene gewählt & Bild geladen) */}
-      {hasFloorPlan && isRootSelected && (
-        <div className="px-2.5 py-1.5 border-b border-indigo-200 bg-sky-50/90 flex items-center gap-2 text-[11px]">
-          <span className="text-sky-900 font-medium shrink-0">Bild</span>
-          <input
-            type="range"
-            min={0.15}
-            max={1}
-            step={0.05}
-            value={floorPlan.opacity}
-            onChange={(e) => updateFloorPlanSettings({ opacity: Number(e.target.value) })}
-            className="flex-1 min-w-0 accent-sky-700"
-            title="Deckkraft der geladenen Grundriss-Vorlage"
-          />
-          <span className="font-mono text-sky-900 w-8 text-right shrink-0">
-            {Math.round(floorPlan.opacity * 100)}%
-          </span>
-          {fpWidthMm && fpHeightMm && (
-            <span
-              className="font-mono text-[10px] text-slate-600 hidden sm:inline shrink-0"
-              title="Kalibrierte Grundriss-Größe"
-            >
-              {formatLengthMm(fpWidthMm, 'm')}×{formatLengthMm(fpHeightMm, 'm')}
+      {/* Kompakte Grundriss-Leiste (Deckkraft, Darstellung S/W, Radiergummi & Entfernen) */}
+      {hasFloorPlan && (isRootSelected || isFpEraseTool) && (
+        <div className="px-2.5 py-2 border-b border-indigo-200 bg-sky-50/90 space-y-1.5 text-[11px]">
+          <div className="flex items-center gap-2">
+            <span className="text-sky-900 font-medium shrink-0">Bild</span>
+            <input
+              type="range"
+              min={0.15}
+              max={1}
+              step={0.05}
+              value={floorPlan.opacity}
+              onChange={(e) => updateFloorPlanSettings({ opacity: Number(e.target.value) })}
+              className="flex-1 min-w-0 accent-sky-700"
+              title="Deckkraft der geladenen Grundriss-Vorlage"
+            />
+            <span className="font-mono text-sky-900 w-8 text-right shrink-0">
+              {Math.round(floorPlan.opacity * 100)}%
             </span>
+            {fpWidthMm && fpHeightMm && (
+              <span
+                className="font-mono text-[10px] text-slate-600 hidden sm:inline shrink-0"
+                title="Kalibrierte Grundriss-Größe"
+              >
+                {formatLengthMm(fpWidthMm, 'm')}×{formatLengthMm(fpHeightMm, 'm')}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (confirm('Geladenes Grundriss-Bild wirklich entfernen?')) {
+                  removeFloorPlan();
+                }
+              }}
+              className="p-0.5 rounded text-red-700 hover:bg-red-100 shrink-0"
+              title="Grundriss-Bild entfernen"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* Darstellung: Original | Grau | S/W (Linien) */}
+          <div className="flex items-center gap-1.5">
+            <span className="text-sky-900/80 font-medium shrink-0">Stil</span>
+            <div className="grid grid-cols-3 gap-0.5 flex-1 bg-white/80 p-0.5 rounded border border-sky-200">
+              {(
+                [
+                  { id: 'color', label: 'Original' },
+                  { id: 'grayscale', label: 'Grau' },
+                  { id: 'bw', label: 'S/W' },
+                ] as { id: FloorPlanDisplayMode; label: string }[]
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => updateFloorPlanSettings({ displayMode: opt.id })}
+                  className={`py-0.5 rounded text-[10px] font-semibold transition ${
+                    fpDisplayMode === opt.id
+                      ? 'bg-sky-700 text-white shadow-2xs'
+                      : 'text-slate-700 hover:bg-sky-100'
+                  }`}
+                  title={
+                    opt.id === 'bw'
+                      ? 'Schwarz-Weiß-Linienmodus: helle Raumfüllungen werden reinweiß'
+                      : opt.id === 'grayscale'
+                        ? 'Graustufen-Darstellung'
+                        : 'Originalfarben des Grundrisses'
+                  }
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {fpDisplayMode === 'bw' && (
+            <div className="flex items-center gap-2 pl-1">
+              <span className="text-[10px] text-sky-900/75 shrink-0">Schwelle</span>
+              <input
+                type="range"
+                min={80}
+                max={240}
+                step={5}
+                value={fpBwThreshold}
+                onChange={(e) => updateFloorPlanSettings({ bwThreshold: Number(e.target.value) })}
+                className="flex-1 min-w-0 accent-slate-800"
+                title="Schwellwert für Schwarz-Weiß-Linien (höher = mehr Linien bleiben sichtbar, niedriger = stärkere Aufhellung)"
+              />
+              <span className="font-mono text-[10px] text-slate-700 w-7 text-right shrink-0">
+                {fpBwThreshold}
+              </span>
+            </div>
           )}
-          <button
-            type="button"
-            onClick={() => {
-              if (confirm('Geladenes Grundriss-Bild wirklich entfernen?')) {
-                removeFloorPlan();
+
+          {/* Grundriss-Radiergummi (Rechteck & Pinsel) */}
+          <div className="flex items-center gap-1 pt-0.5">
+            <span className="text-sky-900/80 font-medium shrink-0">Radierer</span>
+            <button
+              type="button"
+              onClick={() =>
+                setActiveTool(
+                  activeTool === 'floorplan-erase-rect' ? 'select' : 'floorplan-erase-rect',
+                )
               }
-            }}
-            className="p-0.5 rounded text-red-700 hover:bg-red-100 shrink-0"
-            title="Grundriss-Bild entfernen"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
+              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold border transition ${
+                activeTool === 'floorplan-erase-rect'
+                  ? 'bg-rose-600 text-white border-rose-700'
+                  : 'bg-white text-slate-700 border-sky-200 hover:bg-rose-50'
+              }`}
+              title="Rechteck-Radierer: Bereich auf dem Grundriss aufziehen und weiß überdecken"
+            >
+              <Square className="w-2.5 h-2.5" />
+              Rechteck
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setActiveTool(
+                  activeTool === 'floorplan-erase-brush' ? 'select' : 'floorplan-erase-brush',
+                )
+              }
+              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold border transition ${
+                activeTool === 'floorplan-erase-brush'
+                  ? 'bg-rose-600 text-white border-rose-700'
+                  : 'bg-white text-slate-700 border-sky-200 hover:bg-rose-50'
+              }`}
+              title="Pinsel-Radierer: Störlinien auf dem Grundriss frei wegradieren"
+            >
+              <Paintbrush className="w-2.5 h-2.5" />
+              Pinsel
+            </button>
+            {fpEraseCount > 0 && (
+              <button
+                type="button"
+                onClick={clearFloorPlanEraseOps}
+                className="ml-auto inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium text-rose-700 bg-white hover:bg-rose-100 border border-rose-200 shrink-0"
+                title="Alle Radierungen auf dem Grundriss zurücksetzen (rückgängig machbar mit Strg+Z)"
+              >
+                <RotateCcw className="w-2.5 h-2.5" />
+                {fpEraseCount}
+              </button>
+            )}
+          </div>
+
+          {activeTool === 'floorplan-erase-brush' && (
+            <div className="flex items-center gap-2 pl-1">
+              <span className="text-[10px] text-rose-900/80 shrink-0">Größe</span>
+              <input
+                type="range"
+                min={100}
+                max={2000}
+                step={50}
+                value={floorPlanEraserSizeMm}
+                onChange={(e) => setFloorPlanEraserSizeMm(Number(e.target.value))}
+                className="flex-1 min-w-0 accent-rose-600"
+                title="Pinsel-Durchmesser in mm"
+              />
+              <span className="font-mono text-[10px] text-rose-900 w-10 text-right shrink-0">
+                {formatLengthMm(floorPlanEraserSizeMm, 'cm')}
+              </span>
+            </div>
+          )}
         </div>
       )}
 

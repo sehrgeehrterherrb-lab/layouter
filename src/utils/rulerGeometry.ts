@@ -89,15 +89,15 @@ const MAX_EDGE_MAP_DIM = 2048;
  * Transparente PNG/SVG-Bereiche werden vorher auf Weiß geblendet, damit leerer Raum nicht schwarz erscheint.
  */
 export function buildFloorPlanEdgeMap(
-  img: HTMLImageElement,
+  img: HTMLImageElement | HTMLCanvasElement,
   offsetX: number,
   offsetY: number,
   pxPerMm: number,
   maxDim = MAX_EDGE_MAP_DIM,
 ): FloorPlanEdgeMap | null {
   if (!pxPerMm || pxPerMm <= 0) return null;
-  const natW = img.naturalWidth || img.width;
-  const natH = img.naturalHeight || img.height;
+  const natW = 'naturalWidth' in img ? img.naturalWidth || img.width : img.width;
+  const natH = 'naturalHeight' in img ? img.naturalHeight || img.height : img.height;
   if (natW <= 0 || natH <= 0) return null;
 
   const scaleFactor = Math.min(1, maxDim / Math.max(natW, natH));

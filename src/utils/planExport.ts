@@ -24,15 +24,24 @@ import {
   estimateAnnotationBoxHeightMm,
   resolveFontFamilyCss,
 } from '../components/AnnotationShape';
+import {
+  buildProcessedFloorPlanSource,
+  DEFAULT_FLOORPLAN_BW_THRESHOLD,
+  type FloorPlanRenderMode,
+} from './floorPlanFilter';
 
 export type PaperFormat = 'a4' | 'a3';
 export type PaperOrientation = 'landscape' | 'portrait';
 export type ScaleMode = 'fit' | 50 | 100 | 150 | 200 | 250 | 500;
+export type ExportStyle = 'color' | 'bw' | 'blueprint';
+
+const BLUEPRINT_FONT_CSS = '"Consolas", "Courier New", ui-monospace, monospace';
 
 export interface ExportOptions {
   paperFormat: PaperFormat;
   orientation: PaperOrientation;
   scaleMode: ScaleMode;
+  exportStyle?: ExportStyle;
   cropMode: 'all' | 'custom';
   cropRect: CropRectMm | null;
   includeFloorPlan: boolean;
@@ -424,6 +433,127 @@ export function loadImageAsync(dataUrl: string | undefined): Promise<HTMLImageEl
  * Hochauflösender Millimeter-zu-Canvas2D-Renderer für den eigentlichen Stellplan-Ausschnitt.
  * Wird sowohl für PDF (300 DPI), PNG als auch die Live-Vorschau verwendet.
  */
+function convertCanvasToGrayscale(canvas: HTMLCanvasElement): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const data = imgData.data;
+  for (let i = 0; i < data.length; i += 4) {
+    const lum = Math.round(0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]);
+    data[i] = lum;
+    data[i + 1] = lum;
+    data[i + 2] = lum;
+  }
+  ctx.putImageData(imgData, 0, 0);
+}
+
+function hexToGrayscaleHex(hex: string): string {
+  const rgb = hexToRgb(hex);
+  const lum = Math.round(0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b);
+  const h = lum.toString(16).padStart(2, '0');
+  return `#${h}${h}${h}`;
+}
+
+interface SheetPalette {
+  isBlueprint: boolean;
+  isBw: boolean;
+  paperBg: string;
+  mapBg: string;
+  gridColor: string;
+  boxBg: string;
+  headerBg: string;
+  headerText: string;
+  border: string;
+  frameBorder: string;
+  textPrimary: string;
+  textSecondary: string;
+  textMuted: string;
+  clearanceFill: string;
+  clearanceStroke: string;
+  barDark: string;
+  barLight: string;
+  canvasFontSans: string;
+  canvasFontMono: string;
+  pdfFontSans: 'helvetica' | 'courier';
+  pdfFontMono: 'courier';
+}
+
+function getSheetPalette(style: ExportStyle): SheetPalette {
+  if (style === 'blueprint') {
+    return {
+      isBlueprint: true,
+      isBw: false,
+      paperBg: '#0b254a',
+      mapBg: '#0f2d5c',
+      gridColor: 'rgba(186, 230, 253, 0.16)',
+      boxBg: '#102f5e',
+      headerBg: '#1b4785',
+      headerText: '#ffffff',
+      border: '#93c5fd',
+      frameBorder: '#bae6fd',
+      textPrimary: '#f0f9ff',
+      textSecondary: '#bae6fd',
+      textMuted: '#7dd3fc',
+      clearanceFill: '#173f78',
+      clearanceStroke: '#7dd3fc',
+      barDark: '#e0f2fe',
+      barLight: '#0f2d5c',
+      canvasFontSans: BLUEPRINT_FONT_CSS,
+      canvasFontMono: BLUEPRINT_FONT_CSS,
+      pdfFontSans: 'courier',
+      pdfFontMono: 'courier',
+    };
+  }
+  if (style === 'bw') {
+    return {
+      isBlueprint: false,
+      isBw: true,
+      paperBg: '#ffffff',
+      mapBg: '#ffffff',
+      gridColor: '#e5e7eb',
+      boxBg: '#f9fafb',
+      headerBg: '#111827',
+      headerText: '#ffffff',
+      border: '#374151',
+      frameBorder: '#111827',
+      textPrimary: '#111827',
+      textSecondary: '#374151',
+      textMuted: '#6b7280',
+      clearanceFill: '#f3f4f6',
+      clearanceStroke: '#4b5563',
+      barDark: '#111827',
+      barLight: '#ffffff',
+      canvasFontSans: 'system-ui, sans-serif',
+      canvasFontMono: 'ui-monospace, monospace',
+      pdfFontSans: 'helvetica',
+      pdfFontMono: 'courier',
+    };
+  }
+  return {
+    isBlueprint: false,
+    isBw: false,
+    paperBg: '#ffffff',
+    mapBg: '#ffffff',
+    gridColor: '#e2e8f0',
+    boxBg: '#f8fafc',
+    headerBg: '#1e293b',
+    headerText: '#ffffff',
+    border: '#475569',
+    frameBorder: '#334155',
+    textPrimary: '#0f172a',
+    textSecondary: '#475569',
+    textMuted: '#64748b',
+    clearanceFill: '#fef3c7',
+    clearanceStroke: '#d97706',
+    barDark: '#0f172a',
+    barLight: '#ffffff',
+    canvasFontSans: 'system-ui, sans-serif',
+    canvasFontMono: 'ui-monospace, monospace',
+    pdfFontSans: 'helvetica',
+    pdfFontMono: 'courier',
+  };
+}
+
 export function renderPlanViewportToCanvas(
   project: Project,
   resolveTemplate: (id: string) => EquipmentTemplate | undefined,
@@ -433,13 +563,17 @@ export function renderPlanViewportToCanvas(
   pixelH: number,
   options: ExportOptions,
 ): HTMLCanvasElement {
+  const exportStyle: ExportStyle = options.exportStyle ?? 'color';
+  const palette = getSheetPalette(exportStyle);
+  const isBlueprint = palette.isBlueprint;
+
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(100, Math.round(pixelW));
   canvas.height = Math.max(100, Math.round(pixelH));
   const ctx = canvas.getContext('2d')!;
 
-  // Weißes Zeichenpapier
-  ctx.fillStyle = '#ffffff';
+  // Zeichenpapier / Blaupausen-Hintergrund
+  ctx.fillStyle = palette.mapBg;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
   const pxPerMm = canvas.width / worldViewRect.width;
@@ -455,7 +589,7 @@ export function renderPlanViewportToCanvas(
     else if (worldViewRect.width > 30000) stepMm = 2000;
 
     ctx.save();
-    ctx.strokeStyle = '#e2e8f0';
+    ctx.strokeStyle = palette.gridColor;
     ctx.lineWidth = Math.max(0.6, uiUnit * 0.7);
     const startX = Math.floor(worldViewRect.x / stepMm) * stepMm;
     const endX = worldViewRect.x + worldViewRect.width;
@@ -477,7 +611,7 @@ export function renderPlanViewportToCanvas(
     ctx.restore();
   }
 
-  // 2. Grundriss (Bild & skizzierte Räume)
+  // 2. Grundriss (Bild & skizzierte Räume – inkl. S/W-Filter & Radierungen)
   const fp = project.floorPlan;
   const fpLayerVisible =
     options.includeFloorPlan &&
@@ -490,12 +624,22 @@ export function renderPlanViewportToCanvas(
     fp.imageHeightPx &&
     fp.pxPerMm
   ) {
+    const fpMode: FloorPlanRenderMode = isBlueprint
+      ? 'blueprint'
+      : exportStyle === 'bw'
+        ? 'bw'
+        : (fp.displayMode ?? 'color');
+    const processedFp = buildProcessedFloorPlanSource(floorPlanImg, {
+      mode: fpMode,
+      bwThreshold: fp.bwThreshold ?? DEFAULT_FLOORPLAN_BW_THRESHOLD,
+      eraserOps: fp.eraserOps,
+    });
     const fpWMm = fp.imageWidthPx / fp.pxPerMm;
     const fpHMm = fp.imageHeightPx / fp.pxPerMm;
     ctx.save();
-    ctx.globalAlpha = fp.opacity;
+    ctx.globalAlpha = isBlueprint ? Math.max(0.85, fp.opacity) : fp.opacity;
     ctx.drawImage(
-      floorPlanImg,
+      processedFp,
       toX(fp.offsetX),
       toY(fp.offsetY),
       fpWMm * pxPerMm,
@@ -547,7 +691,7 @@ export function renderPlanViewportToCanvas(
           ctx.moveTo(-wPx / 2 + d, -hPx / 2);
           ctx.lineTo(-wPx / 2 + d - hPx, hPx / 2);
         }
-        ctx.strokeStyle = poly.stroke;
+        ctx.strokeStyle = isBlueprint ? '#bae6fd' : poly.stroke;
         ctx.globalAlpha = 0.32 * layerOp;
         ctx.lineWidth = Math.max(1, uiUnit * 1.1);
         ctx.stroke();
@@ -555,7 +699,7 @@ export function renderPlanViewportToCanvas(
       }
 
       ctx.globalAlpha = layerOp;
-      ctx.strokeStyle = poly.stroke;
+      ctx.strokeStyle = isBlueprint ? '#e0f2fe' : poly.stroke;
       ctx.lineWidth = strokePx;
       ctx.lineJoin = 'round';
       if (poly.dashed) {
@@ -567,14 +711,14 @@ export function renderPlanViewportToCanvas(
         if (rot) ctx.rotate((-rot * Math.PI) / 180);
         ctx.setLineDash([]);
         const fontSize = Math.max(9, uiUnit * 12);
-        ctx.font = `700 ${fontSize}px "Segoe UI", Roboto, sans-serif`;
+        ctx.font = `700 ${fontSize}px ${isBlueprint ? BLUEPRINT_FONT_CSS : '"Segoe UI", Roboto, sans-serif'}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.lineJoin = 'round';
         ctx.lineWidth = Math.max(2, uiUnit * 2.8);
-        ctx.strokeStyle = '#ffffff';
+        ctx.strokeStyle = isBlueprint ? 'rgba(15, 45, 92, 0.92)' : '#ffffff';
         ctx.strokeText(poly.label, 0, 0);
-        ctx.fillStyle = poly.labelColor || poly.stroke;
+        ctx.fillStyle = isBlueprint ? '#f0f9ff' : poly.labelColor || poly.stroke;
         ctx.fillText(poly.label, 0, 0);
       }
       ctx.restore();
@@ -594,8 +738,8 @@ export function renderPlanViewportToCanvas(
     if (poly.closed) ctx.closePath();
 
     if (poly.closed && poly.fill) {
-      ctx.globalAlpha = poly.fillOpacity * layerOp;
-      ctx.fillStyle = poly.fill;
+      ctx.globalAlpha = (isBlueprint ? Math.min(0.2, poly.fillOpacity) : poly.fillOpacity) * layerOp;
+      ctx.fillStyle = isBlueprint ? '#7dd3fc' : poly.fill;
       ctx.fill();
     }
 
@@ -613,7 +757,7 @@ export function renderPlanViewportToCanvas(
         ctx.moveTo(toX(x1), toY(y1));
         ctx.lineTo(toX(x2), toY(y2));
       }
-      ctx.strokeStyle = poly.stroke;
+      ctx.strokeStyle = isBlueprint ? '#bae6fd' : poly.stroke;
       ctx.globalAlpha = 0.32 * layerOp;
       ctx.lineWidth = Math.max(1, uiUnit * 1.1);
       ctx.stroke();
@@ -621,7 +765,7 @@ export function renderPlanViewportToCanvas(
     }
 
     ctx.globalAlpha = layerOp;
-    ctx.strokeStyle = poly.stroke;
+    ctx.strokeStyle = isBlueprint ? '#e0f2fe' : poly.stroke;
     ctx.lineWidth = strokePx;
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
@@ -633,14 +777,14 @@ export function renderPlanViewportToCanvas(
     if (poly.label && poly.label.trim()) {
       ctx.setLineDash([]);
       const fontSize = Math.max(9, uiUnit * 12);
-      ctx.font = `700 ${fontSize}px "Segoe UI", Roboto, sans-serif`;
+      ctx.font = `700 ${fontSize}px ${isBlueprint ? BLUEPRINT_FONT_CSS : '"Segoe UI", Roboto, sans-serif'}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.lineJoin = 'round';
       ctx.lineWidth = Math.max(2, uiUnit * 2.8);
-      ctx.strokeStyle = '#ffffff';
+      ctx.strokeStyle = isBlueprint ? 'rgba(15, 45, 92, 0.92)' : '#ffffff';
       ctx.strokeText(poly.label, toX(m.centerX), toY(m.centerY));
-      ctx.fillStyle = poly.labelColor || poly.stroke;
+      ctx.fillStyle = isBlueprint ? '#f0f9ff' : poly.labelColor || poly.stroke;
       ctx.fillText(poly.label, toX(m.centerX), toY(m.centerY));
     }
     ctx.restore();
@@ -757,13 +901,16 @@ export function renderPlanViewportToCanvas(
     const pad = 120;
     ctx.save();
     ctx.fillStyle = 'rgba(100, 116, 139, 0.04)';
-    ctx.strokeStyle = '#64748b';
+    ctx.strokeStyle = isBlueprint ? '#7dd3fc' : '#64748b';
     ctx.lineWidth = Math.max(0.9, uiUnit * 1.0);
     ctx.setLineDash([uiUnit * 6, uiUnit * 4]);
     const rx = toX(w.minX - pad);
     const ry = toY(w.minY - pad);
     const rw = (w.maxX - w.minX + pad * 2) * pxPerMm;
     const rh = (w.maxY - w.minY + pad * 2) * pxPerMm;
+    if (isBlueprint) {
+      ctx.fillStyle = 'rgba(125, 211, 252, 0.08)';
+    }
     ctx.fillRect(rx, ry, rw, rh);
     ctx.strokeRect(rx, ry, rw, rh);
     ctx.restore();
@@ -797,11 +944,11 @@ export function renderPlanViewportToCanvas(
           ctx.lineTo(polyPts[i] * pxPerMm, polyPts[i + 1] * pxPerMm);
         }
         ctx.closePath();
-        ctx.globalAlpha = (isClear ? 0.22 : 0.94) * layerOp;
-        ctx.fillStyle = p.fill;
+        ctx.globalAlpha = (isClear ? (isBlueprint ? 0.1 : 0.22) : isBlueprint ? 0.16 : 0.94) * layerOp;
+        ctx.fillStyle = isBlueprint ? (isClear ? '#7dd3fc' : '#bae6fd') : p.fill;
         ctx.fill();
-        ctx.globalAlpha = (isClear ? 0.75 : 1) * layerOp;
-        ctx.strokeStyle = p.stroke;
+        ctx.globalAlpha = (isClear ? 0.78 : 1) * layerOp;
+        ctx.strokeStyle = isBlueprint ? (isClear ? '#7dd3fc' : '#e0f2fe') : p.stroke;
         ctx.lineWidth = Math.max(0.8, uiUnit * 1.1);
         if (isClear) ctx.setLineDash([uiUnit * 4.5, uiUnit * 3]);
         ctx.stroke();
@@ -825,12 +972,12 @@ export function renderPlanViewportToCanvas(
         ctx.rect(-wPx / 2, -hPx / 2, wPx, hPx);
       }
 
-      ctx.globalAlpha = (isClear ? 0.22 : 0.94) * layerOp;
-      ctx.fillStyle = p.fill;
+      ctx.globalAlpha = (isClear ? (isBlueprint ? 0.1 : 0.22) : isBlueprint ? 0.16 : 0.94) * layerOp;
+      ctx.fillStyle = isBlueprint ? (isClear ? '#7dd3fc' : '#bae6fd') : p.fill;
       ctx.fill();
 
-      ctx.globalAlpha = (isClear ? 0.75 : 1) * layerOp;
-      ctx.strokeStyle = p.stroke;
+      ctx.globalAlpha = (isClear ? 0.78 : 1) * layerOp;
+      ctx.strokeStyle = isBlueprint ? (isClear ? '#7dd3fc' : '#e0f2fe') : p.stroke;
       ctx.lineWidth = Math.max(0.8, uiUnit * 1.1);
       if (isClear) ctx.setLineDash([uiUnit * 4.5, uiUnit * 3]);
       ctx.stroke();
@@ -847,7 +994,7 @@ export function renderPlanViewportToCanvas(
     }
   }
 
-  // Hilfsfunktion: Kästchenloser Text mit feinem weißem Halo
+  // Hilfsfunktion: Kästchenloser Text mit feinem Halo
   const drawHaloText = (
     text: string,
     xPx: number,
@@ -860,14 +1007,14 @@ export function renderPlanViewportToCanvas(
     ctx.save();
     ctx.translate(xPx, yPx);
     if (angleRad) ctx.rotate(angleRad);
-    ctx.font = `700 ${fontPx}px ${fontFamily}`;
+    ctx.font = `700 ${fontPx}px ${isBlueprint ? BLUEPRINT_FONT_CSS : fontFamily}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.strokeStyle = isBlueprint ? 'rgba(15, 45, 92, 0.94)' : 'rgba(255, 255, 255, 0.92)';
     ctx.lineWidth = Math.max(2, fontPx * 0.28);
     ctx.strokeText(text, 0, 0);
-    ctx.fillStyle = color;
+    ctx.fillStyle = isBlueprint ? '#f0f9ff' : color;
     ctx.fillText(text, 0, 0);
     ctx.restore();
   };
@@ -928,7 +1075,7 @@ export function renderPlanViewportToCanvas(
       const sx = (ux + nx) * 0.7071 * slashHalf;
       const sy = (uy + ny) * 0.7071 * slashHalf;
 
-      const dimColor = d.color || '#0369a1';
+      const dimColor = isBlueprint ? '#7dd3fc' : d.color || '#0369a1';
       const dimOpacity = getLayerEffectiveOpacity(d.layerId, project.layers);
       ctx.save();
       ctx.globalAlpha = dimOpacity;
@@ -1013,9 +1160,9 @@ export function renderPlanViewportToCanvas(
         ctx.lineTo(pX, pY);
         ctx.lineTo(cxPx - nx * baseHalf, cyPx - ny * baseHalf);
         ctx.closePath();
-        ctx.fillStyle = ann.backgroundColor ?? '#ffffff';
+        ctx.fillStyle = isBlueprint ? '#102f5e' : ann.backgroundColor ?? '#ffffff';
         ctx.fill();
-        ctx.strokeStyle = ann.borderColor ?? '#334155';
+        ctx.strokeStyle = isBlueprint ? '#bae6fd' : ann.borderColor ?? '#334155';
         ctx.lineWidth = Math.max(1, strokeW);
         ctx.lineJoin = 'round';
         ctx.stroke();
@@ -1033,11 +1180,11 @@ export function renderPlanViewportToCanvas(
       ctx.beginPath();
       ctx.roundRect(bx, by, wPx, hPx, r);
       if (ann.backgroundColor) {
-        ctx.fillStyle = ann.backgroundColor;
+        ctx.fillStyle = isBlueprint ? '#102f5e' : ann.backgroundColor;
         ctx.fill();
       }
       if (ann.borderColor && ann.borderWidth > 0) {
-        ctx.strokeStyle = ann.borderColor;
+        ctx.strokeStyle = isBlueprint ? '#bae6fd' : ann.borderColor;
         ctx.lineWidth = strokeW;
         ctx.stroke();
       }
@@ -1048,7 +1195,7 @@ export function renderPlanViewportToCanvas(
     const innerW = Math.max(fontPx * 2, wPx - padX * 2);
     const weight = ann.bold ? '700' : '400';
     const style = ann.italic ? 'italic' : 'normal';
-    ctx.font = `${style} ${weight} ${fontPx}px ${resolveFontFamilyCss(ann.fontFamily)}`;
+    ctx.font = `${style} ${weight} ${fontPx}px ${isBlueprint ? BLUEPRINT_FONT_CSS : resolveFontFamilyCss(ann.fontFamily)}`;
     ctx.textBaseline = 'top';
     ctx.textAlign = ann.align;
 
@@ -1089,16 +1236,20 @@ export function renderPlanViewportToCanvas(
     for (const line of wrappedLines) {
       if (!ann.backgroundColor) {
         ctx.lineJoin = 'round';
-        ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+        ctx.strokeStyle = isBlueprint ? 'rgba(15, 45, 92, 0.92)' : 'rgba(255,255,255,0.9)';
         ctx.lineWidth = Math.max(2, fontPx * 0.22);
         ctx.strokeText(line, textX, textY);
       }
-      ctx.fillStyle = ann.textColor;
+      ctx.fillStyle = isBlueprint ? '#f0f9ff' : ann.textColor;
       ctx.fillText(line, textX, textY);
       textY += lineH;
     }
 
     ctx.restore();
+  }
+
+  if (exportStyle === 'bw') {
+    convertCanvasToGrayscale(canvas);
   }
 
   return canvas;
@@ -1132,9 +1283,13 @@ export function renderCompleteSheetToCanvas(
   const ctx = canvas.getContext('2d')!;
 
   const mm = (v: number) => v * pxPerPaperMm;
+  const exportStyle: ExportStyle = options.exportStyle ?? 'color';
+  const pal = getSheetPalette(exportStyle);
+  const fSans = pal.canvasFontSans;
+  const fMono = pal.canvasFontMono;
 
   // Papierhintergrund
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = pal.paperBg;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
   // Plan-Ausschnitt rendern & einzeichnen
@@ -1150,7 +1305,7 @@ export function renderCompleteSheetToCanvas(
   ctx.drawImage(mapCanvas, mm(geometry.mapBox.x), mm(geometry.mapBox.y));
 
   // Rahmen um Plan-Zeichenfläche
-  ctx.strokeStyle = '#334155';
+  ctx.strokeStyle = pal.frameBorder;
   ctx.lineWidth = Math.max(1, mm(0.45));
   ctx.strokeRect(
     mm(geometry.mapBox.x),
@@ -1166,9 +1321,9 @@ export function renderCompleteSheetToCanvas(
     const lw = geometry.legendW;
     const lh = geometry.mapBox.height;
 
-    ctx.fillStyle = '#f8fafc';
+    ctx.fillStyle = pal.boxBg;
     ctx.fillRect(mm(lx), mm(ly), mm(lw), mm(lh));
-    ctx.strokeStyle = '#475569';
+    ctx.strokeStyle = pal.border;
     ctx.lineWidth = Math.max(1, mm(0.35));
     ctx.strokeRect(mm(lx), mm(ly), mm(lw), mm(lh));
 
@@ -1178,10 +1333,10 @@ export function renderCompleteSheetToCanvas(
     ctx.clip();
 
     // Legenden-Header
-    ctx.fillStyle = '#1e293b';
+    ctx.fillStyle = pal.headerBg;
     ctx.fillRect(mm(lx), mm(ly), mm(lw), mm(7.5));
-    ctx.fillStyle = '#ffffff';
-    ctx.font = `700 ${mm(3.2)}px system-ui, sans-serif`;
+    ctx.fillStyle = pal.headerText;
+    ctx.font = `700 ${mm(3.2)}px ${fSans}`;
     ctx.textBaseline = 'middle';
     ctx.fillText('LEGENDE', mm(lx + 2.5), mm(ly + 3.9));
 
@@ -1189,27 +1344,32 @@ export function renderCompleteSheetToCanvas(
 
     // Zonen in Legende
     if (legend.zones.length > 0) {
-      ctx.fillStyle = '#475569';
-      ctx.font = `700 ${mm(2.5)}px system-ui, sans-serif`;
+      ctx.fillStyle = pal.textSecondary;
+      ctx.font = `700 ${mm(2.5)}px ${fSans}`;
       ctx.fillText('BEREICHE / ZONEN', mm(lx + 2.5), mm(curY));
       curY += 4.2;
 
       for (const z of legend.zones) {
         if (curY > ly + lh - 4) break;
-        ctx.fillStyle = z.color;
-        ctx.globalAlpha = 0.5;
+        const zColor = pal.isBlueprint
+          ? '#7dd3fc'
+          : pal.isBw
+            ? hexToGrayscaleHex(z.color)
+            : z.color;
+        ctx.fillStyle = zColor;
+        ctx.globalAlpha = pal.isBlueprint ? 0.25 : 0.5;
         ctx.fillRect(mm(lx + 2.5), mm(curY - 1.8), mm(4), mm(3.2));
         ctx.globalAlpha = 1;
-        ctx.strokeStyle = z.color;
+        ctx.strokeStyle = pal.isBlueprint ? '#bae6fd' : zColor;
         ctx.lineWidth = Math.max(0.8, mm(0.3));
         ctx.strokeRect(mm(lx + 2.5), mm(curY - 1.8), mm(4), mm(3.2));
 
-        ctx.fillStyle = '#0f172a';
-        ctx.font = `600 ${mm(2.5)}px system-ui, sans-serif`;
+        ctx.fillStyle = pal.textPrimary;
+        ctx.font = `600 ${mm(2.5)}px ${fSans}`;
         ctx.fillText(z.name.slice(0, 22), mm(lx + 8), mm(curY));
 
-        ctx.fillStyle = '#475569';
-        ctx.font = `600 ${mm(2.3)}px ui-monospace, monospace`;
+        ctx.fillStyle = pal.textSecondary;
+        ctx.font = `600 ${mm(2.3)}px ${fMono}`;
         ctx.textAlign = 'right';
         ctx.fillText(`${z.areaSqm.toFixed(1).replace('.', ',')} m²`, mm(lx + lw - 2.2), mm(curY));
         ctx.textAlign = 'left';
@@ -1220,28 +1380,36 @@ export function renderCompleteSheetToCanvas(
 
     // Betriebsmittel in Legende
     if (legend.equipment.length > 0 && curY < ly + lh - 6) {
-      ctx.fillStyle = '#475569';
-      ctx.font = `700 ${mm(2.5)}px system-ui, sans-serif`;
+      ctx.fillStyle = pal.textSecondary;
+      ctx.font = `700 ${mm(2.5)}px ${fSans}`;
       ctx.fillText(`BETRIEBSMITTEL (${legend.totalItems})`, mm(lx + 2.5), mm(curY));
       curY += 4.2;
 
       for (const eq of legend.equipment) {
         if (curY > ly + lh - 4) break;
-        ctx.fillStyle = eq.fill;
+        ctx.fillStyle = pal.isBlueprint
+          ? 'rgba(186, 230, 253, 0.2)'
+          : pal.isBw
+            ? hexToGrayscaleHex(eq.fill)
+            : eq.fill;
         ctx.fillRect(mm(lx + 2.5), mm(curY - 1.8), mm(4), mm(3.2));
-        ctx.strokeStyle = eq.stroke;
+        ctx.strokeStyle = pal.isBlueprint
+          ? '#e0f2fe'
+          : pal.isBw
+            ? hexToGrayscaleHex(eq.stroke)
+            : eq.stroke;
         ctx.lineWidth = Math.max(0.7, mm(0.28));
         ctx.strokeRect(mm(lx + 2.5), mm(curY - 1.8), mm(4), mm(3.2));
 
-        ctx.fillStyle = '#0f172a';
-        ctx.font = `600 ${mm(2.4)}px system-ui, sans-serif`;
+        ctx.fillStyle = pal.textPrimary;
+        ctx.font = `600 ${mm(2.4)}px ${fSans}`;
         ctx.fillText(eq.name.slice(0, 20), mm(lx + 8), mm(curY - 0.5));
-        ctx.fillStyle = '#64748b';
-        ctx.font = `400 ${mm(2.0)}px ui-monospace, monospace`;
+        ctx.fillStyle = pal.textMuted;
+        ctx.font = `400 ${mm(2.0)}px ${fMono}`;
         ctx.fillText(eq.dimsText, mm(lx + 8), mm(curY + 2.0));
 
-        ctx.fillStyle = '#0f172a';
-        ctx.font = `700 ${mm(2.5)}px ui-monospace, monospace`;
+        ctx.fillStyle = pal.textPrimary;
+        ctx.font = `700 ${mm(2.5)}px ${fMono}`;
         ctx.textAlign = 'right';
         ctx.fillText(`${eq.count}×`, mm(lx + lw - 2.2), mm(curY));
         ctx.textAlign = 'left';
@@ -1252,15 +1420,19 @@ export function renderCompleteSheetToCanvas(
 
     // Arbeitsbereich-Hinweis in Legende
     if (options.includeClearance && curY < ly + lh - 5) {
-      ctx.strokeStyle = '#d97706';
-      ctx.fillStyle = 'rgba(251, 191, 36, 0.25)';
+      ctx.strokeStyle = pal.clearanceStroke;
+      ctx.fillStyle = pal.isBlueprint
+        ? 'rgba(125, 211, 252, 0.16)'
+        : pal.isBw
+          ? 'rgba(156, 163, 175, 0.25)'
+          : 'rgba(251, 191, 36, 0.25)';
       ctx.lineWidth = Math.max(0.7, mm(0.25));
       ctx.setLineDash([mm(1), mm(0.7)]);
       ctx.fillRect(mm(lx + 2.5), mm(curY - 1.5), mm(4), mm(3));
       ctx.strokeRect(mm(lx + 2.5), mm(curY - 1.5), mm(4), mm(3));
       ctx.setLineDash([]);
-      ctx.fillStyle = '#475569';
-      ctx.font = `500 ${mm(2.2)}px system-ui, sans-serif`;
+      ctx.fillStyle = pal.textSecondary;
+      ctx.font = `500 ${mm(2.2)}px ${fSans}`;
       ctx.fillText('Arbeits-/Bewegungsbereich', mm(lx + 8), mm(curY));
     }
 
@@ -1274,9 +1446,9 @@ export function renderCompleteSheetToCanvas(
     const tw = geometry.paperW - geometry.margin * 2;
     const th = geometry.titleBlockH;
 
-    ctx.fillStyle = '#f8fafc';
+    ctx.fillStyle = pal.boxBg;
     ctx.fillRect(mm(tx), mm(ty), mm(tw), mm(th));
-    ctx.strokeStyle = '#334155';
+    ctx.strokeStyle = pal.frameBorder;
     ctx.lineWidth = Math.max(1, mm(0.45));
     ctx.strokeRect(mm(tx), mm(ty), mm(tw), mm(th));
 
@@ -1294,12 +1466,12 @@ export function renderCompleteSheetToCanvas(
 
     // Spalte 1: Projektname, Standort, Notiz
     ctx.textBaseline = 'top';
-    ctx.fillStyle = '#64748b';
-    ctx.font = `700 ${mm(2.1)}px system-ui, sans-serif`;
+    ctx.fillStyle = pal.textMuted;
+    ctx.font = `700 ${mm(2.1)}px ${fSans}`;
     ctx.fillText('STELLPLAN / BETRIEBS-LAYOUT', mm(tx + 3), mm(ty + 2.2));
 
-    ctx.fillStyle = '#0f172a';
-    ctx.font = `700 ${mm(4.5)}px system-ui, sans-serif`;
+    ctx.fillStyle = pal.textPrimary;
+    ctx.font = `700 ${mm(4.5)}px ${fSans}`;
     ctx.fillText((options.title || project.meta.name).slice(0, 42), mm(tx + 3), mm(ty + 5.8));
 
     const subLine = [
@@ -1312,8 +1484,8 @@ export function renderCompleteSheetToCanvas(
       .filter(Boolean)
       .join('  ·  ');
 
-    ctx.fillStyle = '#475569';
-    ctx.font = `500 ${mm(2.5)}px system-ui, sans-serif`;
+    ctx.fillStyle = pal.textSecondary;
+    ctx.font = `500 ${mm(2.5)}px ${fSans}`;
     ctx.fillText(subLine.slice(0, 68), mm(tx + 3), mm(ty + 13.8));
 
     // Spalte 2: Grafischer Maßstabsbalken
@@ -1322,8 +1494,8 @@ export function renderCompleteSheetToCanvas(
     const barY = ty + 11.2;
     const barH = 2.8;
 
-    ctx.fillStyle = '#64748b';
-    ctx.font = `700 ${mm(2.1)}px system-ui, sans-serif`;
+    ctx.fillStyle = pal.textMuted;
+    ctx.font = `700 ${mm(2.1)}px ${fSans}`;
     ctx.textAlign = 'center';
     ctx.fillText(
       `Maßstab  1 : ${Math.round(geometry.scaleDenom)}`,
@@ -1333,15 +1505,15 @@ export function renderCompleteSheetToCanvas(
 
     const segW = bar.paperWidthMm / bar.segments;
     for (let i = 0; i < bar.segments; i++) {
-      ctx.fillStyle = i % 2 === 0 ? '#0f172a' : '#ffffff';
+      ctx.fillStyle = i % 2 === 0 ? pal.barDark : pal.barLight;
       ctx.fillRect(mm(barX + i * segW), mm(barY), mm(segW), mm(barH));
-      ctx.strokeStyle = '#0f172a';
+      ctx.strokeStyle = pal.barDark;
       ctx.lineWidth = Math.max(0.6, mm(0.25));
       ctx.strokeRect(mm(barX + i * segW), mm(barY), mm(segW), mm(barH));
     }
 
-    ctx.fillStyle = '#334155';
-    ctx.font = `600 ${mm(2.2)}px ui-monospace, monospace`;
+    ctx.fillStyle = pal.textSecondary;
+    ctx.font = `600 ${mm(2.2)}px ${fMono}`;
     ctx.textAlign = 'left';
     ctx.fillText('0', mm(barX), mm(barY + barH + 1.2));
     ctx.textAlign = 'right';
@@ -1354,8 +1526,8 @@ export function renderCompleteSheetToCanvas(
     // Spalte 3: Datum, Ersteller, Format
     const dateStr = new Date().toLocaleDateString('de-DE');
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#475569';
-    ctx.font = `500 ${mm(2.4)}px system-ui, sans-serif`;
+    ctx.fillStyle = pal.textSecondary;
+    ctx.font = `500 ${mm(2.4)}px ${fSans}`;
     ctx.fillText(`Datum: ${dateStr}`, mm(col3X + 3), mm(ty + 3.2));
     ctx.fillText(
       `Format: DIN ${options.paperFormat.toUpperCase()} ${options.orientation === 'landscape' ? 'Quer' : 'Hoch'}`,
@@ -1411,6 +1583,27 @@ export async function exportPlanToPdf(
     compress: true,
   });
 
+  const exportStyle: ExportStyle = options.exportStyle ?? 'color';
+  const pal = getSheetPalette(exportStyle);
+  const setPdfFill = (hex: string) => {
+    const c = hexToRgb(hex);
+    pdf.setFillColor(c.r, c.g, c.b);
+  };
+  const setPdfDraw = (hex: string) => {
+    const c = hexToRgb(hex);
+    pdf.setDrawColor(c.r, c.g, c.b);
+  };
+  const setPdfText = (hex: string) => {
+    const c = hexToRgb(hex);
+    pdf.setTextColor(c.r, c.g, c.b);
+  };
+
+  // Seitenhintergrund (bei Blaupause tiefes Blaupausen-Blau)
+  if (pal.isBlueprint) {
+    setPdfFill(pal.paperBg);
+    pdf.rect(0, 0, geometry.paperW, geometry.paperH, 'F');
+  }
+
   // Plan-Bild in ca. 240 DPI rendern (gestochen scharf, dabei schnelle Dateigröße)
   const dpi = options.paperFormat === 'a3' ? 210 : 250;
   const mapPxW = Math.round((geometry.mapBox.width / 25.4) * dpi);
@@ -1438,7 +1631,7 @@ export async function exportPlanToPdf(
   );
 
   // Vektor-Rahmen um Plan
-  pdf.setDrawColor(51, 65, 85);
+  setPdfDraw(pal.frameBorder);
   pdf.setLineWidth(0.45);
   pdf.rect(
     geometry.mapBox.x,
@@ -1454,42 +1647,47 @@ export async function exportPlanToPdf(
     const lw = geometry.legendW;
     const lh = geometry.mapBox.height;
 
-    pdf.setFillColor(248, 250, 252);
-    pdf.setDrawColor(71, 85, 105);
+    setPdfFill(pal.boxBg);
+    setPdfDraw(pal.border);
     pdf.setLineWidth(0.35);
     pdf.rect(lx, ly, lw, lh, 'FD');
 
-    pdf.setFillColor(30, 41, 59);
+    setPdfFill(pal.headerBg);
     pdf.rect(lx, ly, lw, 7.5, 'F');
-    pdf.setTextColor(255, 255, 255);
-    pdf.setFont('helvetica', 'bold');
+    setPdfText(pal.headerText);
+    pdf.setFont(pal.pdfFontSans, 'bold');
     pdf.setFontSize(8.5);
     pdf.text('LEGENDE', lx + 2.5, ly + 5);
 
     let curY = ly + 12;
 
     if (legend.zones.length > 0) {
-      pdf.setTextColor(71, 85, 105);
-      pdf.setFont('helvetica', 'bold');
+      setPdfText(pal.textSecondary);
+      pdf.setFont(pal.pdfFontSans, 'bold');
       pdf.setFontSize(7);
       pdf.text('BEREICHE / ZONEN', lx + 2.5, curY);
       curY += 4.2;
 
       for (const z of legend.zones) {
         if (curY > ly + lh - 4) break;
-        const rgb = hexToRgb(z.color);
-        pdf.setFillColor(rgb.r, rgb.g, rgb.b);
-        pdf.setDrawColor(rgb.r, rgb.g, rgb.b);
+        const zFillHex = pal.isBlueprint
+          ? '#1e4b8f'
+          : pal.isBw
+            ? hexToGrayscaleHex(z.color)
+            : z.color;
+        const zStrokeHex = pal.isBlueprint ? '#bae6fd' : zFillHex;
+        setPdfFill(zFillHex);
+        setPdfDraw(zStrokeHex);
         pdf.setLineWidth(0.25);
         pdf.rect(lx + 2.5, curY - 2.6, 3.8, 3, 'FD');
 
-        pdf.setTextColor(15, 23, 42);
-        pdf.setFont('helvetica', 'bold');
+        setPdfText(pal.textPrimary);
+        pdf.setFont(pal.pdfFontSans, 'bold');
         pdf.setFontSize(7);
         pdf.text(z.name.slice(0, 22), lx + 7.5, curY);
 
-        pdf.setTextColor(71, 85, 105);
-        pdf.setFont('courier', 'bold');
+        setPdfText(pal.textSecondary);
+        pdf.setFont(pal.pdfFontMono, 'bold');
         pdf.setFontSize(6.8);
         pdf.text(`${z.areaSqm.toFixed(1).replace('.', ',')} m²`, lx + lw - 2.2, curY, {
           align: 'right',
@@ -1500,33 +1698,41 @@ export async function exportPlanToPdf(
     }
 
     if (legend.equipment.length > 0 && curY < ly + lh - 6) {
-      pdf.setTextColor(71, 85, 105);
-      pdf.setFont('helvetica', 'bold');
+      setPdfText(pal.textSecondary);
+      pdf.setFont(pal.pdfFontSans, 'bold');
       pdf.setFontSize(7);
       pdf.text(`BETRIEBSMITTEL (${legend.totalItems})`, lx + 2.5, curY);
       curY += 4.4;
 
       for (const eq of legend.equipment) {
         if (curY > ly + lh - 4) break;
-        const fRgb = hexToRgb(eq.fill);
-        const sRgb = hexToRgb(eq.stroke);
-        pdf.setFillColor(fRgb.r, fRgb.g, fRgb.b);
-        pdf.setDrawColor(sRgb.r, sRgb.g, sRgb.b);
+        const fHex = pal.isBlueprint
+          ? '#1e4b8f'
+          : pal.isBw
+            ? hexToGrayscaleHex(eq.fill)
+            : eq.fill;
+        const sHex = pal.isBlueprint
+          ? '#e0f2fe'
+          : pal.isBw
+            ? hexToGrayscaleHex(eq.stroke)
+            : eq.stroke;
+        setPdfFill(fHex);
+        setPdfDraw(sHex);
         pdf.setLineWidth(0.25);
         pdf.rect(lx + 2.5, curY - 2.6, 3.8, 3, 'FD');
 
-        pdf.setTextColor(15, 23, 42);
-        pdf.setFont('helvetica', 'bold');
+        setPdfText(pal.textPrimary);
+        pdf.setFont(pal.pdfFontSans, 'bold');
         pdf.setFontSize(7);
         pdf.text(eq.name.slice(0, 20), lx + 7.5, curY - 0.5);
 
-        pdf.setTextColor(100, 116, 139);
-        pdf.setFont('courier', 'normal');
+        setPdfText(pal.textMuted);
+        pdf.setFont(pal.pdfFontMono, 'normal');
         pdf.setFontSize(5.8);
         pdf.text(eq.dimsText, lx + 7.5, curY + 2.1);
 
-        pdf.setTextColor(15, 23, 42);
-        pdf.setFont('courier', 'bold');
+        setPdfText(pal.textPrimary);
+        pdf.setFont(pal.pdfFontMono, 'bold');
         pdf.setFontSize(7.2);
         pdf.text(`${eq.count}x`, lx + lw - 2.2, curY, { align: 'right' });
         curY += 5.8;
@@ -1535,12 +1741,12 @@ export async function exportPlanToPdf(
     }
 
     if (options.includeClearance && curY < ly + lh - 5) {
-      pdf.setFillColor(254, 243, 199);
-      pdf.setDrawColor(217, 119, 6);
+      setPdfFill(pal.clearanceFill);
+      setPdfDraw(pal.clearanceStroke);
       pdf.setLineWidth(0.25);
       pdf.rect(lx + 2.5, curY - 2.4, 3.8, 2.8, 'FD');
-      pdf.setTextColor(71, 85, 105);
-      pdf.setFont('helvetica', 'normal');
+      setPdfText(pal.textSecondary);
+      pdf.setFont(pal.pdfFontSans, 'normal');
       pdf.setFontSize(6.5);
       pdf.text('Arbeits-/Bewegungsbereich', lx + 7.5, curY);
     }
@@ -1553,8 +1759,8 @@ export async function exportPlanToPdf(
     const tw = geometry.paperW - geometry.margin * 2;
     const th = geometry.titleBlockH;
 
-    pdf.setFillColor(248, 250, 252);
-    pdf.setDrawColor(51, 65, 85);
+    setPdfFill(pal.boxBg);
+    setPdfDraw(pal.frameBorder);
     pdf.setLineWidth(0.45);
     pdf.rect(tx, ty, tw, th, 'FD');
 
@@ -1566,13 +1772,13 @@ export async function exportPlanToPdf(
     pdf.line(col3X, ty, col3X, ty + th);
 
     // Spalte 1
-    pdf.setTextColor(100, 116, 139);
-    pdf.setFont('helvetica', 'bold');
+    setPdfText(pal.textMuted);
+    pdf.setFont(pal.pdfFontSans, 'bold');
     pdf.setFontSize(6.2);
     pdf.text('STELLPLAN / BETRIEBS-LAYOUT', tx + 3, ty + 4.5);
 
-    pdf.setTextColor(15, 23, 42);
-    pdf.setFont('helvetica', 'bold');
+    setPdfText(pal.textPrimary);
+    pdf.setFont(pal.pdfFontSans, 'bold');
     pdf.setFontSize(12);
     pdf.text((options.title || project.meta.name).slice(0, 42), tx + 3, ty + 10.5);
 
@@ -1586,8 +1792,8 @@ export async function exportPlanToPdf(
       .filter(Boolean)
       .join('  |  ');
 
-    pdf.setTextColor(71, 85, 105);
-    pdf.setFont('helvetica', 'normal');
+    setPdfText(pal.textSecondary);
+    pdf.setFont(pal.pdfFontSans, 'normal');
     pdf.setFontSize(7.2);
     pdf.text(subLine.slice(0, 68), tx + 3, ty + 17.2);
 
@@ -1597,27 +1803,23 @@ export async function exportPlanToPdf(
     const barY = ty + 11;
     const barH = 2.8;
 
-    pdf.setTextColor(71, 85, 105);
-    pdf.setFont('helvetica', 'bold');
+    setPdfText(pal.textSecondary);
+    pdf.setFont(pal.pdfFontSans, 'bold');
     pdf.setFontSize(7);
     pdf.text(`Maßstab  1 : ${Math.round(geometry.scaleDenom)}`, tx + col1W + col2W / 2, ty + 6, {
       align: 'center',
     });
 
     const segW = bar.paperWidthMm / bar.segments;
-    pdf.setDrawColor(15, 23, 42);
+    setPdfDraw(pal.barDark);
     pdf.setLineWidth(0.25);
     for (let i = 0; i < bar.segments; i++) {
-      if (i % 2 === 0) {
-        pdf.setFillColor(15, 23, 42);
-      } else {
-        pdf.setFillColor(255, 255, 255);
-      }
+      setPdfFill(i % 2 === 0 ? pal.barDark : pal.barLight);
       pdf.rect(barX + i * segW, barY, segW, barH, 'FD');
     }
 
-    pdf.setTextColor(51, 65, 85);
-    pdf.setFont('courier', 'bold');
+    setPdfText(pal.textSecondary);
+    pdf.setFont(pal.pdfFontMono, 'bold');
     pdf.setFontSize(6.8);
     pdf.text('0', barX, barY + barH + 3.5);
     const maxLabel =
@@ -1628,8 +1830,8 @@ export async function exportPlanToPdf(
 
     // Spalte 3: Metadaten
     const dateStr = new Date().toLocaleDateString('de-DE');
-    pdf.setTextColor(71, 85, 105);
-    pdf.setFont('helvetica', 'normal');
+    setPdfText(pal.textSecondary);
+    pdf.setFont(pal.pdfFontSans, 'normal');
     pdf.setFontSize(7.2);
     pdf.text(`Datum: ${dateStr}`, col3X + 3, ty + 5.8);
     pdf.text(

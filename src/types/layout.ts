@@ -48,6 +48,27 @@ export interface EquipmentTemplate {
   createdAt: string;
 }
 
+export type FloorPlanDisplayMode = 'color' | 'grayscale' | 'bw';
+
+export type FloorPlanEraseOp =
+  | {
+      id: string;
+      kind: 'rect';
+      /** Koordinaten in Original-Bildpixeln des Grundrisses */
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+    }
+  | {
+      id: string;
+      kind: 'brush';
+      /** Pinsel-Durchmesser in Original-Bildpixeln */
+      sizePx: number;
+      /** Flaches Punkte-Array [x0, y0, x1, y1, ...] in Original-Bildpixeln */
+      points: number[];
+    };
+
 export interface FloorPlanData {
   mode: 'none' | 'import';
   imageDataUrl?: string;
@@ -58,6 +79,12 @@ export interface FloorPlanData {
   locked: boolean;
   offsetX: number;
   offsetY: number;
+  /** Darstellungsmodus des Grundrissbildes (Standard: 'color') */
+  displayMode?: FloorPlanDisplayMode;
+  /** Schwellwert (0..255) für 'bw'-Linienmodus (Standard: 185) */
+  bwThreshold?: number;
+  /** Zerstörungsfreie Radier-Operationen auf dem Grundrissbild (in Bildpixeln) */
+  eraserOps?: FloorPlanEraseOp[];
 }
 
 export type LayerType =
@@ -267,6 +294,8 @@ export type ActiveTool =
   | 'pan'
   | 'ruler'
   | 'calibrate'
+  | 'floorplan-erase-rect'
+  | 'floorplan-erase-brush'
   | 'zone-paint'
   | 'zone-erase'
   | 'dimension'
