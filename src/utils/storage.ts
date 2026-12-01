@@ -130,14 +130,33 @@ export async function openProjectFileNative(): Promise<
       multiple: false,
       types: [
         {
+          description: 'Stellplan- oder ZSP-Projekt (.layouter, .zsplayout, .zip)',
+          accept: {
+            'application/octet-stream': ['.layouter', '.zsplayout'],
+            'application/zip': ['.zip'],
+          },
+        },
+        {
           description: 'Stellplan-Projekt (.layouter)',
           accept: { 'application/octet-stream': ['.layouter'] },
+        },
+        {
+          description: 'ZSP-Layout / Export-ZIP (.zsplayout, .zip)',
+          accept: {
+            'application/octet-stream': ['.zsplayout'],
+            'application/zip': ['.zip'],
+          },
         },
       ],
     });
     if (!handle) return { status: 'cancelled' };
     const file = await handle.getFile();
-    currentProjectFileHandle = handle;
+    // Nur bei nativen .layouter-Dateien das Handle für Strg+S-Überschreiben merken
+    if (/\.layouter$/i.test(handle.name)) {
+      currentProjectFileHandle = handle;
+    } else {
+      currentProjectFileHandle = null;
+    }
     return { status: 'ok', file, filename: handle.name };
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {

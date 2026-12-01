@@ -14,6 +14,7 @@
   "dependencies": {
     "idb": "^8.0.2",
     "jspdf": "^4.2.1",
+    "jszip": "^3.10.2",
     "konva": "^9.3.20",
     "lucide-react": "^0.475.0",
     "pdfjs-dist": "^6.5.438",

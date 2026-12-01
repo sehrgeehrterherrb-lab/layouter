@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   MousePointer2,
   Hand,
@@ -36,6 +36,9 @@ import {
   readJsonFile,
   saveProjectFileNative,
 } from '../utils/storage';
+import { STANDARD_TEMPLATES } from '../data/defaultTemplates';
+import { isZspFileName, type ZspImportResult } from '../utils/zspImport';
+import { ZspImportModal } from './ZspImportModal';
 
 interface ToolbarProps {
   onResetView: () => void;
@@ -80,6 +83,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
   const resetGuiLayout = useWorkspaceLayout((s) => s.resetGuiLayout);
 
   const projectInputRef = useRef<HTMLInputElement>(null);
+  const [pendingZspFile, setPendingZspFile] = useState<File | null>(null);
 
   const hasSelection = selectedItemIds.length > 0;
   const canTransform = hasSelection || selectedPolygonIds.length > 0;
@@ -126,6 +130,11 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
   }, [handleSaveProject]);
 
   const parseAndLoadProjectFile = async (file: File, displayName?: string) => {
+    if (isZspFileName(file.name)) {
+      clearCurrentProjectFileHandle();
+      setPendingZspFile(file);
+      return;
+    }
     try {
       const parsed = await readJsonFile<
         Omit<Partial<Project>, 'fileType'> & { type?: string; fileType?: string }
@@ -226,7 +235,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
             type="button"
             onClick={() => void handleOpenProjectClick()}
             className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-slate-700 hover:bg-slate-200"
-            title="Stellplan-Projekt (.layouter) öffnen"
+            title="Stellplan-Projekt (.layouter) oder ZSP-Layout (.zsplayout / .zip) öffnen"
           >
             <FolderOpen className="w-3.5 h-3.5" />
             <span className="hidden xl:inline">Öffnen</span>
@@ -262,7 +271,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
         <input
           ref={projectInputRef}
           type="file"
-          accept=".layouter"
+          accept=".layouter,.zsplayout,.zip"
           className="hidden"
           onChange={handleImportProject}
         />
@@ -542,6 +551,26 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
           <span className="hidden 2xl:inline">GUI zurücksetzen</span>
         </button>
       </div>
+
+      {pendingZspFile && (
+        <ZspImportModal
+          file={pendingZspFile}
+          libraryTemplates={STANDARD_TEMPLATES}
+          onClose={() => setPendingZspFile(null)}
+          onImported={(result: ZspImportResult) => {
+            clearCurrentProjectFileHandle();
+            loadProject(result.project);
+            setPendingZspFile(null);
+            onResetView();
+            const { variantCount, totalItems, matchedItems } = result.stats;
+            showToast(
+              'ZSP-Projekt importiert',
+              'success',
+              `${variantCount} ${variantCount === 1 ? 'Variante' : 'Varianten'} · ${totalItems} Objekte (${matchedItems} aus Standardbibliothek)`,
+            );
+          }}
+        />
+      )}
     </header>
   );
 };
