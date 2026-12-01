@@ -313,6 +313,7 @@ interface LayoutState {
     category: string,
     replaceOnCanvas: boolean,
   ) => EquipmentTemplate | null;
+  convertSelectionToPlanObject: (name?: string) => EquipmentTemplate | null;
   explodeItemToShapes: (itemId: string) => void;
   placeTemplateAsShapes: (templateId: string, xMm: number, yMm: number) => void;
 
@@ -488,6 +489,50 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       return null;
     }
     return layer.id;
+  };
+
+  const replaceSelectionWithItem = (
+    tpl: EquipmentTemplate,
+    worldParts: ReturnType<typeof convertFreeShapeToShapePart>[],
+    selPolys: FreePolygon[],
+    selItems: PlacedItem[],
+  ) => {
+    const bodyParts = worldParts.filter((p) => p.role === 'body');
+    const refBounds = getPartsBounds(bodyParts.length > 0 ? bodyParts : worldParts);
+    const targetLayerId =
+      selPolys[0]?.layerId ?? selItems[0]?.layerId ?? get().activeLayerId;
+    const removePolyIds = new Set(selPolys.map((p) => p.id));
+    const removeItemIds = new Set(selItems.map((i) => i.id));
+    const newItem: PlacedItem = {
+      id: makeId('item'),
+      templateId: tpl.id,
+      layerId: targetLayerId,
+      x: Math.round(refBounds.centerX),
+      y: Math.round(refBounds.centerY),
+      rotation: 0,
+    };
+
+    commitProject((prev) => ({
+      ...prev,
+      embeddedTemplates: {
+        ...prev.embeddedTemplates,
+        [tpl.id]: structuredClone(tpl),
+      },
+      polygons: (prev.polygons ?? []).filter((p) => !removePolyIds.has(p.id)),
+      items: [...prev.items.filter((i) => !removeItemIds.has(i.id)), newItem],
+      workstations: prev.workstations
+        .map((ws) => ({
+          ...ws,
+          itemIds: ws.itemIds.filter((id) => !removeItemIds.has(id)),
+        }))
+        .filter((ws) => ws.itemIds.length >= 2),
+    }));
+
+    set({
+      selectedItemIds: [newItem.id],
+      selectedPolygonIds: [],
+      activeTool: 'select',
+    });
   };
 
   const initialProject = createEmptyProject();
@@ -2709,7 +2754,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       return true;
     },
 
-    // --- Direkt aus der Auswahl im Plan in die Bibliothek speichern & Objekte zerlegen ---
+    // --- Direkt aus der Auswahl im Plan in die Bibliothek speichern, im Plan zu Objekt bündeln & zerlegen ---
     openSaveLibraryModal: () => set({ saveLibraryModalOpen: true }),
     closeSaveLibraryModal: () => set({ saveLibraryModalOpen: false }),
 
@@ -2732,9 +2777,6 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       ];
       if (worldParts.length === 0) return null;
 
-      const bodyParts = worldParts.filter((p) => p.role === 'body');
-      const refBounds = getPartsBounds(bodyParts.length > 0 ? bodyParts : worldParts);
-
       const newTpl = state.addTemplateToLibrary({
         name: name.trim() || 'Eigenes Betriebsmittel',
         category: category.trim() || 'Allgemein',
@@ -2742,45 +2784,55 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       });
 
       if (replaceOnCanvas) {
-        const targetLayerId =
-          selPolys[0]?.layerId ?? selItems[0]?.layerId ?? state.activeLayerId;
-        const removePolyIds = new Set(selPolys.map((p) => p.id));
-        const removeItemIds = new Set(selItems.map((i) => i.id));
-        const newItem: PlacedItem = {
-          id: makeId('item'),
-          templateId: newTpl.id,
-          layerId: targetLayerId,
-          x: Math.round(refBounds.centerX),
-          y: Math.round(refBounds.centerY),
-          rotation: 0,
-        };
-
-        commitProject((prev) => ({
-          ...prev,
-          embeddedTemplates: {
-            ...prev.embeddedTemplates,
-            [newTpl.id]: structuredClone(newTpl),
-          },
-          polygons: (prev.polygons ?? []).filter((p) => !removePolyIds.has(p.id)),
-          items: [...prev.items.filter((i) => !removeItemIds.has(i.id)), newItem],
-          workstations: prev.workstations
-            .map((ws) => ({
-              ...ws,
-              itemIds: ws.itemIds.filter((id) => !removeItemIds.has(id)),
-            }))
-            .filter((ws) => ws.itemIds.length >= 2),
-        }));
-
-        set({
-          selectedItemIds: [newItem.id],
-          selectedPolygonIds: [],
-          saveLibraryModalOpen: false,
-          activeTool: 'select',
-        });
-      } else {
-        set({ saveLibraryModalOpen: false });
+        replaceSelectionWithItem(newTpl, worldParts, selPolys, selItems);
       }
+      set({ saveLibraryModalOpen: false });
+      return newTpl;
+    },
 
+    convertSelectionToPlanObject: (name) => {
+      const state = get();
+      const selPolys = (state.project.polygons ?? []).filter((p) =>
+        state.selectedPolygonIds.includes(p.id),
+      );
+      const selItems = state.project.items.filter((it) =>
+        state.selectedItemIds.includes(it.id),
+      );
+      if (selPolys.length === 0 && selItems.length === 0) return null;
+
+      const targetLayerId =
+        selPolys[0]?.layerId ?? selItems[0]?.layerId ?? state.activeLayerId;
+      if (!ensureUnlockedTargetLayer(targetLayerId)) return null;
+
+      const worldParts = [
+        ...selItems.flatMap((it) => {
+          const tpl = state.resolveTemplate(it.templateId);
+          return tpl ? convertPlacedItemToWorldShapeParts(tpl, it) : [];
+        }),
+        ...selPolys.map((p) => convertFreeShapeToShapePart(p)),
+      ];
+      if (worldParts.length === 0) return null;
+
+      const defaultName =
+        name?.trim() ||
+        selPolys.find((p) => p.label?.trim())?.label?.trim() ||
+        'Sonderobjekt';
+
+      const newTpl: EquipmentTemplate = {
+        id: makeId('tpl'),
+        name: defaultName,
+        category: 'Allgemein',
+        scope: 'local',
+        createdAt: new Date().toISOString(),
+        parts: centerPartsOnBody(worldParts),
+      };
+
+      replaceSelectionWithItem(newTpl, worldParts, selPolys, selItems);
+      showToast(
+        `Zu Objekt „${defaultName}“ umgewandelt`,
+        'success',
+        'Nur in diesem Plan gespeichert (Bibliothek bleibt unverändert).',
+      );
       return newTpl;
     },
 

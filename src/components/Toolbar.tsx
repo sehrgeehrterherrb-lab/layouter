@@ -25,6 +25,7 @@ import {
   LayoutGrid,
   Printer,
   Grid3x3,
+  HelpCircle,
 } from 'lucide-react';
 import type { Project } from '../types/layout';
 import { useLayoutStore } from '../store/useLayoutStore';
@@ -39,6 +40,7 @@ import {
 import { STANDARD_TEMPLATES } from '../data/defaultTemplates';
 import { isZspFileName, type ZspImportResult } from '../utils/zspImport';
 import { ZspImportModal } from './ZspImportModal';
+import { HelpModal } from './HelpModal';
 
 interface ToolbarProps {
   onResetView: () => void;
@@ -84,6 +86,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
 
   const projectInputRef = useRef<HTMLInputElement>(null);
   const [pendingZspFile, setPendingZspFile] = useState<File | null>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
 
   const hasSelection = selectedItemIds.length > 0;
   const canTransform = hasSelection || selectedPolygonIds.length > 0;
@@ -569,12 +572,24 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
             <LayoutGrid className="w-3.5 h-3.5" />
             <span className="hidden 2xl:inline">GUI zurücksetzen</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setHelpOpen(true)}
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md bg-[#FFCC00] hover:bg-[#f5c400] border border-amber-500/80 text-xs font-semibold text-neutral-950 shadow-2xs"
+            title="Grundphilosophie & Kurzleitfaden öffnen"
+          >
+            <HelpCircle className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">Hilfe</span>
+          </button>
         </div>
         <div className="flex items-center justify-center gap-1 text-[9px] font-semibold uppercase tracking-wider text-neutral-400 select-none leading-none">
           <Eye className="w-2.5 h-2.5" />
           <span>Ansicht &amp; Hilfen</span>
         </div>
       </div>
+
+      {helpOpen && <HelpModal onClose={() => setHelpOpen(false)} />}
 
       {pendingZspFile && (
         <ZspImportModal

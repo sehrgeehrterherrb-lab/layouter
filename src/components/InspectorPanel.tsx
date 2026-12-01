@@ -22,6 +22,7 @@ import {
   AlignVerticalJustifyCenter,
   AlignVerticalJustifyEnd,
   PackagePlus,
+  Box,
   Scissors,
   Combine,
 } from 'lucide-react';
@@ -197,6 +198,7 @@ export const ObjectInspectorPanel: React.FC = () => {
   const mergeSelectedPolygons = useLayoutStore((s) => s.mergeSelectedPolygons);
   const movePolygonsToLayer = useLayoutStore((s) => s.movePolygonsToLayer);
   const openSaveLibraryModal = useLayoutStore((s) => s.openSaveLibraryModal);
+  const convertSelectionToPlanObject = useLayoutStore((s) => s.convertSelectionToPlanObject);
   const explodeItemToShapes = useLayoutStore((s) => s.explodeItemToShapes);
 
   const selectedDimension = useMemo(
@@ -1244,16 +1246,27 @@ export const ObjectInspectorPanel: React.FC = () => {
                 </div>
               </div>
 
-              {/* Direkt in Bibliothek speichern (auch schon für eine einzelne Form, z. B. neuer Tisch!) */}
-              <button
-                type="button"
-                onClick={openSaveLibraryModal}
-                className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-md text-xs font-semibold bg-amber-700 hover:bg-amber-800 text-white shadow-xs"
-                title="Diese Form direkt als wiederverwendbare Vorlage in „Eigene“ speichern"
-              >
-                <PackagePlus className="w-4 h-4" />
-                In Bibliothek speichern
-              </button>
+              {/* Form(en) in Objekt umwandeln (nur im Plan) oder dauerhaft in Bibliothek speichern */}
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => convertSelectionToPlanObject()}
+                  className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-md text-xs font-semibold bg-neutral-800 hover:bg-neutral-900 text-[#FFCC00] shadow-xs"
+                  title="Wandelt die Form in ein Objekt nur für diesen Plan um (Bibliothek bleibt unverändert)"
+                >
+                  <Box className="w-4 h-4" />
+                  Zu Objekt umwandeln (nur Plan)
+                </button>
+                <button
+                  type="button"
+                  onClick={openSaveLibraryModal}
+                  className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-semibold bg-amber-700 hover:bg-amber-800 text-white shadow-xs"
+                  title="Diese Form dauerhaft als wiederverwendbare Vorlage in „Eigene“ speichern"
+                >
+                  <PackagePlus className="w-4 h-4" />
+                  In Bibliothek speichern
+                </button>
+              </div>
 
               {/* Rolle: Physischer Körper (Body) vs. Arbeitsbereich (Clearance) */}
               <div className="grid grid-cols-2 gap-1">
@@ -1679,15 +1692,26 @@ export const ObjectInspectorPanel: React.FC = () => {
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={openSaveLibraryModal}
-              className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-md text-xs font-semibold bg-amber-700 hover:bg-amber-800 text-white shadow-xs"
-              title="Alle ausgewählten Formen/Objekte kombiniert in „Eigene“ speichern"
-            >
-              <PackagePlus className="w-4 h-4" />
-              In Bibliothek speichern
-            </button>
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                onClick={() => convertSelectionToPlanObject()}
+                className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-md text-xs font-semibold bg-neutral-800 hover:bg-neutral-900 text-[#FFCC00] shadow-xs"
+                title="Auswahl als Objekt nur in diesem Plan zusammenfassen (Bibliothek bleibt unverändert)"
+              >
+                <Box className="w-4 h-4" />
+                Zu Objekt umwandeln (nur Plan)
+              </button>
+              <button
+                type="button"
+                onClick={openSaveLibraryModal}
+                className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-semibold bg-amber-700 hover:bg-amber-800 text-white shadow-xs"
+                title="Alle ausgewählten Formen/Objekte dauerhaft in „Eigene“ speichern"
+              >
+                <PackagePlus className="w-4 h-4" />
+                In Bibliothek speichern
+              </button>
+            </div>
 
             {selectedPolygons.filter((p) => (p.kind ?? 'polygon') !== 'polygon' || p.closed)
               .length >= 2 && (
@@ -1847,9 +1871,13 @@ export const ShortcutsPanel: React.FC = () => {
       <ul className="p-2.5 text-[11px] text-stone-700 space-y-1 overflow-y-auto">
         <li>
           <kbd className="px-1 py-0.5 bg-white border border-stone-300 rounded font-mono text-[10px]">
-            M
+            Strg+S
           </kbd>{' '}
-          Lineal &amp; Auto-Abstände an/aus
+          /{' '}
+          <kbd className="px-1 py-0.5 bg-white border border-stone-300 rounded font-mono text-[10px]">
+            +Shift
+          </kbd>{' '}
+          Speichern / Speichern unter
         </li>
         <li>
           <kbd className="px-1 py-0.5 bg-white border border-stone-300 rounded font-mono text-[10px]">
@@ -1859,37 +1887,67 @@ export const ShortcutsPanel: React.FC = () => {
         </li>
         <li>
           <kbd className="px-1 py-0.5 bg-white border border-stone-300 rounded font-mono text-[10px]">
+            M
+          </kbd>{' '}
+          Lineal &amp; Auto-Abstände an/aus
+        </li>
+        <li>
+          <kbd className="px-1 py-0.5 bg-white border border-stone-300 rounded font-mono text-[10px]">
             Strg+G
           </kbd>{' '}
-          Als Arbeitsplatz gruppieren
+          /{' '}
+          <kbd className="px-1 py-0.5 bg-white border border-stone-300 rounded font-mono text-[10px]">
+            +Shift
+          </kbd>{' '}
+          Objektgruppe bilden / aufheben
         </li>
         <li>
           <kbd className="px-1 py-0.5 bg-white border border-stone-300 rounded font-mono text-[10px]">
             Doppelklick
           </kbd>{' '}
-          Arbeitsplatz-Einzelteile öffnen
+          Objektgruppe-Einzelteile öffnen
         </li>
         <li>
           <kbd className="px-1 py-0.5 bg-white border border-stone-300 rounded font-mono text-[10px]">
-            Strg+C / V
+            Strg+C / V / D
           </kbd>{' '}
-          Kopieren &amp; Einfügen (auch AP)
+          Kopieren, Einfügen, Duplizieren
         </li>
         <li>
           <kbd className="px-1 py-0.5 bg-white border border-stone-300 rounded font-mono text-[10px]">
             R / Shift+R
           </kbd>{' '}
-          90° drehen
+          90° drehen (links / rechts)
         </li>
         <li>
           <kbd className="px-1 py-0.5 bg-white border border-stone-300 rounded font-mono text-[10px]">
             Alt
           </kbd>{' '}
-          Snapping pausieren ·{' '}
+          Snap pausieren ·{' '}
+          <kbd className="px-1 py-0.5 bg-white border border-stone-300 rounded font-mono text-[10px]">
+            Shift
+          </kbd>{' '}
+          Gerade / Quadrat
+        </li>
+        <li>
           <kbd className="px-1 py-0.5 bg-white border border-stone-300 rounded font-mono text-[10px]">
             Leertaste
           </kbd>{' '}
-          Pan
+          Plan greifen ·{' '}
+          <kbd className="px-1 py-0.5 bg-white border border-stone-300 rounded font-mono text-[10px]">
+            Entf
+          </kbd>{' '}
+          Löschen
+        </li>
+        <li>
+          <kbd className="px-1 py-0.5 bg-white border border-stone-300 rounded font-mono text-[10px]">
+            Enter
+          </kbd>{' '}
+          Polygon fertig ·{' '}
+          <kbd className="px-1 py-0.5 bg-white border border-stone-300 rounded font-mono text-[10px]">
+            Esc
+          </kbd>{' '}
+          Werkzeug beenden
         </li>
       </ul>
     </PanelBox>
