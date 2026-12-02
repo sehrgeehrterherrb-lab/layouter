@@ -242,14 +242,20 @@ export function getItemEffectiveParts(
 
       result = result.map((p) => {
         if ((p.kind === 'polygon' || p.kind === 'line') && p.points) {
+          const isWidthClearance = p.role === 'clearance' && Boolean(template.clearanceScalesWithWidth);
+          const pyScale = isWidthClearance ? sx : sy;
           const pts: number[] = [];
           for (let i = 0; i < p.points.length; i += 2) {
-            pts.push(p.points[i] * sx, p.points[i + 1] * sy);
+            const worldOrigY = p.y + p.points[i + 1];
+            const mappedY = isWidthClearance
+              ? scaledBodyMaxY + (worldOrigY - bodyBounds.maxY) * sx
+              : worldOrigY * pyScale;
+            pts.push((p.x + p.points[i]) * sx, mappedY);
           }
           return {
             ...p,
-            x: p.x * sx,
-            y: p.y * sy,
+            x: 0,
+            y: 0,
             points: pts,
           };
         }

@@ -713,6 +713,192 @@
     ]
   },
   {
+    "id": "tpl-vreg-880-alt",
+    "name": "Verteilregal 0,88m (alt)",
+    "category": "Möbel",
+    "parts": [
+      {
+        "id": "tpl-vreg-880-alt-body",
+        "kind": "rect",
+        "role": "body",
+        "x": -440,
+        "y": -350,
+        "width": 880,
+        "height": 700,
+        "rotation": 0,
+        "fill": "#fde68a",
+        "stroke": "#92400e"
+      },
+      {
+        "id": "tpl-vreg-880-alt-clearance",
+        "kind": "rect",
+        "role": "clearance",
+        "x": -440,
+        "y": 350,
+        "width": 880,
+        "height": 1200,
+        "rotation": 0,
+        "fill": "#fef9c3",
+        "stroke": "#ca8a04"
+      }
+    ]
+  },
+  {
+    "id": "tpl-vreg-1000-alt",
+    "name": "Verteilregal 1m (alt)",
+    "category": "Möbel",
+    "parts": [
+      {
+        "id": "tpl-vreg-1000-alt-body",
+        "kind": "rect",
+        "role": "body",
+        "x": -500,
+        "y": -350,
+        "width": 1000,
+        "height": 700,
+        "rotation": 0,
+        "fill": "#fde68a",
+        "stroke": "#92400e"
+      },
+      {
+        "id": "tpl-vreg-1000-alt-clearance",
+        "kind": "rect",
+        "role": "clearance",
+        "x": -500,
+        "y": 350,
+        "width": 1000,
+        "height": 1200,
+        "rotation": 0,
+        "fill": "#fef9c3",
+        "stroke": "#ca8a04"
+      }
+    ]
+  },
+  {
+    "id": "tpl-vreg-1150-alt",
+    "name": "Verteilregal 1,15m (alt)",
+    "category": "Möbel",
+    "parts": [
+      {
+        "id": "tpl-vreg-1150-alt-body",
+        "kind": "rect",
+        "role": "body",
+        "x": -575,
+        "y": -350,
+        "width": 1150,
+        "height": 700,
+        "rotation": 0,
+        "fill": "#fde68a",
+        "stroke": "#92400e"
+      },
+      {
+        "id": "tpl-vreg-1150-alt-clearance",
+        "kind": "rect",
+        "role": "clearance",
+        "x": -575,
+        "y": 350,
+        "width": 1150,
+        "height": 1200,
+        "rotation": 0,
+        "fill": "#fef9c3",
+        "stroke": "#ca8a04"
+      }
+    ]
+  },
+  {
+    "id": "tpl-vreg-1520-alt",
+    "name": "Verteilregal 1,52m (alt)",
+    "category": "Möbel",
+    "parts": [
+      {
+        "id": "tpl-vreg-1520-alt-body",
+        "kind": "rect",
+        "role": "body",
+        "x": -760,
+        "y": -350,
+        "width": 1520,
+        "height": 700,
+        "rotation": 0,
+        "fill": "#fde68a",
+        "stroke": "#92400e"
+      },
+      {
+        "id": "tpl-vreg-1520-alt-clearance",
+        "kind": "rect",
+        "role": "clearance",
+        "x": -760,
+        "y": 350,
+        "width": 1520,
+        "height": 1200,
+        "rotation": 0,
+        "fill": "#fef9c3",
+        "stroke": "#ca8a04"
+      }
+    ]
+  },
+  {
+    "id": "tpl-vreg-1630-alt",
+    "name": "Verteilregal 1,63m (alt)",
+    "category": "Möbel",
+    "parts": [
+      {
+        "id": "tpl-vreg-1630-alt-body",
+        "kind": "rect",
+        "role": "body",
+        "x": -815,
+        "y": -350,
+        "width": 1630,
+        "height": 700,
+        "rotation": 0,
+        "fill": "#fde68a",
+        "stroke": "#92400e"
+      },
+      {
+        "id": "tpl-vreg-1630-alt-clearance",
+        "kind": "rect",
+        "role": "clearance",
+        "x": -815,
+        "y": 350,
+        "width": 1630,
+        "height": 1200,
+        "rotation": 0,
+        "fill": "#fef9c3",
+        "stroke": "#ca8a04"
+      }
+    ]
+  },
+  {
+    "id": "tpl-vreg-1750-alt",
+    "name": "Verteilregal 1,75m (alt)",
+    "category": "Möbel",
+    "parts": [
+      {
+        "id": "tpl-vreg-1750-alt-body",
+        "kind": "rect",
+        "role": "body",
+        "x": -875,
+        "y": -350,
+        "width": 1750,
+        "height": 700,
+        "rotation": 0,
+        "fill": "#fde68a",
+        "stroke": "#92400e"
+      },
+      {
+        "id": "tpl-vreg-1750-alt-clearance",
+        "kind": "rect",
+        "role": "clearance",
+        "x": -875,
+        "y": 350,
+        "width": 1750,
+        "height": 1200,
+        "rotation": 0,
+        "fill": "#fef9c3",
+        "stroke": "#ca8a04"
+      }
+    ]
+  },
+  {
     "id": "tpl-20001b6f",
     "name": "Formblattschrank",
     "category": "Möbel",
@@ -944,6 +1130,25 @@
     ]
   },
   {
+    "id": "tpl-zsp-blauer-wagen",
+    "name": "Blauer Wagen",
+    "category": "Transportmittel",
+    "parts": [
+      {
+        "id": "part-zsp-blauer-wagen-body",
+        "kind": "rect",
+        "role": "body",
+        "x": -500,
+        "y": -250,
+        "width": 1000,
+        "height": 500,
+        "rotation": 0,
+        "fill": "#bbf7d0",
+        "stroke": "#15803d"
+      }
+    ]
+  },
+  {
     "id": "tpl-7c208e29",
     "name": "Trommelwertgelass",
     "category": "Allgemein",
@@ -1015,15 +1220,205 @@
     "id": "tpl-bau-tuer-100",
     "name": "Tür",
     "category": "Bauelemente",
-    "widthMm": 800,
-    "depthMm": 150,
-    "clearanceDepthMm": 800,
     "resizable": true,
     "clearanceScalesWithWidth": true,
-    "fill": "#92400e",
-    "stroke": "#451a03",
-    "clearanceFill": "#ffedd5",
-    "clearanceStroke": "#ea580c"
+    "parts": [
+      {
+        "id": "tpl-bau-tuer-frame",
+        "kind": "rect",
+        "role": "body",
+        "x": 0,
+        "y": 0,
+        "width": 800,
+        "height": 150,
+        "rotation": 0,
+        "fill": "#92400e",
+        "stroke": "#451a03"
+      },
+      {
+        "id": "tpl-bau-tuer-swing",
+        "kind": "polygon",
+        "role": "clearance",
+        "x": 0,
+        "y": 0,
+        "width": 800,
+        "height": 800,
+        "points": [
+          0,
+          150,
+          800,
+          150,
+          793,
+          254,
+          773,
+          357,
+          739,
+          456,
+          693,
+          550,
+          635,
+          637,
+          566,
+          716,
+          487,
+          785,
+          400,
+          843,
+          306,
+          889,
+          207,
+          923,
+          104,
+          943,
+          0,
+          950
+        ],
+        "rotation": 0,
+        "fill": "#ffedd5",
+        "stroke": "#ea580c"
+      },
+      {
+        "id": "tpl-bau-tuer-leaf",
+        "kind": "rect",
+        "role": "clearance",
+        "x": 0,
+        "y": 150,
+        "width": 45,
+        "height": 800,
+        "rotation": 0,
+        "fill": "#b45309",
+        "stroke": "#78350f"
+      }
+    ]
+  },
+  {
+    "id": "tpl-bau-doppeltuer-180",
+    "name": "Doppelflügeltür",
+    "category": "Bauelemente",
+    "resizable": true,
+    "clearanceScalesWithWidth": true,
+    "parts": [
+      {
+        "id": "tpl-bau-dtuer-frame",
+        "kind": "rect",
+        "role": "body",
+        "x": 0,
+        "y": 0,
+        "width": 1800,
+        "height": 150,
+        "rotation": 0,
+        "fill": "#92400e",
+        "stroke": "#451a03"
+      },
+      {
+        "id": "tpl-bau-dtuer-swing-l",
+        "kind": "polygon",
+        "role": "clearance",
+        "x": 0,
+        "y": 0,
+        "width": 900,
+        "height": 900,
+        "points": [
+          0,
+          150,
+          900,
+          150,
+          892,
+          267,
+          869,
+          383,
+          831,
+          494,
+          779,
+          600,
+          714,
+          698,
+          636,
+          786,
+          548,
+          864,
+          450,
+          929,
+          344,
+          981,
+          233,
+          1019,
+          117,
+          1042,
+          0,
+          1050
+        ],
+        "rotation": 0,
+        "fill": "#ffedd5",
+        "stroke": "#ea580c"
+      },
+      {
+        "id": "tpl-bau-dtuer-swing-r",
+        "kind": "polygon",
+        "role": "clearance",
+        "x": 0,
+        "y": 0,
+        "width": 900,
+        "height": 900,
+        "points": [
+          1800,
+          150,
+          900,
+          150,
+          908,
+          267,
+          931,
+          383,
+          969,
+          494,
+          1021,
+          600,
+          1086,
+          698,
+          1164,
+          786,
+          1252,
+          864,
+          1350,
+          929,
+          1456,
+          981,
+          1567,
+          1019,
+          1683,
+          1042,
+          1800,
+          1050
+        ],
+        "rotation": 0,
+        "fill": "#ffedd5",
+        "stroke": "#ea580c"
+      },
+      {
+        "id": "tpl-bau-dtuer-leaf-l",
+        "kind": "rect",
+        "role": "clearance",
+        "x": 0,
+        "y": 150,
+        "width": 45,
+        "height": 900,
+        "rotation": 0,
+        "fill": "#b45309",
+        "stroke": "#78350f"
+      },
+      {
+        "id": "tpl-bau-dtuer-leaf-r",
+        "kind": "rect",
+        "role": "clearance",
+        "x": 1755,
+        "y": 150,
+        "width": 45,
+        "height": 900,
+        "rotation": 0,
+        "fill": "#b45309",
+        "stroke": "#78350f"
+      }
+    ]
   },
   {
     "id": "tpl-bau-tor-300",
@@ -1098,6 +1493,73 @@
         "rotation": 0,
         "fill": "#7dd3fc",
         "stroke": "#0284c7"
+      }
+    ]
+  },
+  {
+    "id": "tpl-zsp-u-arbeitstisch",
+    "name": "U-Arbeitstisch (ZSPLayout)",
+    "category": "Tische",
+    "parts": [
+      {
+        "id": "part-zsp-utisch-back",
+        "kind": "rect",
+        "role": "body",
+        "x": -940,
+        "y": -610,
+        "width": 1880,
+        "height": 660,
+        "rotation": 0,
+        "fill": "#e2e8f0",
+        "stroke": "#475569"
+      },
+      {
+        "id": "part-zsp-utisch-left",
+        "kind": "rect",
+        "role": "body",
+        "x": -940,
+        "y": 50,
+        "width": 420,
+        "height": 560,
+        "rotation": 0,
+        "fill": "#e2e8f0",
+        "stroke": "#475569"
+      },
+      {
+        "id": "part-zsp-utisch-right",
+        "kind": "rect",
+        "role": "body",
+        "x": 280,
+        "y": 50,
+        "width": 660,
+        "height": 560,
+        "rotation": 0,
+        "fill": "#e2e8f0",
+        "stroke": "#475569"
+      },
+      {
+        "id": "part-zsp-utisch-aff-in",
+        "kind": "rect",
+        "role": "clearance",
+        "x": -520,
+        "y": 50,
+        "width": 800,
+        "height": 560,
+        "rotation": 0,
+        "fill": "#fef9c3",
+        "stroke": "#ca8a04"
+      },
+      {
+        "id": "part-zsp-utisch-aff-front",
+        "kind": "rect",
+        "role": "clearance",
+        "x": -940,
+        "y": 610,
+        "width": 1880,
+        "height": 560,
+        "rotation": 0,
+        "fill": "#fef9c3",
+        "stroke": "#ca8a04"
       }
     ]
   }

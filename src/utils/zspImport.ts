@@ -1,12 +1,15 @@
 import JSZip from 'jszip';
 import type {
+  Annotation,
   EquipmentTemplate,
+  FreePolygon,
   Layer,
   PlacedItem,
   Project,
   ShapePart,
 } from '../types/layout';
 import { centerPartsOnBody } from './geometry';
+import { ROOT_FLOORPLAN_LAYER_ID } from './layerTree';
 
 export const DEFAULT_ZSP_SCALE_MM_PER_UNIT = 20;
 export const DEFAULT_ZSP_TOLERANCE_MM = 80;
@@ -29,10 +32,46 @@ export interface ZspInventoryItem {
   width: number;
   height: number;
   rotation: number;
+  flipX: boolean;
+  flipY: boolean;
   inventoryType: string;
   inventoryFreeType: string;
   subShapes: ZspSubShape[];
   label: string;
+}
+
+export interface ZspGroundShape {
+  name: string;
+  palette: string;
+  typeset: string;
+  centreX: number;
+  centreY: number;
+  width: number;
+  height: number;
+  rotation: number;
+  flipX: boolean;
+  flipY: boolean;
+}
+
+export interface ZspGroundElement {
+  kind: 'door' | 'window' | 'column';
+  name: string;
+  centreX: number;
+  centreY: number;
+  width: number;
+  height: number;
+  rotation: number;
+  flipX: boolean;
+  flipY: boolean;
+}
+
+export interface ZspGroundText {
+  centreX: number;
+  centreY: number;
+  width: number;
+  height: number;
+  rotation: number;
+  text: string;
 }
 
 export interface ZspGroundPlan {
@@ -66,6 +105,9 @@ export interface ZspParsedVariant {
   groundPlan: ZspGroundPlan | null;
   imageRef: ZspImageRef | null;
   imageFile: ZspImageFile | null;
+  groundShapes: ZspGroundShape[];
+  groundElements: ZspGroundElement[];
+  groundTexts: ZspGroundText[];
   inventories: ZspInventoryItem[];
   textAreas: ZspTextArea[];
 }
@@ -112,6 +154,10 @@ export interface ZspImportStats {
   matchBreakdown: { templateName: string; count: number }[];
   hasFloorPlanImage: boolean;
   floorPlanImageName: string | null;
+  hasVectorFloorPlan: boolean;
+  vectorShapesCount: number;
+  vectorElementsCount: number;
+  vectorTextsCount: number;
 }
 
 export interface ZspImportResult {
@@ -479,12 +525,22 @@ function parseCentrePoint(raw: string): { x: number; y: number } {
   };
 }
 
-function parseRotation(transformRaw: string): number {
-  if (!transformRaw) return 0;
-  const match = /a\s*=\s*([-+]?\d+(?:[.,]\d+)?)/i.exec(transformRaw);
-  if (!match) return 0;
-  const angle = parseDouble(match[1], 0);
-  return ((Math.round(angle) % 360) + 360) % 360;
+function parseTransform(transformRaw: string): {
+  rotation: number;
+  flipX: boolean;
+  flipY: boolean;
+} {
+  if (!transformRaw) return { rotation: 0, flipX: false, flipY: false };
+  const angleMatch = /a\s*=\s*([-+]?\d+(?:[.,]\d+)?)/i.exec(transformRaw);
+  const angle = angleMatch ? parseDouble(angleMatch[1], 0) : 0;
+  const rotation = ((Math.round(angle) % 360) + 360) % 360;
+  const refMatch = /r\s*=\s*([hv]+)/i.exec(transformRaw);
+  const refFlags = refMatch ? refMatch[1].toLowerCase() : '';
+  return {
+    rotation,
+    flipX: refFlags.includes('h'),
+    flipY: refFlags.includes('v'),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -568,6 +624,7 @@ export async function parseZspBytes(
   const variants: ZspParsedVariant[] = [];
   let currentVariant: ZspParsedVariant | null = null;
   let lastInventory: ZspInventoryItem | null = null;
+  let inGroundPlanLayer = false;
 
   for (const node of declNode.children) {
     const localName = node.localName;
@@ -580,11 +637,15 @@ export async function parseZspBytes(
         groundPlan: null,
         imageRef: null,
         imageFile: null,
+        groundShapes: [],
+        groundElements: [],
+        groundTexts: [],
         inventories: [],
         textAreas: [],
       };
       variants.push(currentVariant);
       lastInventory = null;
+      inGroundPlanLayer = false;
       continue;
     }
 
@@ -599,6 +660,17 @@ export async function parseZspBytes(
           height: parseDouble(getScalarAttr(node, scalars, 'height'), 0),
           imageScaleFactor: parseDouble(getScalarAttr(node, scalars, 'imageScaleFactor'), 1.0) || 1.0,
         };
+        break;
+      }
+      case 'groundPlanLayer': {
+        lastInventory = null;
+        inGroundPlanLayer = true;
+        break;
+      }
+      case 'layoutLayer':
+      case 'layout': {
+        lastInventory = null;
+        inGroundPlanLayer = false;
         break;
       }
       case 'imageReference': {
@@ -621,6 +693,31 @@ export async function parseZspBytes(
         };
         break;
       }
+      case 'gndDoor':
+      case 'gndWindow':
+      case 'gndColumn': {
+        lastInventory = null;
+        const cp = parseCentrePoint(getScalarAttr(node, scalars, 'centrePoint'));
+        const tf = parseTransform(getScalarAttr(node, scalars, 'transform'));
+        const kind =
+          localName === 'gndDoor'
+            ? 'door'
+            : localName === 'gndWindow'
+              ? 'window'
+              : 'column';
+        currentVariant.groundElements.push({
+          kind,
+          name: getScalarAttr(node, scalars, 'name'),
+          centreX: cp.x,
+          centreY: cp.y,
+          width: parseDouble(getScalarAttr(node, scalars, 'width'), 0),
+          height: parseDouble(getScalarAttr(node, scalars, 'height'), 0),
+          rotation: tf.rotation,
+          flipX: tf.flipX,
+          flipY: tf.flipY,
+        });
+        break;
+      }
       case 'inventory':
       case 'cart': {
         const isDummy = getScalarAttr(node, scalars, 'dummy').toLowerCase() === 'true';
@@ -629,6 +726,7 @@ export async function parseZspBytes(
           break;
         }
         const cp = parseCentrePoint(getScalarAttr(node, scalars, 'centrePoint'));
+        const tf = parseTransform(getScalarAttr(node, scalars, 'transform'));
         const objName = getScalarAttr(node, scalars, 'name');
         const inv: ZspInventoryItem = {
           tagName: localName,
@@ -638,7 +736,9 @@ export async function parseZspBytes(
           centreY: cp.y,
           width: parseDouble(getScalarAttr(node, scalars, 'width'), 0),
           height: parseDouble(getScalarAttr(node, scalars, 'height'), 0),
-          rotation: parseRotation(getScalarAttr(node, scalars, 'transform')),
+          rotation: tf.rotation,
+          flipX: tf.flipX,
+          flipY: tf.flipY,
           inventoryType: getScalarAttr(node, scalars, 'inventoryType'),
           inventoryFreeType: getScalarAttr(node, scalars, 'inventoryFreeType'),
           subShapes: [],
@@ -649,15 +749,31 @@ export async function parseZspBytes(
         break;
       }
       case 'nodeShape': {
+        const cp = parseCentrePoint(getScalarAttr(node, scalars, 'centrePoint'));
+        const w = parseDouble(getScalarAttr(node, scalars, 'width'), 0);
+        const h = parseDouble(getScalarAttr(node, scalars, 'height'), 0);
         if (lastInventory) {
-          const cp = parseCentrePoint(getScalarAttr(node, scalars, 'centrePoint'));
           lastInventory.subShapes.push({
             name: getScalarAttr(node, scalars, 'name'),
             palette: getScalarAttr(node, scalars, 'palette'),
             centreX: cp.x,
             centreY: cp.y,
-            width: parseDouble(getScalarAttr(node, scalars, 'width'), 0),
-            height: parseDouble(getScalarAttr(node, scalars, 'height'), 0),
+            width: w,
+            height: h,
+          });
+        } else if (inGroundPlanLayer && w > 0 && h > 0) {
+          const tf = parseTransform(getScalarAttr(node, scalars, 'transform'));
+          currentVariant.groundShapes.push({
+            name: getScalarAttr(node, scalars, 'name'),
+            palette: getScalarAttr(node, scalars, 'palette'),
+            typeset: getScalarAttr(node, scalars, 'typeset'),
+            centreX: cp.x,
+            centreY: cp.y,
+            width: w,
+            height: h,
+            rotation: tf.rotation,
+            flipX: tf.flipX,
+            flipY: tf.flipY,
           });
         }
         break;
@@ -667,11 +783,23 @@ export async function parseZspBytes(
         const cp = parseCentrePoint(getScalarAttr(node, scalars, 'centrePoint'));
         const textNode = findChildByLocalName(node, 'text');
         const text = (textNode?.text ?? node.text ?? '').trim();
-        currentVariant.textAreas.push({
-          centreX: cp.x,
-          centreY: cp.y,
-          text,
-        });
+        if (inGroundPlanLayer && text.length > 0) {
+          const tf = parseTransform(getScalarAttr(node, scalars, 'transform'));
+          currentVariant.groundTexts.push({
+            centreX: cp.x,
+            centreY: cp.y,
+            width: parseDouble(getScalarAttr(node, scalars, 'width'), 0),
+            height: parseDouble(getScalarAttr(node, scalars, 'height'), 0),
+            rotation: tf.rotation,
+            text,
+          });
+        } else {
+          currentVariant.textAreas.push({
+            centreX: cp.x,
+            centreY: cp.y,
+            text,
+          });
+        }
         break;
       }
       default:
@@ -977,7 +1105,7 @@ function findBestLibraryMatch(
   ) {
     allowedCategories = ['Tische', 'Möbel'];
     if (dims.shapeCount >= 3) {
-      preferredKeywords.push('gen4', 'klassisch');
+      preferredKeywords.push('u-arbeitstisch', 'gen4', 'klassisch');
     } else if (dims.shapeCount === 2) {
       preferredKeywords.push('gen3', 'l-form');
     } else {
@@ -1140,7 +1268,7 @@ export function convertZspToProject(
 
   const layers: Layer[] = [
     {
-      id: 'layer-floorplan',
+      id: ROOT_FLOORPLAN_LAYER_ID,
       parentId: null,
       name: 'Grundriss',
       type: 'floorplan',
@@ -1153,6 +1281,137 @@ export function convertZspToProject(
   ];
 
   const items: PlacedItem[] = [];
+  const polygons: FreePolygon[] = [];
+  const annotations: Annotation[] = [];
+
+  // Gezeichneten Vektor-Grundriss (<model:groundPlanLayer>) in Root-Ebene `layer-floorplan` übernehmen
+  const structuralById = new Map<string, EquipmentTemplate>();
+  for (const t of libraryTemplates) {
+    if (t.category === 'Bauelemente') {
+      structuralById.set(t.id, normalizeTemplateForEmbedding(t));
+    }
+  }
+
+  const floorPlanVariant =
+    parsed.variants.find(
+      (v) =>
+        v.groundShapes.length > 0 ||
+        v.groundElements.length > 0 ||
+        v.groundTexts.length > 0,
+    ) ?? null;
+
+  let vectorShapesCount = 0;
+  let vectorElementsCount = 0;
+  let vectorTextsCount = 0;
+
+  if (floorPlanVariant) {
+    for (const shape of floorPlanVariant.groundShapes) {
+      const wMm = Math.max(50, Math.round(shape.width * scaleMmPerUnit));
+      const hMm = Math.max(50, Math.round(shape.height * scaleMmPerUnit));
+      polygons.push({
+        id: makeShortId('poly', idCounter),
+        layerId: ROOT_FLOORPLAN_LAYER_ID,
+        kind: 'rect',
+        role: 'body',
+        points: [],
+        x: Math.round(shape.centreX * scaleMmPerUnit),
+        y: Math.round(shape.centreY * scaleMmPerUnit),
+        width: wMm,
+        height: hMm,
+        rotation: shape.rotation,
+        closed: true,
+        fill: shape.typeset === 'filled' ? '#f1f5f9' : null,
+        fillOpacity: shape.typeset === 'filled' ? 0.5 : 0.15,
+        stroke: '#334155',
+        strokeWidthMm: 140,
+      });
+      vectorShapesCount += 1;
+    }
+
+    for (const el of floorPlanVariant.groundElements) {
+      const rawWMm = Math.max(100, Math.round(el.width * scaleMmPerUnit));
+      const rawHMm = Math.max(100, Math.round(el.height * scaleMmPerUnit));
+
+      let targetTplId: string | null = null;
+      let customWidthMm = rawWMm;
+      let customHeightMm = rawHMm;
+      let rotation = el.rotation;
+
+      if (el.kind === 'door') {
+        const isDouble =
+          rawWMm >= 1500 &&
+          Math.abs(rawWMm - rawHMm) > 300 &&
+          structuralById.has('tpl-bau-doppeltuer-180');
+        targetTplId = isDouble ? 'tpl-bau-doppeltuer-180' : 'tpl-bau-tuer-100';
+        customWidthMm = Math.max(600, rawWMm);
+        customHeightMm = 150;
+      } else if (el.kind === 'window') {
+        targetTplId = 'tpl-bau-fenster-120';
+        if (rawHMm > rawWMm) {
+          customWidthMm = Math.max(300, rawHMm);
+          customHeightMm = Math.max(100, rawWMm);
+          rotation = (rotation + 90) % 360;
+        } else {
+          customWidthMm = Math.max(300, rawWMm);
+          customHeightMm = Math.max(100, rawHMm);
+        }
+      } else if (el.kind === 'column') {
+        targetTplId = 'tpl-bau-saeule-40';
+        customWidthMm = Math.max(150, rawWMm);
+        customHeightMm = Math.max(150, rawHMm);
+      }
+
+      const structuralTpl = targetTplId ? structuralById.get(targetTplId) : undefined;
+      if (structuralTpl) {
+        if (!embeddedTemplates[structuralTpl.id]) {
+          embeddedTemplates[structuralTpl.id] = structuralTpl;
+        }
+        const floorItem: PlacedItem = {
+          id: makeShortId('item', idCounter),
+          templateId: structuralTpl.id,
+          layerId: ROOT_FLOORPLAN_LAYER_ID,
+          x: Math.round(el.centreX * scaleMmPerUnit),
+          y: Math.round(el.centreY * scaleMmPerUnit),
+          rotation,
+          customWidthMm,
+          customHeightMm,
+        };
+        if (el.flipX) floorItem.flipX = true;
+        if (el.flipY) floorItem.flipY = true;
+        items.push(floorItem);
+        vectorElementsCount += 1;
+      }
+    }
+
+    for (const gt of floorPlanVariant.groundTexts) {
+      const text = gt.text.trim();
+      if (!text) continue;
+      const boxWMm = Math.max(800, Math.round(gt.width * scaleMmPerUnit));
+      const boxHMm = Math.round(gt.height * scaleMmPerUnit);
+      const fontSizeMm = Math.max(200, Math.min(460, Math.round((boxHMm || 400) * 0.48)));
+      annotations.push({
+        id: makeShortId('ann', idCounter),
+        layerId: ROOT_FLOORPLAN_LAYER_ID,
+        kind: 'text',
+        text,
+        x: Math.round(gt.centreX * scaleMmPerUnit),
+        y: Math.round(gt.centreY * scaleMmPerUnit),
+        width: boxWMm,
+        fontFamily: 'sans',
+        fontSizeMm,
+        bold: true,
+        italic: false,
+        align: 'center',
+        verticalAlign: 'middle',
+        textColor: '#1e293b',
+        backgroundColor: null,
+        borderColor: null,
+        borderWidth: 0,
+        rotation: gt.rotation,
+      });
+      vectorTextsCount += 1;
+    }
+  }
 
   parsed.variants.forEach((variant, idx) => {
     const isFirst = idx === 0;
@@ -1233,6 +1492,10 @@ export function convertZspToProject(
         y: Math.round(inv.centreY * scaleMmPerUnit),
         rotation,
       };
+      const effFlipX = match?.extraRotation === 90 ? inv.flipY : inv.flipX;
+      const effFlipY = match?.extraRotation === 90 ? inv.flipX : inv.flipY;
+      if (effFlipX) item.flipX = true;
+      if (effFlipY) item.flipY = true;
       if (inv.label.trim()) {
         item.label = inv.label.trim();
       }
@@ -1320,8 +1583,8 @@ export function convertZspToProject(
       definitions: [],
     },
     dimensions: [],
-    annotations: [],
-    polygons: [],
+    annotations,
+    polygons,
   };
 
   const matchBreakdown = Array.from(matchCounts.entries())
@@ -1340,6 +1603,11 @@ export function convertZspToProject(
       matchBreakdown,
       hasFloorPlanImage: Boolean(chosenImage),
       floorPlanImageName: chosenImage?.fileName ?? null,
+      hasVectorFloorPlan:
+        vectorShapesCount + vectorElementsCount + vectorTextsCount > 0,
+      vectorShapesCount,
+      vectorElementsCount,
+      vectorTextsCount,
     },
   };
 }

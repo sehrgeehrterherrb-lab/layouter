@@ -250,16 +250,16 @@ export const ZspImportModal: React.FC<ZspImportModalProps> = ({
                 </label>
               </div>
 
-              {/* Grundrissbild */}
+              {/* Grundriss (Bild oder gezeichneter Vektor-Grundriss) */}
               <div
                 className={`rounded-lg border p-3 flex items-start justify-between gap-3 ${
-                  previewResult.stats.hasFloorPlanImage
+                  previewResult.stats.hasFloorPlanImage || previewResult.stats.hasVectorFloorPlan
                     ? 'bg-emerald-50/70 border-emerald-200'
                     : 'bg-amber-50 border-amber-200'
                 }`}
               >
                 <div className="flex items-start gap-2 min-w-0">
-                  {previewResult.stats.hasFloorPlanImage ? (
+                  {previewResult.stats.hasFloorPlanImage || previewResult.stats.hasVectorFloorPlan ? (
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                   ) : (
                     <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
@@ -270,15 +270,29 @@ export const ZspImportModal: React.FC<ZspImportModalProps> = ({
                         ? manualImage
                           ? 'Manuelles Grundrissbild gewählt'
                           : 'Grundrissbild im Archiv gefunden'
-                        : 'Kein Grundrissbild im Archiv enthalten'}
+                        : previewResult.stats.hasVectorFloorPlan
+                          ? 'Gezeichneter Vektor-Grundriss erkannt'
+                          : 'Kein Grundriss im Archiv enthalten'}
                     </div>
                     <p className="text-[11px] text-slate-600 truncate">
                       {previewResult.stats.hasFloorPlanImage
                         ? previewResult.stats.floorPlanImageName
-                        : parsed.referencedImageName
-                          ? `Referenziert: ${parsed.referencedImageName} – optional manuell hochladen.`
-                          : 'Du kannst optional ein Grundrissbild (.png/.jpg) hinzufügen.'}
+                        : previewResult.stats.hasVectorFloorPlan
+                          ? `${previewResult.stats.vectorShapesCount} Räume/Wände · ${previewResult.stats.vectorElementsCount} Türen/Fenster${
+                              previewResult.stats.vectorTextsCount > 0
+                                ? ` · ${previewResult.stats.vectorTextsCount} Texte`
+                                : ''
+                            }`
+                          : parsed.referencedImageName
+                            ? `Referenziert: ${parsed.referencedImageName} – optional manuell hochladen.`
+                            : 'Du kannst optional ein Grundrissbild (.png/.jpg) hinzufügen.'}
                     </p>
+                    {previewResult.stats.hasFloorPlanImage && previewResult.stats.hasVectorFloorPlan && (
+                      <p className="text-[10px] text-emerald-700 mt-0.5">
+                        + {previewResult.stats.vectorShapesCount} Vektor-Formen ·{' '}
+                        {previewResult.stats.vectorElementsCount} Bauelemente auf Ebene Grundriss
+                      </p>
+                    )}
                     {imageError && (
                       <p className="text-[11px] text-red-600 mt-0.5">{imageError}</p>
                     )}

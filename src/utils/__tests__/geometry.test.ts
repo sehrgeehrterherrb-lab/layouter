@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { EquipmentTemplate, FreePolygon, PlacedItem, ShapePart } from '../../types/layout';
+import { STANDARD_TEMPLATES } from '../../data/defaultTemplates';
 import {
   centerPartsOnBody,
   getFreePolygonMetrics,
@@ -210,5 +211,36 @@ describe('geometry', () => {
       height: 2000, // Radius 1 m -> Fläche pi m²
     };
     expect(getFreeShapeMetrics(circleShape).areaSqm).toBeCloseTo(Math.PI, 4);
+  });
+
+  it('skaliert runden Viertelkreis-Schwenkbereich der Standard-Tür und Doppelflügeltür proportional bei abweichender Wandstärke', () => {
+    const tuer = STANDARD_TEMPLATES.find((t) => t.id === 'tpl-bau-tuer-100')!;
+    const doppelTuer = STANDARD_TEMPLATES.find((t) => t.id === 'tpl-bau-doppeltuer-180')!;
+    expect(tuer).toBeDefined();
+    expect(doppelTuer).toBeDefined();
+    expect(tuer.clearanceScalesWithWidth).toBe(true);
+    expect(doppelTuer.clearanceScalesWithWidth).toBe(true);
+
+    const wideDoor: PlacedItem = {
+      id: 'item-round-door',
+      templateId: tuer.id,
+      layerId: 'layer-floorplan',
+      x: 0,
+      y: 0,
+      rotation: 0,
+      customWidthMm: 1200,
+      customHeightMm: 300, // doppelt so dicke Wand (150 -> 300 mm)
+    };
+    const parts = getItemEffectiveParts(tuer, wideDoor);
+    const frame = parts.find((p) => p.role === 'body')!;
+    const swing = parts.find((p) => p.kind === 'polygon' && p.role === 'clearance')!;
+    expect(frame.height).toBeCloseTo(300);
+
+    // Viertelkreis-Schwenkbereich muss Breite == Höhe == 1200 mm behalten (kein Oval durch Wandstärke!)
+    const swingBounds = getPartsBounds([swing]);
+    expect(swingBounds.width).toBeCloseTo(1200, 0);
+    expect(swingBounds.height).toBeCloseTo(1200, 0);
+    // Schließt bündig an der unteren Zargenkante (y = +150) an
+    expect(swingBounds.minY).toBeCloseTo(150, 0);
   });
 });

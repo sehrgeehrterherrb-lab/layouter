@@ -213,4 +213,85 @@ describe('zspImport', () => {
     expect(stats.fallbackItems).toBe(1);
     expect(stats.matchedItems).toBe(3);
   });
+
+  it('importiert gezeichneten Vektor-Grundriss (<model:groundPlanLayer>) inkl. Wänden, Türen (mit r=h), Fenstern, Texten und r=v-Möbeln', async () => {
+    const vectorZspXml = `<?xml version='1.0' encoding='ISO-8859-1'?>
+<bundle xmlns:model="www.ist-dresden.de/xmlns/zsplayout/model">
+  <declaration>
+    <model:variant>
+      <scalars name="Basisvariante Erding_vorn"/>
+    </model:variant>
+    <model:groundPlan>
+      <scalars name="Etagengrundriss1" width="1325.0" height="580.0" imageScaleFactor="1.0"/>
+    </model:groundPlan>
+    <model:groundPlanLayer>
+      <scalars name="Grundrisse" visible="true" layerType="0"/>
+    </model:groundPlanLayer>
+    <model:nodeShape>
+      <scalars resize="true" transform="" typeset="framed" centrePoint="x=637.5,y=290.0" width="1275.0" height="580.0" nodeShapeType="0"/>
+    </model:nodeShape>
+    <model:gndDoor>
+      <scalars name="Tür" transform="r=h" centrePoint="x=1250.0,y=330.0" width="50.0" height="50.0"/>
+    </model:gndDoor>
+    <model:gndWindow>
+      <scalars name="Fenster" transform="" centrePoint="x=50.0,y=150.0" width="5.0" height="100.0"/>
+    </model:gndWindow>
+    <model:textarea>
+      <scalars name="Texteingabefeld" transform="" typeset="framed" centrePoint="x=860.0,y=80.0" width="30.0" height="18.0"/>
+      <text>Zoll</text>
+    </model:textarea>
+    <model:layoutLayer>
+      <scalars name="Transportnetzwerk und Möbel" active="true" visible="true" layerType="1"/>
+    </model:layoutLayer>
+    <model:inventory>
+      <scalars name="Arbeitstisch" transform="r=v" palette="inventory" centrePoint="x=200.0,y=200.0" width="110.0" height="60.0" inventoryType="4"/>
+    </model:inventory>
+  </declaration>
+</bundle>`;
+
+    const parsed = await parseZspBytes(encodeIso88591(vectorZspXml), 'Erding_vorn.zsplayout');
+    const { project, stats } = convertZspToProject(parsed, STANDARD_TEMPLATES, {
+      scaleMmPerUnit: 20,
+      toleranceMm: 80,
+    });
+
+    expect(stats.hasVectorFloorPlan).toBe(true);
+    expect(stats.vectorShapesCount).toBe(1);
+    expect(stats.vectorElementsCount).toBe(2);
+    expect(stats.vectorTextsCount).toBe(1);
+
+    // Raum/Wand als freies transparentes Rechteck auf layer-floorplan
+    expect(project.polygons).toHaveLength(1);
+    expect(project.polygons[0].layerId).toBe('layer-floorplan');
+    expect(project.polygons[0].kind).toBe('rect');
+    expect(project.polygons[0].width).toBe(25500);
+    expect(project.polygons[0].height).toBe(11600);
+    expect(project.polygons[0].fill).toBeNull();
+
+    // Grundriss-Text als Annotation auf layer-floorplan
+    expect(project.annotations).toHaveLength(1);
+    expect(project.annotations[0].layerId).toBe('layer-floorplan');
+    expect(project.annotations[0].text).toBe('Zoll');
+
+    // Tür mit r=h -> flipX = true, Template = tpl-bau-tuer-100
+    const door = project.items.find((i) => i.templateId === 'tpl-bau-tuer-100');
+    expect(door).toBeDefined();
+    expect(door?.layerId).toBe('layer-floorplan');
+    expect(door?.flipX).toBe(true);
+    expect(door?.customWidthMm).toBe(1000);
+    expect(door?.customHeightMm).toBe(150);
+
+    // Hochkant-Fenster (5x100 ZSP -> 100x2000 mm) -> rotiert auf +90° mit Länge 2000, Tiefe 100
+    const win = project.items.find((i) => i.templateId === 'tpl-bau-fenster-120');
+    expect(win).toBeDefined();
+    expect(win?.layerId).toBe('layer-floorplan');
+    expect(win?.customWidthMm).toBe(2000);
+    expect(win?.customHeightMm).toBe(100);
+    expect(win?.rotation).toBe(90);
+
+    // Möbel mit r=v -> flipY = true (oder bei 90°-Match flipX)
+    const invItem = project.items.find((i) => i.layerId === 'layer-furniture');
+    expect(invItem).toBeDefined();
+    expect(Boolean(invItem?.flipX || invItem?.flipY)).toBe(true);
+  });
 });

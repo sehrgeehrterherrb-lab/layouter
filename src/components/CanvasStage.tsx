@@ -48,6 +48,7 @@ import {
   buildProcessedFloorPlanSource,
   DEFAULT_FLOORPLAN_BW_THRESHOLD,
 } from '../utils/floorPlanFilter';
+import { computeAutoContentBoundsMm } from '../utils/planExport';
 import { DimensionLineShape } from './DimensionLineShape';
 import { AnnotationShape } from './AnnotationShape';
 import { FreePolygonShape } from './FreePolygonShape';
@@ -720,10 +721,34 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         y: (stageSize.height - hMm * clamped) / 2 - fp.offsetY * clamped,
       });
     } else {
-      setScale(DEFAULT_SCALE);
+      const hasAnyContent =
+        state.project.items.length > 0 ||
+        (state.project.polygons?.length ?? 0) > 0 ||
+        state.project.dimensions.length > 0 ||
+        (state.project.annotations?.length ?? 0) > 0 ||
+        state.project.zones.definitions.length > 0;
+      if (!hasAnyContent) {
+        setScale(DEFAULT_SCALE);
+        setStagePos({
+          x: stageSize.width / 2 - 5000 * DEFAULT_SCALE,
+          y: stageSize.height / 2 - 3000 * DEFAULT_SCALE,
+        });
+        return;
+      }
+      const bounds = computeAutoContentBoundsMm(state.project, state.resolveTemplate, {
+        includeFloorPlan: true,
+        includeZones: true,
+        includeDimensions: true,
+      });
+      const fitScale = Math.min(
+        (stageSize.width - 80) / Math.max(1000, bounds.width),
+        (stageSize.height - 80) / Math.max(1000, bounds.height),
+      );
+      const clamped = Math.max(MIN_SCALE, Math.min(MAX_SCALE, fitScale));
+      setScale(clamped);
       setStagePos({
-        x: stageSize.width / 2 - 5000 * DEFAULT_SCALE,
-        y: stageSize.height / 2 - 3000 * DEFAULT_SCALE,
+        x: (stageSize.width - bounds.width * clamped) / 2 - bounds.x * clamped,
+        y: (stageSize.height - bounds.height * clamped) / 2 - bounds.y * clamped,
       });
     }
   }, [stageSize.height, stageSize.width]);
