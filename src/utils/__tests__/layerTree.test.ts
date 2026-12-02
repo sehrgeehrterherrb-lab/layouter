@@ -6,6 +6,7 @@ import {
   findDefaultActiveLayerId,
   getLayerEffectiveOpacity,
   getLayerZOrderMap,
+  getOrderedLayerSelectOptions,
   getSubtreeLayerIds,
   isLayerEffectivelyLocked,
   isLayerEffectivelyVisible,
@@ -84,5 +85,63 @@ describe('layerTree', () => {
     const migrated = normalizeLayerTree(legacy);
     expect(migrated.some((l) => l.id === ROOT_FLOORPLAN_LAYER_ID)).toBe(true);
     expect(migrated.find((l) => l.id === 'old-1')?.parentId).toBe('layer-variant-1');
+  });
+
+  it('liefert Ebenen in exakter Baumreihenfolge mit vollständigem Varianten-Pfad', () => {
+    const layers: Layer[] = [
+      ...createDefaultLayerTree(),
+      {
+        id: 'layer-variant-2',
+        parentId: ROOT_FLOORPLAN_LAYER_ID,
+        name: 'Variante 2',
+        type: 'variant',
+        visible: false,
+        locked: true,
+        opacity: 1,
+        order: 1,
+      },
+      {
+        id: 'layer-v2-furn',
+        parentId: 'layer-variant-2',
+        name: 'Betriebsmittel',
+        type: 'furniture',
+        visible: true,
+        locked: false,
+        opacity: 1,
+        order: 0,
+      },
+      // Später angelegte eigene Unterebene unter Variante 1 / Betriebsmittel (steht im Array ganz hinten)
+      {
+        id: 'layer-v1-custom',
+        parentId: 'layer-furniture',
+        name: 'Sonderregale',
+        type: 'custom',
+        visible: true,
+        locked: false,
+        opacity: 1,
+        order: 0,
+      },
+    ];
+
+    const opts = getOrderedLayerSelectOptions(layers, true);
+    expect(opts.map((o) => o.pathLabel)).toEqual([
+      'Grundriss',
+      'Variante 1',
+      'Variante 1 / Bereiche/Zonen',
+      'Variante 1 / Transportmittel',
+      'Variante 1 / Betriebsmittel',
+      'Variante 1 / Betriebsmittel / Sonderregale',
+      'Variante 1 / Maßlinien',
+      'Variante 1 / Beschriftungen',
+      'Variante 2',
+      'Variante 2 / Betriebsmittel',
+    ]);
+    // Vererbte Sperre von Variante 2 auf ihr Kind
+    expect(opts.find((o) => o.layer.id === 'layer-v2-furn')?.locked).toBe(true);
+    expect(opts.find((o) => o.layer.id === 'layer-v2-furn')?.groupName).toBe('Variante 2');
+
+    // Ohne Grundriss-Root (z. B. für Zonen)
+    const noFloor = getOrderedLayerSelectOptions(layers, false);
+    expect(noFloor.some((o) => o.layer.id === ROOT_FLOORPLAN_LAYER_ID)).toBe(false);
   });
 });

@@ -78,7 +78,7 @@ export const DimensionLineShape: React.FC<DimensionLineShapeProps> = ({
   const textW = Math.max(fullText.length * 8.5, 90) / scale;
 
   return (
-    <Group listening={!isPreview} opacity={layerOpacity}>
+    <Group listening={!isPreview && !locked} opacity={layerOpacity}>
       {/* Hauptlinie */}
       <Line
         points={[x1, y1, x2, y2]}

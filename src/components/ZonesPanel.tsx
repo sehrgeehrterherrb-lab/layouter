@@ -13,10 +13,15 @@ import {
 import type { ZoneSmoothStyle } from '../types/layout';
 import { useLayoutStore } from '../store/useLayoutStore';
 import { computeSingleZoneStats } from '../utils/zoneCanvas';
-import { isLayerEffectivelyLocked, isLayerEffectivelyVisible } from '../utils/layerTree';
+import {
+  getOrderedLayerSelectOptions,
+  isLayerEffectivelyLocked,
+  isLayerEffectivelyVisible,
+} from '../utils/layerTree';
 import { formatSmartMm } from '../utils/units';
 import { PanelBox } from './PanelBox';
 import { ColorPickerPopover } from './ColorPickerPopover';
+import { LayerSelectOptions } from './LayerSelectOptions';
 
 export const ZonesPanel: React.FC = () => {
   const project = useLayoutStore((s) => s.project);
@@ -40,8 +45,8 @@ export const ZonesPanel: React.FC = () => {
   const isZoneToolActive = activeTool === 'zone-paint' || activeTool === 'zone-erase';
   const zonesOpacity = zones.opacity ?? 0.38;
 
-  const assignableLayers = useMemo(
-    () => layers.filter((l) => l.type !== 'floorplan'),
+  const layerSelectOptions = useMemo(
+    () => getOrderedLayerSelectOptions(layers, false),
     [layers],
   );
 
@@ -262,11 +267,7 @@ export const ZonesPanel: React.FC = () => {
                       className="flex-1 min-w-0 text-[11px] rounded border border-indigo-200 bg-indigo-50/50 px-1.5 py-0.5 text-slate-700 focus:outline-none focus:border-indigo-500"
                       title="Zugeordnete Ebene im Ebenen-Baum"
                     >
-                      {assignableLayers.map((l) => (
-                        <option key={l.id} value={l.id}>
-                          {l.name}
-                        </option>
-                      ))}
+                      <LayerSelectOptions options={layerSelectOptions} />
                     </select>
                     {!layerVis && (
                       <span className="text-[10px] text-slate-400 shrink-0">(Ebene aus)</span>

@@ -105,7 +105,7 @@ export const AnnotationShape: React.FC<AnnotationShapeProps> = ({
   const strokePx = ann.borderWidth > 0 ? (ann.borderWidth * 0.9) / scale : 0;
 
   return (
-    <Group opacity={layerOpacity}>
+    <Group listening={!locked} opacity={layerOpacity}>
       {/* Sprechblasen-Zeiger (hinter der Textbox) */}
       {ann.kind === 'callout' && calloutTailPoints && (
         <Line

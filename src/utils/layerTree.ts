@@ -255,3 +255,82 @@ export function findDefaultActiveLayerId(layers: Layer[]): string {
   const anyVisible = nonFloorplan.find((l) => isLayerEffectivelyVisible(l.id, layers));
   return anyVisible?.id ?? nonFloorplan[0].id;
 }
+
+export interface LayerSelectOption {
+  layer: Layer;
+  /** Pfad im Stil "Variante 1 / Betriebsmittel" (oder "Grundriss" für die Root-Ebene) */
+  pathLabel: string;
+  /** Übergeordnete Variante für <optgroup>, oder null für Root-Ebene */
+  groupName: string | null;
+  locked: boolean;
+}
+
+/**
+ * Liefert alle Ebenen exakt in der Baum-Reihenfolge der Ebenen-Toolbox (DFS sortiert nach `order`),
+ * jeweils mit vollständigem Varianten-Pfad ("Variante 1 / Betriebsmittel") für Auswahl-Dropdowns.
+ */
+export function getOrderedLayerSelectOptions(
+  layers: Layer[],
+  includeFloorplan = true,
+): LayerSelectOption[] {
+  const result: LayerSelectOption[] = [];
+  const childrenByParent = new Map<string | null, Layer[]>();
+
+  for (const l of layers) {
+    const key = l.parentId ?? null;
+    const arr = childrenByParent.get(key) ?? [];
+    arr.push(l);
+    childrenByParent.set(key, arr);
+  }
+  for (const arr of childrenByParent.values()) {
+    arr.sort((a, b) => a.order - b.order);
+  }
+
+  const visit = (
+    layer: Layer,
+    ancestorNames: string[],
+    topVariantName: string | null,
+  ) => {
+    const isFloorplan = layer.type === 'floorplan' || layer.id === ROOT_FLOORPLAN_LAYER_ID;
+    const nextVariantName = isFloorplan ? null : topVariantName ?? layer.name;
+    const pathNames = isFloorplan ? [layer.name] : [...ancestorNames, layer.name];
+
+    if (!isFloorplan || includeFloorplan) {
+      result.push({
+        layer,
+        pathLabel: pathNames.join(' / '),
+        groupName: nextVariantName,
+        locked: isLayerEffectivelyLocked(layer.id, layers),
+      });
+    }
+
+    const children = childrenByParent.get(layer.id) ?? [];
+    for (const child of children) {
+      visit(
+        child,
+        isFloorplan ? [] : pathNames,
+        nextVariantName,
+      );
+    }
+  };
+
+  const roots = childrenByParent.get(null) ?? [];
+  for (const root of roots) {
+    visit(root, [], null);
+  }
+
+  // Fallback falls verwaiste Ebenen existieren
+  const visitedIds = new Set(result.map((o) => o.layer.id));
+  for (const l of layers) {
+    if (!visitedIds.has(l.id) && (includeFloorplan || l.type !== 'floorplan')) {
+      result.push({
+        layer: l,
+        pathLabel: l.name,
+        groupName: null,
+        locked: isLayerEffectivelyLocked(l.id, layers),
+      });
+    }
+  }
+
+  return result;
+}

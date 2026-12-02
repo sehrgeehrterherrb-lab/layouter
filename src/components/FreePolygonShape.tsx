@@ -90,6 +90,7 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
         y={cy}
         rotation={rot}
         opacity={layerOpacity}
+        listening={!locked}
         draggable={draggable && !locked}
         onClick={(e) => {
           e.cancelBubble = true;
@@ -409,9 +410,10 @@ export const FreePolygonShape: React.FC<FreePolygonShapeProps> = ({
   }
 
   return (
-    <Group ref={setGroupRef} opacity={layerOpacity} x={0} y={0}>
+    <Group ref={setGroupRef} listening={!locked} opacity={layerOpacity} x={0} y={0}>
       {/* Verschiebbare Hauptform */}
       <Group
+        listening={!locked}
         draggable={draggable && !locked}
         onClick={(e) => {
           e.cancelBubble = true;

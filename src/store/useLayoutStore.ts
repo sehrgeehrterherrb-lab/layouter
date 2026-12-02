@@ -936,6 +936,35 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
           ),
         };
       });
+      // Bereits selektierte Elemente auf nun gesperrten Ebenen sofort deselektieren
+      const { project, selectedItemIds, selectedPolygonIds, selectedDimensionId, selectedAnnotationId } =
+        get();
+      const nextItems = selectedItemIds.filter((id) => {
+        const it = project.items.find((x) => x.id === id);
+        return it ? !isLayerEffectivelyLocked(it.layerId, project.layers) : false;
+      });
+      const nextPolys = selectedPolygonIds.filter((id) => {
+        const p = (project.polygons ?? []).find((x) => x.id === id);
+        return p ? !isLayerEffectivelyLocked(p.layerId, project.layers) : false;
+      });
+      const selDim = selectedDimensionId
+        ? project.dimensions.find((d) => d.id === selectedDimensionId)
+        : null;
+      const selAnn = selectedAnnotationId
+        ? (project.annotations ?? []).find((a) => a.id === selectedAnnotationId)
+        : null;
+      set({
+        selectedItemIds: nextItems,
+        selectedPolygonIds: nextPolys,
+        selectedDimensionId:
+          selDim && isLayerEffectivelyLocked(selDim.layerId, project.layers)
+            ? null
+            : selectedDimensionId,
+        selectedAnnotationId:
+          selAnn && isLayerEffectivelyLocked(selAnn.layerId, project.layers)
+            ? null
+            : selectedAnnotationId,
+      });
     },
 
     toggleLayerCollapsed: (layerId) => {

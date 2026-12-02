@@ -43,6 +43,8 @@ import { PanelBox } from './PanelBox';
 import { DecimalInput } from './DecimalInput';
 import { ColorPickerPopover } from './ColorPickerPopover';
 import { DIMENSION_COLOR_SWATCHES } from './ToolsPanel';
+import { LayerSelectOptions } from './LayerSelectOptions';
+import { getOrderedLayerSelectOptions } from '../utils/layerTree';
 
 /**
  * Einheitliche Leiste für gradgenaue Drehung (inkl. Eingabefeld, -90°/+90°/0°) & Spiegeln (H/V),
@@ -269,8 +271,11 @@ export const ObjectInspectorPanel: React.FC = () => {
     setMultiAngle(normTarget);
   };
 
-  // Alle Ebenen inkl. Grundriss auswählbar (z. B. für Wände, Bauelemente & Polygone!)
-  const assignableLayers = project.layers;
+  // Alle Ebenen inkl. Grundriss exakt in Baum-Reihenfolge mit Varianten-Pfad („Variante 1 / Betriebsmittel“)
+  const layerSelectOptions = useMemo(
+    () => getOrderedLayerSelectOptions(project.layers, true),
+    [project.layers],
+  );
 
   return (
     <PanelBox
@@ -415,11 +420,7 @@ export const ObjectInspectorPanel: React.FC = () => {
                 onChange={(e) => moveSelectionToLayer(e.target.value)}
                 className="w-full rounded-md border border-emerald-300 bg-white px-2 py-1 text-xs focus:border-emerald-600 focus:outline-none"
               >
-                {assignableLayers.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.name}
-                  </option>
-                ))}
+                <LayerSelectOptions options={layerSelectOptions} />
               </select>
             </div>
 
@@ -594,11 +595,7 @@ export const ObjectInspectorPanel: React.FC = () => {
                 onChange={(e) => moveSelectionToLayer(e.target.value)}
                 className="w-full rounded-md border border-emerald-300 bg-white px-2 py-1 text-xs focus:border-emerald-600 focus:outline-none"
               >
-                {assignableLayers.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.name}
-                  </option>
-                ))}
+                <LayerSelectOptions options={layerSelectOptions} />
               </select>
             </div>
 
@@ -795,11 +792,7 @@ export const ObjectInspectorPanel: React.FC = () => {
                 }
                 className="w-full rounded-md border border-emerald-300 bg-white px-2 py-1 text-xs focus:border-emerald-600 focus:outline-none"
               >
-                {assignableLayers.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.name}
-                  </option>
-                ))}
+                <LayerSelectOptions options={layerSelectOptions} />
               </select>
             </div>
 
@@ -1186,11 +1179,7 @@ export const ObjectInspectorPanel: React.FC = () => {
                 }
                 className="w-full rounded-md border border-emerald-300 bg-white px-2 py-1 text-xs"
               >
-                {assignableLayers.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.name}
-                  </option>
-                ))}
+                <LayerSelectOptions options={layerSelectOptions} />
               </select>
             </div>
 
@@ -1516,11 +1505,7 @@ export const ObjectInspectorPanel: React.FC = () => {
                   onChange={(e) => updatePolygon(selectedPolygon.id, { layerId: e.target.value })}
                   className="w-full rounded-md border border-emerald-300 bg-white px-2 py-1 text-xs focus:border-emerald-600 focus:outline-none"
                 >
-                  {assignableLayers.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.name}
-                    </option>
-                  ))}
+                  <LayerSelectOptions options={layerSelectOptions} />
                 </select>
               </div>
 
@@ -1745,11 +1730,7 @@ export const ObjectInspectorPanel: React.FC = () => {
                 }}
                 className="w-full rounded-md border border-emerald-300 bg-white px-2 py-1 text-xs focus:border-emerald-600 focus:outline-none"
               >
-                {assignableLayers.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.name}
-                  </option>
-                ))}
+                <LayerSelectOptions options={layerSelectOptions} />
               </select>
             </div>
 

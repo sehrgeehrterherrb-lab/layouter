@@ -2338,7 +2338,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                   else polyNodeRefs.current.delete(poly.id);
                 }}
                 onSelect={(additive) => {
-                  if (activeTool !== 'select') return;
+                  if (locked || activeTool !== 'select') return;
                   if (additive) togglePolygonSelection(poly.id);
                   else selectPolygon(poly.id);
                 }}
@@ -2445,14 +2445,15 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                 y={item.y}
                 rotation={item.rotation}
                 opacity={dimmedByGroupEdit ? layerOpacity * 0.35 : layerOpacity}
+                listening={!itemLocked}
                 draggable={!itemLocked && activeTool === 'select' && !isSpaceDown}
                 onClick={(e) => {
-                  if (activeTool !== 'select') return;
+                  if (itemLocked || activeTool !== 'select') return;
                   e.cancelBubble = true;
                   selectItemWithGroupExpansion(item.id, e.evt.shiftKey);
                 }}
                 onTap={(e) => {
-                  if (activeTool !== 'select') return;
+                  if (itemLocked || activeTool !== 'select') return;
                   e.cancelBubble = true;
                   selectItemWithGroupExpansion(item.id, false);
                 }}
@@ -2755,7 +2756,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                   else polyNodeRefs.current.delete(poly.id);
                 }}
                 onSelect={(additive) => {
-                  if (activeTool !== 'select') return;
+                  if (locked || activeTool !== 'select') return;
                   if (additive) togglePolygonSelection(poly.id);
                   else selectPolygon(poly.id);
                 }}
@@ -2921,7 +2922,8 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                 selected={dim.id === selectedDimensionId}
                 locked={locked}
                 onSelect={() => {
-                  if (activeTool === 'select') selectDimension(dim.id);
+                  if (locked || activeTool !== 'select') return;
+                  selectDimension(dim.id);
                 }}
                 onEndpointDragStart={() => pushHistorySnapshot()}
                 onEndpointDragMove={(which, rawX, rawY, shiftKey) => {
@@ -2964,7 +2966,8 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                 locked={locked}
                 draggable={activeTool === 'select' && !isSpaceDown}
                 onSelect={() => {
-                  if (activeTool === 'select') selectAnnotation(ann.id);
+                  if (locked || activeTool !== 'select') return;
+                  selectAnnotation(ann.id);
                 }}
                 onDragEnd={(x, y) => updateAnnotation(ann.id, { x, y }, true)}
                 onPointerDragStart={() => pushHistorySnapshot()}
