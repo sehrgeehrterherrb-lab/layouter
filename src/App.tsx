@@ -21,7 +21,14 @@ import { SaveToLibraryModal } from './components/SaveToLibraryModal';
 import { ExportModal } from './components/ExportModal';
 import { ToastHost } from './components/ToastHost';
 import { ZspImportModal } from './components/ZspImportModal';
+import { ChangelogModal } from './components/ChangelogModal';
 import { STANDARD_TEMPLATES } from './data/defaultTemplates';
+import {
+  APP_VERSION,
+  markChangelogVersionSeen,
+  readSeenChangelogVersion,
+  shouldShowChangelogOnStartup,
+} from './data/changelog';
 import { clearCurrentProjectFileHandle } from './utils/storage';
 import { type ZspImportResult } from './utils/zspImport';
 import {
@@ -293,6 +300,24 @@ export const App: React.FC = () => {
 
   const [pendingZspFile, setPendingZspFile] = useState<File | null>(null);
   const [isFileDragActive, setIsFileDragActive] = useState(false);
+  const [changelogOpen, setChangelogOpen] = useState(false);
+  const [changelogAutoPopup, setChangelogAutoPopup] = useState(false);
+  const checkedChangelogRef = useRef(false);
+
+  useEffect(() => {
+    if (!hydrated || checkedChangelogRef.current) return;
+    checkedChangelogRef.current = true;
+    if (shouldShowChangelogOnStartup(readSeenChangelogVersion(), APP_VERSION)) {
+      setChangelogAutoPopup(true);
+      setChangelogOpen(true);
+    }
+  }, [hydrated]);
+
+  const handleCloseChangelog = useCallback(() => {
+    markChangelogVersionSeen(APP_VERSION);
+    setChangelogOpen(false);
+    setChangelogAutoPopup(false);
+  }, []);
 
   const handleResetView = useCallback(() => {
     canvasRef.current?.resetView();
@@ -452,7 +477,14 @@ export const App: React.FC = () => {
 
   return (
     <div className="h-screen w-screen flex flex-col overflow-hidden bg-slate-300/90">
-      <Toolbar onResetView={handleResetView} onOpenProjectFile={handleOpenProjectFile} />
+      <Toolbar
+        onResetView={handleResetView}
+        onOpenProjectFile={handleOpenProjectFile}
+        onOpenChangelog={() => {
+          setChangelogAutoPopup(false);
+          setChangelogOpen(true);
+        }}
+      />
       <div className="flex-1 flex min-h-0 overflow-hidden p-1.5 gap-0">
         {/* Linke andockbare Spalte */}
         <DockColumn
@@ -525,6 +557,10 @@ export const App: React.FC = () => {
       <SaveToLibraryModal />
       <ExportModal />
       <ToastHost />
+
+      {changelogOpen && (
+        <ChangelogModal isAutoPopup={changelogAutoPopup} onClose={handleCloseChangelog} />
+      )}
 
       {pendingZspFile && (
         <ZspImportModal

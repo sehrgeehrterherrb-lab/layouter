@@ -1,0 +1,80 @@
+export interface ChangelogEntry {
+  version: string;
+  date: string;
+  title: string;
+  items: string[];
+}
+
+/**
+ * Kurze, nutzerverständliche Versions-Historie (neuester Eintrag steht immer oben).
+ * `APP_VERSION` und das Start-Popup leiten sich automatisch vom ersten Eintrag ab.
+ */
+export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: '2.3.1',
+    date: '02.12.2026',
+    title: 'Objekt-Stapelung & Versions-Changelog',
+    items: [
+      'Selektierte bzw. angefasste Objekte, Formen, Texte und Maßlinien wandern innerhalb ihrer Ebene dauerhaft nach vorn.',
+      'Neues „Was ist neu?“-Changelog beim ersten Start einer Version (jederzeit über das Versions-Badge oben links abrufbar).',
+    ],
+  },
+  {
+    version: '2.3.0',
+    date: '02.12.2026',
+    title: 'Fuhrpark, Parkplätze & Datei-Drop',
+    items: [
+      'Projektdateien (.layouter, .zsplayout, .zip) und Bibliotheken (.layouter-bib) einfach per Drag & Drop ins Fenster ziehen zum Öffnen.',
+      'Neue Bauelemente: Parkplatz groß (6×3 m), Parkplatz PKW (2,5×5 m) und Ladesäule.',
+      'Neue Kategorie „Fahrzeuge“ mit 9 Corporate-Zustellfahrzeugen (StreetScooter, Gigabox, Transit, E-Transit Custom, Vito, T6, Master, Maxus, Iveco).',
+      'Gesperrte Ebenen lassen sich nicht mehr versehentlich auswählen; Ebenen-Dropdowns zeigen die Varianten-Pfade.',
+    ],
+  },
+  {
+    version: '2.2.0',
+    date: '30.11.2026',
+    title: 'Corporate-Design, ZSP-Import & Werkzeuge',
+    items: [
+      'Corporate-Ribbon-Oberfläche, Kurzleitfaden-Hilfe und Tastenkürzel-Übersicht.',
+      'ZSP-Layout-Importer (.zsplayout / .zip) inkl. Vektor-Grundriss-Übernahme.',
+      'Grundriss-Filter (S/W & Radiergummi), Blaupause/S/W-Export sowie gerundete Türanschläge.',
+      'Direktes Speichern / Speichern unter (Strg+S), Formen verschmelzen, Linien-Tool und Live-Abstände beim Ziehen.',
+    ],
+  },
+  {
+    version: '2.1.0',
+    date: '29.11.2026',
+    title: 'Desktop-EXE, Lineal & Docking-Panels',
+    items: [
+      'Windows-Desktop-App (Portable-EXE & Offline-HTML) neben GitHub Pages.',
+      'PowerToys-Lineal mit Auto-Abstand und Grundriss-Wand-Erkennung.',
+      'Frei andockbare und abdockbare Toolboxes.',
+    ],
+  },
+];
+
+export const APP_VERSION = CHANGELOG_ENTRIES[0].version;
+export const CHANGELOG_STORAGE_KEY = 'layouter_last_seen_version';
+
+export function readSeenChangelogVersion(): string | null {
+  try {
+    return window.localStorage.getItem(CHANGELOG_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function markChangelogVersionSeen(version: string = APP_VERSION): void {
+  try {
+    window.localStorage.setItem(CHANGELOG_STORAGE_KEY, version);
+  } catch {
+    // Ignorieren, falls localStorage gesperrt ist
+  }
+}
+
+export function shouldShowChangelogOnStartup(
+  seenVersion: string | null,
+  currentVersion: string = APP_VERSION,
+): boolean {
+  return seenVersion !== currentVersion;
+}

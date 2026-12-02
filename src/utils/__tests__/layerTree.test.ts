@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Layer } from '../../types/layout';
 import {
   ROOT_FLOORPLAN_LAYER_ID,
+  bringIdsToFrontInList,
   createDefaultLayerTree,
   findDefaultActiveLayerId,
   getLayerEffectiveOpacity,
@@ -143,5 +144,22 @@ describe('layerTree', () => {
     // Ohne Grundriss-Root (z. B. für Zonen)
     const noFloor = getOrderedLayerSelectOptions(layers, false);
     expect(noFloor.some((o) => o.layer.id === ROOT_FLOORPLAN_LAYER_ID)).toBe(false);
+  });
+
+  it('schiebt selektierte Elemente stabil ans Listenende (nach vorn innerhalb der Ebene)', () => {
+    const items = [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }];
+    // Einzelnes älteres Element ('a') nach oben holen
+    const movedOne = bringIdsToFrontInList(items, ['a']);
+    expect(movedOne.map((x) => x.id)).toEqual(['b', 'c', 'd', 'a']);
+
+    // Bereits oben liegendes Element -> selbe Array-Referenz (kein unnötiges Update)
+    expect(bringIdsToFrontInList(movedOne, ['a'])).toBe(movedOne);
+
+    // Mehrere ausgewählte Elemente behalten ihre relative Reihenfolge bei
+    const movedTwo = bringIdsToFrontInList(items, ['c', 'a']);
+    expect(movedTwo.map((x) => x.id)).toEqual(['b', 'd', 'a', 'c']);
+
+    // Leere Auswahl lässt Array unangetastet
+    expect(bringIdsToFrontInList(items, [])).toBe(items);
   });
 });

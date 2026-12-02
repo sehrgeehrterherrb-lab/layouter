@@ -41,6 +41,7 @@ import {
 } from '../utils/storage';
 import {
   ROOT_FLOORPLAN_LAYER_ID,
+  bringIdsToFrontInList,
   createDefaultLayerTree,
   findDefaultActiveLayerId,
   getSubtreeLayerIds,
@@ -402,6 +403,9 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
   ) => {
     set((state) => {
       const next = updater(state.project);
+      if (next === state.project && !recordHistory) {
+        return state;
+      }
       const stamped: Project = {
         ...next,
         meta: {
@@ -422,6 +426,50 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         future: [],
       };
     });
+  };
+
+  /**
+   * Holt selektierte Elemente innerhalb ihrer Ebene dauerhaft nach ganz oben
+   * (ohne Undo-Verlauf zuzumüllen), damit aktive/angeklickte Elemente immer
+   * über andere Objekte derselben Ebene drübergezogen werden können.
+   */
+  const bringElementsToFront = (targets: {
+    itemIds?: readonly string[];
+    polyIds?: readonly string[];
+    annotationId?: string | null;
+    dimensionId?: string | null;
+  }) => {
+    commitProject((prev) => {
+      const nextItems = targets.itemIds?.length
+        ? bringIdsToFrontInList(prev.items, targets.itemIds)
+        : prev.items;
+      const nextPolygons = targets.polyIds?.length
+        ? bringIdsToFrontInList(prev.polygons ?? [], targets.polyIds)
+        : prev.polygons;
+      const nextAnnotations = targets.annotationId
+        ? bringIdsToFrontInList(prev.annotations ?? [], [targets.annotationId])
+        : prev.annotations;
+      const nextDimensions = targets.dimensionId
+        ? bringIdsToFrontInList(prev.dimensions, [targets.dimensionId])
+        : prev.dimensions;
+
+      if (
+        nextItems === prev.items &&
+        nextPolygons === prev.polygons &&
+        nextAnnotations === prev.annotations &&
+        nextDimensions === prev.dimensions
+      ) {
+        return prev;
+      }
+
+      return {
+        ...prev,
+        items: nextItems,
+        polygons: nextPolygons,
+        annotations: nextAnnotations,
+        dimensions: nextDimensions,
+      };
+    }, false);
   };
 
   /**
@@ -1253,6 +1301,9 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     // --- Auswahl & Arbeitsplätze ---
     selectItems: (itemIds) => {
       const unique = Array.from(new Set(itemIds));
+      if (unique.length > 0) {
+        bringElementsToFront({ itemIds: unique });
+      }
       set({
         selectedItemIds: unique,
         selectedDimensionId: unique.length > 0 ? null : get().selectedDimensionId,
@@ -1282,9 +1333,11 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
           targetIds.forEach((id) => current.delete(id));
         } else {
           targetIds.forEach((id) => current.add(id));
+          bringElementsToFront({ itemIds: targetIds });
         }
         set({ selectedItemIds: Array.from(current) });
       } else {
+        bringElementsToFront({ itemIds: targetIds });
         // Beim Anklicken eines Elements außerhalb der aktuell bearbeiteten Gruppe -> Bearbeitungsmodus verlassen
         const nextEditing =
           state.editingGroupId && item.groupId === state.editingGroupId
@@ -1302,6 +1355,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     selectWorkstation: (groupId) => {
       const grp = get().project.workstations.find((w) => w.id === groupId);
       if (!grp) return;
+      bringElementsToFront({ itemIds: grp.itemIds });
       set({ selectedItemIds: [...grp.itemIds], editingGroupId: null });
     },
 
@@ -2114,6 +2168,9 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     setDimensionColor: (color) => set({ dimensionColor: color }),
 
     selectDimension: (dimId) => {
+      if (dimId) {
+        bringElementsToFront({ dimensionId: dimId });
+      }
       set({
         selectedDimensionId: dimId,
         selectedItemIds: dimId ? [] : get().selectedItemIds,
@@ -2182,6 +2239,9 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
 
     // --- Beschriftungen, Kommentare & Sprechblasen (rein ebenengesteuert) ---
     selectAnnotation: (annId) => {
+      if (annId) {
+        bringElementsToFront({ annotationId: annId });
+      }
       set({
         selectedAnnotationId: annId,
         selectedItemIds: annId ? [] : get().selectedItemIds,
@@ -2289,6 +2349,9 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     setPolygonPreset: (preset) => set({ polygonPreset: preset }),
 
     selectPolygon: (polyId) => {
+      if (polyId) {
+        bringElementsToFront({ polyIds: [polyId] });
+      }
       set({
         selectedPolygonIds: polyId ? [polyId] : [],
         selectedItemIds: polyId ? [] : get().selectedItemIds,
@@ -2300,6 +2363,9 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
 
     selectPolygons: (polyIds) => {
       const unique = Array.from(new Set(polyIds));
+      if (unique.length > 0) {
+        bringElementsToFront({ polyIds: unique });
+      }
       set({
         selectedPolygonIds: unique,
         selectedItemIds: unique.length > 0 ? [] : get().selectedItemIds,
@@ -2311,9 +2377,11 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
 
     togglePolygonSelection: (polyId) => {
       const current = get().selectedPolygonIds;
-      const next = current.includes(polyId)
-        ? current.filter((id) => id !== polyId)
-        : [...current, polyId];
+      const removing = current.includes(polyId);
+      const next = removing ? current.filter((id) => id !== polyId) : [...current, polyId];
+      if (!removing) {
+        bringElementsToFront({ polyIds: [polyId] });
+      }
       set({
         selectedPolygonIds: next,
         selectedDimensionId: null,
@@ -2326,6 +2394,9 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       const uniqueItems = Array.from(new Set(itemIds));
       const uniquePolys = Array.from(new Set(polyIds));
       const any = uniqueItems.length > 0 || uniquePolys.length > 0;
+      if (any) {
+        bringElementsToFront({ itemIds: uniqueItems, polyIds: uniquePolys });
+      }
       set({
         selectedItemIds: uniqueItems,
         selectedPolygonIds: uniquePolys,

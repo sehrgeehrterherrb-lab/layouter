@@ -36,13 +36,19 @@ import {
   saveProjectFileNative,
 } from '../utils/storage';
 import { HelpModal } from './HelpModal';
+import { APP_VERSION } from '../data/changelog';
 
 interface ToolbarProps {
   onResetView: () => void;
   onOpenProjectFile: (file: File, options?: { displayName?: string }) => Promise<void>;
+  onOpenChangelog: () => void;
 }
 
-export const Toolbar: React.FC<ToolbarProps> = ({ onResetView, onOpenProjectFile }) => {
+export const Toolbar: React.FC<ToolbarProps> = ({
+  onResetView,
+  onOpenProjectFile,
+  onOpenChangelog,
+}) => {
   const project = useLayoutStore((s) => s.project);
   const pastLen = useLayoutStore((s) => s.past.length);
   const futureLen = useLayoutStore((s) => s.future.length);
@@ -152,13 +158,17 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView, onOpenProjectFile
       {/* Ribbon-Gruppe 1: Datei & Projekt */}
       <div className="flex flex-col justify-between pt-1 pb-0.5 min-w-0">
         <div className="flex items-center gap-1.5 min-w-0">
-          <div
-            className="h-7 px-2 rounded-md bg-[#FFCC00] text-[#D40511] font-extrabold text-xs flex items-center gap-1 shrink-0 border border-amber-500/80 shadow-2xs"
-            title="2D-Betriebs-Layout-Planer Release 2.1"
+          <button
+            type="button"
+            onClick={onOpenChangelog}
+            className="h-7 px-2 rounded-md bg-[#FFCC00] hover:bg-[#f5c400] text-[#D40511] font-extrabold text-xs flex items-center gap-1 shrink-0 border border-amber-500/80 shadow-2xs cursor-pointer"
+            title={`2D-Betriebs-Layout-Planer v${APP_VERSION} – Changelog anzeigen`}
           >
             <span className="tracking-tight">2D</span>
-            <span className="text-[10px] font-mono text-neutral-800 font-semibold">v2.1</span>
-          </div>
+            <span className="text-[10px] font-mono text-neutral-800 font-semibold">
+              v{APP_VERSION}
+            </span>
+          </button>
           <input
             type="text"
             value={project.meta.name}

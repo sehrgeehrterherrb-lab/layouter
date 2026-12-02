@@ -334,3 +334,28 @@ export function getOrderedLayerSelectOptions(
 
   return result;
 }
+
+/**
+ * Schiebt Elemente mit den angegebenen IDs stabil ans Listenende
+ * (= innerhalb derselben Ebene nach ganz oben im Render-Stapel).
+ * Gibt `list` unverändert zurück, falls keine Umordnung erforderlich ist.
+ */
+export function bringIdsToFrontInList<T extends { id: string }>(
+  list: readonly T[],
+  ids: readonly string[],
+): T[] {
+  if (list.length <= 1 || ids.length === 0) return list as T[];
+  const targetSet = new Set(ids);
+  const rest: T[] = [];
+  const front: T[] = [];
+  for (const entry of list) {
+    if (targetSet.has(entry.id)) front.push(entry);
+    else rest.push(entry);
+  }
+  if (front.length === 0 || rest.length === 0) return list as T[];
+  const reordered = [...rest, ...front];
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] !== reordered[i]) return reordered;
+  }
+  return list as T[];
+}

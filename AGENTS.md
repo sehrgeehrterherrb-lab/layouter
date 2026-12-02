@@ -35,6 +35,8 @@ npm run build:singlefile # tsc -b && vite build --mode singlefile (Einzel-HTML d
    - Trennung beachten: **Obere Toolbar** = Maus-Modi & Orientierungshilfen (`Auswählen`, `Verschieben`, `Lineal`, `Snap`, `Raster`); **Toolboxes** = Werkzeuge, die Plan-Inhalte erzeugen.
 8. **100 % Offline / Keine externen Requests:**
    - Keine CDN-Skripte, Google Fonts oder Telemetrie hinzufügen. PDF.js-Worker muss lokal gebündelt bleiben (`src/utils/floorPlanImport.ts`).
+9. **Changelog bei jedem Push knapp mitpflegen:**
+   - Bei neuen Funktionen oder Fixes vor dem Push `src/data/changelog.ts` um kurze, verständliche Stichpunkte ergänzen (nicht ausufernd); `APP_VERSION` ergibt sich automatisch aus dem obersten Eintrag.
 
 ---
 
@@ -49,6 +51,7 @@ npm run build:singlefile # tsc -b && vite build --mode singlefile (Einzel-HTML d
 | Geometrie & PowerToys-Raycasting | `src/utils/geometry.ts`, `src/utils/rulerGeometry.ts` |
 | Ebenen-Baum & Z-Order | `src/utils/layerTree.ts` |
 | Standardbibliothek | `src/data/standardLibrary.json`, `src/data/defaultTemplates.ts` |
+| Changelog & Versions-Popup | `src/data/changelog.ts`, `src/components/ChangelogModal.tsx` |
 | PDF / PNG / CSV Export | `src/utils/planExport.ts`, `src/components/ExportModal.tsx` |
 | Unit-Tests (Vitest) | `src/utils/__tests__/*.test.ts` |
 
