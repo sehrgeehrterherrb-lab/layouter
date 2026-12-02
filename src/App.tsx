@@ -1,10 +1,12 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FolderOpen } from 'lucide-react';
 import { useLayoutStore } from './store/useLayoutStore';
 import {
   useWorkspaceLayout,
   type PanelId,
   type PanelLayoutConfig,
 } from './store/useWorkspaceLayout';
+import { showToast } from './store/useToastStore';
 import { PANEL_DRAG_MIME } from './components/PanelBox';
 import { Toolbar } from './components/Toolbar';
 import {
@@ -18,6 +20,15 @@ import { CalibrationModal } from './components/CalibrationModal';
 import { SaveToLibraryModal } from './components/SaveToLibraryModal';
 import { ExportModal } from './components/ExportModal';
 import { ToastHost } from './components/ToastHost';
+import { ZspImportModal } from './components/ZspImportModal';
+import { STANDARD_TEMPLATES } from './data/defaultTemplates';
+import { clearCurrentProjectFileHandle } from './utils/storage';
+import { type ZspImportResult } from './utils/zspImport';
+import {
+  isExternalFileDrag,
+  loadOpenedFile,
+  TEMPLATE_DRAG_MIME,
+} from './utils/projectFileLoader';
 
 interface DockColumnProps {
   side: 'left' | 'right';
@@ -106,6 +117,8 @@ export const App: React.FC = () => {
 
   const hydrated = useLayoutStore((s) => s.hydrated);
   const initFromStorage = useLayoutStore((s) => s.initFromStorage);
+  const loadProject = useLayoutStore((s) => s.loadProject);
+  const importLibraryTemplates = useLayoutStore((s) => s.importLibraryTemplates);
   const placeItem = useLayoutStore((s) => s.placeItem);
   const rotateSelectionBy = useLayoutStore((s) => s.rotateSelectionBy);
   const duplicateSelection = useLayoutStore((s) => s.duplicateSelection);
@@ -278,9 +291,113 @@ export const App: React.FC = () => {
     addAnnotation(preset === 'callout' ? 'callout' : 'text', center.x, center.y, preset);
   };
 
-  const handleResetView = () => {
+  const [pendingZspFile, setPendingZspFile] = useState<File | null>(null);
+  const [isFileDragActive, setIsFileDragActive] = useState(false);
+
+  const handleResetView = useCallback(() => {
     canvasRef.current?.resetView();
-  };
+  }, []);
+
+  const handleOpenProjectFile = useCallback(
+    async (
+      file: File,
+      options?: { displayName?: string; allowLibraryImport?: boolean },
+    ) => {
+      try {
+        const result = await loadOpenedFile(file);
+        if (result.kind === 'zsp') {
+          clearCurrentProjectFileHandle();
+          setPendingZspFile(result.file);
+          return;
+        }
+        if (result.kind === 'library') {
+          if (options?.allowLibraryImport) {
+            const added = importLibraryTemplates(result.templates);
+            showToast(
+              'Bibliothek importiert',
+              'success',
+              `${added} neue Vorlage(n) in „Eigene“ hinzugefügt.`,
+            );
+          } else {
+            showToast(
+              'Das ist eine Bibliotheksdatei (.layouter-bib)',
+              'error',
+              'Bitte im Bibliothek-Panel über „Import“ laden.',
+            );
+          }
+          return;
+        }
+        if (result.kind === 'floorplan-hint') {
+          showToast(
+            'Grundriss-Datei erkannt',
+            'info',
+            'Bitte Grundrisse im Ebenen-Panel über „Grundriss laden“ einfügen.',
+          );
+          return;
+        }
+
+        loadProject(result.project);
+        handleResetView();
+        showToast('Projekt geladen', 'success', options?.displayName ?? file.name);
+      } catch {
+        showToast(
+          'Ungültige Projektdatei',
+          'error',
+          'Unterstützt werden .layouter, .zsplayout / .zip (und .layouter-bib).',
+        );
+      }
+    },
+    [handleResetView, importLibraryTemplates, loadProject],
+  );
+
+  // Globales Datei-Drag-&-Drop auf das App-Fenster (Browser & Tauri)
+  useEffect(() => {
+    const internalMimes = [PANEL_DRAG_MIME, TEMPLATE_DRAG_MIME];
+
+    const onDragOver = (e: DragEvent) => {
+      if (!isExternalFileDrag(e.dataTransfer, internalMimes)) return;
+      e.preventDefault();
+      if (e.dataTransfer) {
+        e.dataTransfer.dropEffect = 'copy';
+      }
+      setIsFileDragActive(true);
+    };
+
+    const onDragLeave = (e: DragEvent) => {
+      if (e.relatedTarget === null) {
+        setIsFileDragActive(false);
+      }
+    };
+
+    const onDrop = (e: DragEvent) => {
+      if (!isExternalFileDrag(e.dataTransfer, internalMimes)) {
+        setIsFileDragActive(false);
+        return;
+      }
+      e.preventDefault();
+      setIsFileDragActive(false);
+      const file = e.dataTransfer?.files?.[0];
+      if (file) {
+        clearCurrentProjectFileHandle();
+        void handleOpenProjectFile(file, { allowLibraryImport: true });
+      }
+    };
+
+    const onResetDrag = () => setIsFileDragActive(false);
+
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('dragleave', onDragLeave);
+    window.addEventListener('drop', onDrop);
+    window.addEventListener('dragend', onResetDrag);
+    window.addEventListener('blur', onResetDrag);
+    return () => {
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('dragleave', onDragLeave);
+      window.removeEventListener('drop', onDrop);
+      window.removeEventListener('dragend', onResetDrag);
+      window.removeEventListener('blur', onResetDrag);
+    };
+  }, [handleOpenProjectFile]);
 
   const startResizeSide = (side: 'left' | 'right', e: React.MouseEvent) => {
     e.preventDefault();
@@ -335,7 +452,7 @@ export const App: React.FC = () => {
 
   return (
     <div className="h-screen w-screen flex flex-col overflow-hidden bg-slate-300/90">
-      <Toolbar onResetView={handleResetView} />
+      <Toolbar onResetView={handleResetView} onOpenProjectFile={handleOpenProjectFile} />
       <div className="flex-1 flex min-h-0 overflow-hidden p-1.5 gap-0">
         {/* Linke andockbare Spalte */}
         <DockColumn
@@ -408,6 +525,45 @@ export const App: React.FC = () => {
       <SaveToLibraryModal />
       <ExportModal />
       <ToastHost />
+
+      {pendingZspFile && (
+        <ZspImportModal
+          file={pendingZspFile}
+          libraryTemplates={STANDARD_TEMPLATES}
+          onClose={() => setPendingZspFile(null)}
+          onImported={(result: ZspImportResult) => {
+            clearCurrentProjectFileHandle();
+            loadProject(result.project);
+            setPendingZspFile(null);
+            handleResetView();
+            const { variantCount, totalItems, matchedItems } = result.stats;
+            showToast(
+              'ZSP-Projekt importiert',
+              'success',
+              `${variantCount} ${variantCount === 1 ? 'Variante' : 'Varianten'} · ${totalItems} Objekte (${matchedItems} aus Standardbibliothek)`,
+            );
+          }}
+        />
+      )}
+
+      {isFileDragActive && (
+        <div className="pointer-events-none fixed inset-0 z-[120] bg-neutral-950/55 backdrop-blur-[2px] flex items-center justify-center p-6">
+          <div className="max-w-md w-full rounded-2xl border-2 border-dashed border-[#FFCC00] bg-neutral-900/95 text-white px-8 py-7 text-center shadow-2xl space-y-2">
+            <div className="mx-auto w-12 h-12 rounded-full bg-[#FFCC00] text-[#D40511] flex items-center justify-center shadow">
+              <FolderOpen className="w-6 h-6" />
+            </div>
+            <div className="text-base font-bold tracking-tight">
+              Datei hier ablegen zum Öffnen
+            </div>
+            <p className="text-xs text-neutral-300">
+              Stellplan (<code className="text-[#FFCC00]">.layouter</code>), ZSP-Archiv (
+              <code className="text-[#FFCC00]">.zsplayout</code> /{' '}
+              <code className="text-[#FFCC00]">.zip</code>) oder Bibliothek (
+              <code className="text-[#FFCC00]">.layouter-bib</code>)
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

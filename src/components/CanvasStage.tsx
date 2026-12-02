@@ -1335,9 +1335,9 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   };
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
     const templateId = e.dataTransfer.getData('application/x-layouter-template-id');
     if (!templateId || !containerRef.current) return;
+    e.preventDefault();
     const rect = containerRef.current.getBoundingClientRect();
     const clientX = e.clientX - rect.left;
     const clientY = e.clientY - rect.top;
@@ -2001,6 +2001,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         }
       }}
       onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes('application/x-layouter-template-id')) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = 'copy';
       }}

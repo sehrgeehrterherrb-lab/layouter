@@ -27,26 +27,22 @@ import {
   Grid3x3,
   HelpCircle,
 } from 'lucide-react';
-import type { Project } from '../types/layout';
 import { useLayoutStore } from '../store/useLayoutStore';
 import { useWorkspaceLayout } from '../store/useWorkspaceLayout';
 import { showToast } from '../store/useToastStore';
 import {
   clearCurrentProjectFileHandle,
   openProjectFileNative,
-  readJsonFile,
   saveProjectFileNative,
 } from '../utils/storage';
-import { STANDARD_TEMPLATES } from '../data/defaultTemplates';
-import { isZspFileName, type ZspImportResult } from '../utils/zspImport';
-import { ZspImportModal } from './ZspImportModal';
 import { HelpModal } from './HelpModal';
 
 interface ToolbarProps {
   onResetView: () => void;
+  onOpenProjectFile: (file: File, options?: { displayName?: string }) => Promise<void>;
 }
 
-export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
+export const Toolbar: React.FC<ToolbarProps> = ({ onResetView, onOpenProjectFile }) => {
   const project = useLayoutStore((s) => s.project);
   const pastLen = useLayoutStore((s) => s.past.length);
   const futureLen = useLayoutStore((s) => s.future.length);
@@ -64,7 +60,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
 
   const setProjectMeta = useLayoutStore((s) => s.setProjectMeta);
   const newProject = useLayoutStore((s) => s.newProject);
-  const loadProject = useLayoutStore((s) => s.loadProject);
   const setActiveTool = useLayoutStore((s) => s.setActiveTool);
   const toggleClearance = useLayoutStore((s) => s.toggleClearance);
   const toggleSnap = useLayoutStore((s) => s.toggleSnap);
@@ -85,7 +80,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
   const resetGuiLayout = useWorkspaceLayout((s) => s.resetGuiLayout);
 
   const projectInputRef = useRef<HTMLInputElement>(null);
-  const [pendingZspFile, setPendingZspFile] = useState<File | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
 
   const hasSelection = selectedItemIds.length > 0;
@@ -132,56 +126,10 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleSaveProject]);
 
-  const parseAndLoadProjectFile = async (file: File, displayName?: string) => {
-    if (isZspFileName(file.name)) {
-      clearCurrentProjectFileHandle();
-      setPendingZspFile(file);
-      return;
-    }
-    try {
-      const parsed = await readJsonFile<
-        Omit<Partial<Project>, 'fileType'> & { type?: string; fileType?: string }
-      >(file);
-
-      if (
-        parsed?.fileType === 'layouter-library' ||
-        parsed?.type === 'layouter-library'
-      ) {
-        showToast(
-          'Das ist eine Bibliotheksdatei (.layouter-bib)',
-          'error',
-          'Bitte im Bibliothek-Panel über „Import“ laden.',
-        );
-        return;
-      }
-
-      const isSignedProject = parsed?.fileType === 'layouter-project';
-      const isLegacyProject =
-        Boolean(parsed?.meta?.name !== undefined) &&
-        Array.isArray(parsed?.items) &&
-        Array.isArray(parsed?.layers) &&
-        Boolean(parsed?.floorPlan);
-
-      if (!parsed || (!isSignedProject && !isLegacyProject)) {
-        throw new Error('Ungültiges Format');
-      }
-
-      loadProject(parsed as Project);
-      onResetView();
-      showToast('Projekt geladen', 'success', displayName ?? file.name);
-    } catch {
-      showToast(
-        'Ungültige Projektdatei',
-        'error',
-        'Die Datei ist keine gültige Stellplan-Projektdatei (.layouter).',
-      );
-    }
-  };
-
   const handleOpenProjectClick = async () => {
     const native = await openProjectFileNative();
     if (native.status === 'ok') {
-      await parseAndLoadProjectFile(native.file, native.filename);
+      await onOpenProjectFile(native.file, { displayName: native.filename });
       return;
     }
     if (native.status === 'cancelled') return;
@@ -193,7 +141,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
     if (!file) return;
     try {
       clearCurrentProjectFileHandle();
-      await parseAndLoadProjectFile(file);
+      await onOpenProjectFile(file);
     } finally {
       e.target.value = '';
     }
@@ -590,26 +538,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({ onResetView }) => {
       </div>
 
       {helpOpen && <HelpModal onClose={() => setHelpOpen(false)} />}
-
-      {pendingZspFile && (
-        <ZspImportModal
-          file={pendingZspFile}
-          libraryTemplates={STANDARD_TEMPLATES}
-          onClose={() => setPendingZspFile(null)}
-          onImported={(result: ZspImportResult) => {
-            clearCurrentProjectFileHandle();
-            loadProject(result.project);
-            setPendingZspFile(null);
-            onResetView();
-            const { variantCount, totalItems, matchedItems } = result.stats;
-            showToast(
-              'ZSP-Projekt importiert',
-              'success',
-              `${variantCount} ${variantCount === 1 ? 'Variante' : 'Varianten'} · ${totalItems} Objekte (${matchedItems} aus Standardbibliothek)`,
-            );
-          }}
-        />
-      )}
     </header>
   );
 };
