@@ -49,7 +49,16 @@ export const ShapesPanel: React.FC = () => {
   const selectedPolygonIds = useLayoutStore((s) => s.selectedPolygonIds);
 
   const setActiveTool = useLayoutStore((s) => s.setActiveTool);
+  const requestObjectLayerAction = useLayoutStore((s) => s.requestObjectLayerAction);
   const setPolygonPreset = useLayoutStore((s) => s.setPolygonPreset);
+
+  const toggleShapeTool = (tool: 'shape-rect' | 'shape-circle' | 'polygon' | 'shape-line') => {
+    if (activeTool === tool) {
+      setActiveTool('select');
+    } else {
+      requestObjectLayerAction(() => setActiveTool(tool));
+    }
+  };
   const togglePolygonAngleSnap = useLayoutStore((s) => s.togglePolygonAngleSnap);
   const selectPolygon = useLayoutStore((s) => s.selectPolygon);
   const togglePolygonSelection = useLayoutStore((s) => s.togglePolygonSelection);
@@ -88,9 +97,7 @@ export const ShapesPanel: React.FC = () => {
         <div className="grid grid-cols-4 gap-1">
           <button
             type="button"
-            onClick={() =>
-              setActiveTool(activeTool === 'shape-rect' ? 'select' : 'shape-rect')
-            }
+            onClick={() => toggleShapeTool('shape-rect')}
             className={`flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[10px] font-semibold border transition ${
               activeTool === 'shape-rect'
                 ? 'bg-violet-700 text-white border-violet-800 shadow-xs'
@@ -103,9 +110,7 @@ export const ShapesPanel: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() =>
-              setActiveTool(activeTool === 'shape-circle' ? 'select' : 'shape-circle')
-            }
+            onClick={() => toggleShapeTool('shape-circle')}
             className={`flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[10px] font-semibold border transition ${
               activeTool === 'shape-circle'
                 ? 'bg-violet-700 text-white border-violet-800 shadow-xs'
@@ -118,9 +123,7 @@ export const ShapesPanel: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() =>
-              setActiveTool(activeTool === 'polygon' ? 'select' : 'polygon')
-            }
+            onClick={() => toggleShapeTool('polygon')}
             className={`flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[10px] font-semibold border transition ${
               activeTool === 'polygon'
                 ? 'bg-violet-700 text-white border-violet-800 shadow-xs'
@@ -133,9 +136,7 @@ export const ShapesPanel: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() =>
-              setActiveTool(activeTool === 'shape-line' ? 'select' : 'shape-line')
-            }
+            onClick={() => toggleShapeTool('shape-line')}
             className={`flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-md text-[10px] font-semibold border transition ${
               activeTool === 'shape-line'
                 ? 'bg-violet-700 text-white border-violet-800 shadow-xs'
@@ -160,7 +161,9 @@ export const ShapesPanel: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setPolygonPreset(p.id);
-                  if (!isShapeToolActive) setActiveTool('shape-rect');
+                  if (!isShapeToolActive) {
+                    requestObjectLayerAction(() => setActiveTool('shape-rect'));
+                  }
                 }}
                 title={p.hint}
                 className={`flex items-center justify-center gap-1.5 py-1 px-1.5 rounded text-[11px] font-medium border transition ${

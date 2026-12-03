@@ -44,10 +44,14 @@ import {
   bringIdsToFrontInList,
   createDefaultLayerTree,
   findDefaultActiveLayerId,
+  findStandardLayerInSameVariant,
+  getSpecialLayerGuardInfo,
   getSubtreeLayerIds,
   isLayerEffectivelyLocked,
   isLayerEffectivelyVisible,
+  isVariantNode,
   normalizeLayerTree,
+  syncExclusiveLayerLocks,
 } from '../utils/layerTree';
 import { smoothZoneCellsToPolygons } from '../utils/zoneSmoothing';
 import { unionFreeShapes } from '../utils/polygonUnion';
@@ -119,6 +123,17 @@ interface ClipboardData {
   pasteCount: number;
 }
 
+export interface StandardLayerPromptState {
+  mode: 'suggest-standard' | 'special-layer-guard';
+  actionLabel: string;
+  variantName?: string;
+  standardLayerId?: string;
+  standardLayerName?: string;
+  currentLayerName: string;
+  onUseStandard?: () => void;
+  onContinueHere: () => void;
+}
+
 interface LayoutState {
   hydrated: boolean;
   project: Project;
@@ -128,8 +143,9 @@ interface LayoutState {
   past: Project[];
   future: Project[];
 
-  // Selection & Layers
-  activeLayerId: string;
+  // Selection & Layers (Ampel-System: genau eine grüne Ebene oder null = alle Rot)
+  activeLayerId: string | null;
+  pendingStandardLayerPrompt: StandardLayerPromptState | null;
   selectedItemIds: string[];
   selectedDimensionId: string | null;
   selectedAnnotationId: string | null;
@@ -197,8 +213,16 @@ interface LayoutState {
   addCalibrationPoint: (point: CalibrationPoint) => void;
   clearCalibration: () => void;
 
-  // Hierarchical Layer Tree actions
-  setActiveLayer: (layerId: string) => void;
+  // Hierarchical Layer Tree actions (Ampel-System)
+  setActiveLayer: (layerId: string | null) => void;
+  toggleLayerAmpel: (layerId: string) => void;
+  requestStandardLayerAction: (
+    expectedType: 'dimensions' | 'annotations' | 'zones',
+    actionLabel: string,
+    proceed: (targetLayerId: string) => void,
+  ) => void;
+  requestObjectLayerAction: (proceed: (targetLayerId: string) => void) => void;
+  dismissStandardLayerPrompt: () => void;
   addLayer: (parentId: string, name?: string) => Layer;
   renameLayer: (layerId: string, name: string) => void;
   toggleLayerVisibility: (layerId: string) => void;
@@ -243,7 +267,7 @@ interface LayoutState {
   // Zones (Ebenen-gebundene Entities + Glätten)
   setActiveZoneId: (zoneId: string | null) => void;
   setZoneBrushRadiusCells: (radius: number) => void;
-  addZoneDef: (name?: string, color?: string, layerId?: string) => ZoneDef;
+  addZoneDef: (name?: string, color?: string, layerId?: string) => ZoneDef | null;
   updateZoneDef: (zoneId: string, patch: Partial<ZoneDef>) => void;
   deleteZoneDef: (zoneId: string) => void;
   clearZoneCells: (zoneId: string) => void;
@@ -521,18 +545,30 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     return { newItems, newGroups };
   };
 
-  const ensureUnlockedTargetLayer = (layerId: string): string | null => {
+  const ensureUnlockedTargetLayer = (layerId: string | null): string | null => {
+    if (!layerId) {
+      showToast(
+        'Keine Ebene auf Grün geschaltet',
+        'error',
+        'Bitte zuerst im Ebenen-Panel die Ampel der gewünschten Ebene auf Grün stellen.',
+      );
+      return null;
+    }
     const { project } = get();
     const layer = project.layers.find((l) => l.id === layerId);
-    if (!layer) {
-      showToast('Keine aktive Ebene gewählt', 'error');
+    if (!layer || isVariantNode(layer)) {
+      showToast(
+        'Keine Arbeitsebene aktiv',
+        'error',
+        'Bitte eine Arbeitsebene über die Ampel auf Grün schalten.',
+      );
       return null;
     }
     if (isLayerEffectivelyLocked(layer.id, project.layers)) {
       showToast(
-        `Ebene „${layer.name}“ ist gesperrt – Aktion nicht möglich`,
+        `Ebene „${layer.name}“ ist auf Rot (gesperrt)`,
         'error',
-        'Bitte Ebene entsperren oder eine andere aktive Ebene wählen.',
+        'Bitte zuerst die Ampel auf Grün schalten.',
       );
       return null;
     }
@@ -548,7 +584,10 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     const bodyParts = worldParts.filter((p) => p.role === 'body');
     const refBounds = getPartsBounds(bodyParts.length > 0 ? bodyParts : worldParts);
     const targetLayerId =
-      selPolys[0]?.layerId ?? selItems[0]?.layerId ?? get().activeLayerId;
+      selPolys[0]?.layerId ??
+      selItems[0]?.layerId ??
+      get().activeLayerId ??
+      findDefaultActiveLayerId(get().project.layers);
     const removePolyIds = new Set(selPolys.map((p) => p.id));
     const removeItemIds = new Set(selItems.map((i) => i.id));
     const newItem: PlacedItem = {
@@ -594,6 +633,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     future: [],
 
     activeLayerId: findDefaultActiveLayerId(initialProject.layers),
+    pendingStandardLayerPrompt: null,
     selectedItemIds: [],
     selectedDimensionId: null,
     selectedAnnotationId: null,
@@ -644,13 +684,19 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       const resolvedLibrary = [...STANDARD_TEMPLATES, ...localOnly];
 
       const rawProject = savedProject ?? createEmptyProject();
-      const normalizedLayers = normalizeLayerTree(rawProject.layers);
-      const validLayerIds = new Set(normalizedLayers.map((l) => l.id));
-      const fallbackLayerId = findDefaultActiveLayerId(normalizedLayers);
+      const rawNormalizedLayers = normalizeLayerTree(rawProject.layers);
+      const validLayerIds = new Set(rawNormalizedLayers.map((l) => l.id));
+      const fallbackLayerId = findDefaultActiveLayerId(rawNormalizedLayers);
+      const normalizedLayers = syncExclusiveLayerLocks(rawNormalizedLayers, fallbackLayerId);
 
       const normalizedProject: Project = {
         ...createEmptyProject(rawProject.meta?.name),
         ...rawProject,
+        floorPlan: {
+          ...createEmptyProject().floorPlan,
+          ...(rawProject.floorPlan ?? {}),
+          locked: fallbackLayerId !== ROOT_FLOORPLAN_LAYER_ID,
+        },
         layers: normalizedLayers,
         items: (rawProject.items ?? []).map((it) => ({
           ...it,
@@ -753,9 +799,10 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     },
 
     loadProject: (incoming) => {
-      const layers = normalizeLayerTree(incoming.layers);
-      const validLayerIds = new Set(layers.map((l) => l.id));
-      const fallbackLayerId = findDefaultActiveLayerId(layers);
+      const rawLayers = normalizeLayerTree(incoming.layers);
+      const validLayerIds = new Set(rawLayers.map((l) => l.id));
+      const fallbackLayerId = findDefaultActiveLayerId(rawLayers);
+      const layers = syncExclusiveLayerLocks(rawLayers, fallbackLayerId);
 
       const normalized: Project = {
         ...createEmptyProject(incoming.meta?.name ?? 'Importiertes Projekt'),
@@ -764,6 +811,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         floorPlan: {
           ...createEmptyProject().floorPlan,
           ...(incoming.floorPlan ?? {}),
+          locked: fallbackLayerId !== ROOT_FLOORPLAN_LAYER_ID,
         },
         embeddedTemplates: incoming.embeddedTemplates ?? {},
         items: (incoming.items ?? []).map((it) => ({
@@ -914,12 +962,194 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       set({ calibrationPoints: [], activeTool: 'select' });
     },
 
-    // --- Baumartiges Ebenen-System ---
+    // --- Baumartiges Ebenen-System (Ampel-Logik: genau eine grüne Ebene oder alle Rot) ---
     setActiveLayer: (layerId) => {
-      const layer = get().project.layers.find((l) => l.id === layerId);
-      if (!layer) return;
-      set({ activeLayerId: layerId, editingGroupId: null });
+      const state = get();
+      if (layerId === null) {
+        commitProject(
+          (prev) => ({
+            ...prev,
+            floorPlan: { ...prev.floorPlan, locked: true },
+            layers: syncExclusiveLayerLocks(prev.layers, null),
+          }),
+          false,
+        );
+        set({
+          activeLayerId: null,
+          editingGroupId: null,
+          selectedItemIds: [],
+          selectedPolygonIds: [],
+          selectedDimensionId: null,
+          selectedAnnotationId: null,
+        });
+        return;
+      }
+
+      const target = state.project.layers.find((l) => l.id === layerId);
+      if (!target || isVariantNode(target)) return;
+
+      // Beim Grün-Schalten sicherstellen, dass Ebene (und ggf. Eltern-Variante) sichtbar ist
+      const ancestorIdsToShow = new Set<string>([layerId]);
+      const layerMap = new Map(state.project.layers.map((l) => [l.id, l]));
+      let curr: Layer | undefined = target;
+      while (curr && curr.parentId) {
+        const parent = layerMap.get(curr.parentId);
+        if (!parent || parent.type === 'floorplan') break;
+        ancestorIdsToShow.add(parent.id);
+        curr = parent;
+      }
+
+      commitProject(
+        (prev) => {
+          const withVisible = prev.layers.map((l) =>
+            ancestorIdsToShow.has(l.id) && !l.visible ? { ...l, visible: true } : l,
+          );
+          return {
+            ...prev,
+            floorPlan: {
+              ...prev.floorPlan,
+              locked: layerId !== ROOT_FLOORPLAN_LAYER_ID,
+            },
+            layers: syncExclusiveLayerLocks(withVisible, layerId),
+          };
+        },
+        false,
+      );
+
+      // Selektionen bereinigen, die nicht mehr auf der grünen Ebene liegen
+      const { project, selectedItemIds, selectedPolygonIds, selectedDimensionId, selectedAnnotationId } =
+        get();
+      const nextItems = selectedItemIds.filter((id) => {
+        const it = project.items.find((x) => x.id === id);
+        return it ? it.layerId === layerId : false;
+      });
+      const nextPolys = selectedPolygonIds.filter((id) => {
+        const p = (project.polygons ?? []).find((x) => x.id === id);
+        return p ? p.layerId === layerId : false;
+      });
+      const selDim = selectedDimensionId
+        ? project.dimensions.find((d) => d.id === selectedDimensionId)
+        : null;
+      const selAnn = selectedAnnotationId
+        ? (project.annotations ?? []).find((a) => a.id === selectedAnnotationId)
+        : null;
+
+      set({
+        activeLayerId: layerId,
+        editingGroupId: null,
+        selectedItemIds: nextItems,
+        selectedPolygonIds: nextPolys,
+        selectedDimensionId: selDim && selDim.layerId === layerId ? selectedDimensionId : null,
+        selectedAnnotationId: selAnn && selAnn.layerId === layerId ? selectedAnnotationId : null,
+      });
     },
+
+    toggleLayerAmpel: (layerId) => {
+      const state = get();
+      const target = state.project.layers.find((l) => l.id === layerId);
+      if (!target || isVariantNode(target)) return;
+      if (state.activeLayerId === layerId) {
+        state.setActiveLayer(null);
+      } else {
+        state.setActiveLayer(layerId);
+      }
+    },
+
+    requestStandardLayerAction: (expectedType, actionLabel, proceed) => {
+      const state = get();
+      if (!state.activeLayerId) {
+        showToast(
+          'Keine Ebene auf Grün geschaltet',
+          'error',
+          'Bitte zuerst im Ebenen-Panel die Ampel einer Ebene auf Grün stellen.',
+        );
+        return;
+      }
+
+      const activeLayer = state.project.layers.find((l) => l.id === state.activeLayerId);
+      if (!activeLayer || isVariantNode(activeLayer)) {
+        showToast(
+          'Keine Arbeitsebene aktiv',
+          'error',
+          'Bitte eine Arbeitsebene über die Ampel auf Grün schalten.',
+        );
+        return;
+      }
+
+      const match = findStandardLayerInSameVariant(
+        state.project.layers,
+        state.activeLayerId,
+        expectedType,
+      );
+      if (!match) {
+        proceed(state.activeLayerId);
+        return;
+      }
+
+      const currentActiveId = state.activeLayerId;
+      set({
+        pendingStandardLayerPrompt: {
+          mode: 'suggest-standard',
+          actionLabel,
+          variantName: match.variant.name,
+          standardLayerId: match.standardLayer.id,
+          standardLayerName: match.standardLayer.name,
+          currentLayerName: activeLayer.name,
+          onUseStandard: () => {
+            set({ pendingStandardLayerPrompt: null });
+            get().setActiveLayer(match.standardLayer.id);
+            proceed(match.standardLayer.id);
+          },
+          onContinueHere: () => {
+            set({ pendingStandardLayerPrompt: null });
+            proceed(currentActiveId);
+          },
+        },
+      });
+    },
+
+    requestObjectLayerAction: (proceed) => {
+      const state = get();
+      if (!state.activeLayerId) {
+        showToast(
+          'Keine Ebene auf Grün geschaltet',
+          'error',
+          'Bitte zuerst im Ebenen-Panel die Ampel einer Ebene auf Grün stellen.',
+        );
+        return;
+      }
+
+      const guard = getSpecialLayerGuardInfo(state.project.layers, state.activeLayerId);
+      if (!guard) {
+        proceed(state.activeLayerId);
+        return;
+      }
+
+      const currentActiveId = state.activeLayerId;
+      const suggested = guard.suggestedLayer;
+      set({
+        pendingStandardLayerPrompt: {
+          mode: 'special-layer-guard',
+          actionLabel: guard.purposeLabel,
+          standardLayerId: suggested?.id,
+          standardLayerName: suggested?.name,
+          currentLayerName: guard.activeLayer.name,
+          onUseStandard: suggested
+            ? () => {
+                set({ pendingStandardLayerPrompt: null });
+                get().setActiveLayer(suggested.id);
+                proceed(suggested.id);
+              }
+            : undefined,
+          onContinueHere: () => {
+            set({ pendingStandardLayerPrompt: null });
+            proceed(currentActiveId);
+          },
+        },
+      });
+    },
+
+    dismissStandardLayerPrompt: () => set({ pendingStandardLayerPrompt: null }),
 
     addLayer: (parentId, name) => {
       const siblings = get().project.layers.filter((l) => l.parentId === parentId);
@@ -934,7 +1164,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         name: defaultName,
         type: isVariant ? 'variant' : 'custom',
         visible: true,
-        locked: false,
+        locked: isVariant ? false : true,
         opacity: 1,
         order: siblings.length,
         collapsed: false,
@@ -947,7 +1177,10 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
           newLayer,
         ],
       }));
-      set({ activeLayerId: newLayer.id });
+      // Neue Arbeitsebene direkt auf Grün schalten; Varianten-Knoten bleiben reine Ordner
+      if (!isVariant) {
+        get().setActiveLayer(newLayer.id);
+      }
       return newLayer;
     },
 
@@ -967,52 +1200,14 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
           l.id === layerId ? { ...l, visible: !l.visible } : l,
         ),
       }));
+      const { activeLayerId, project } = get();
+      if (activeLayerId && !isLayerEffectivelyVisible(activeLayerId, project.layers)) {
+        get().setActiveLayer(null);
+      }
     },
 
     toggleLayerLock: (layerId) => {
-      commitProject((prev) => {
-        const target = prev.layers.find((l) => l.id === layerId);
-        const nextLocked = target ? !target.locked : false;
-        return {
-          ...prev,
-          floorPlan:
-            layerId === ROOT_FLOORPLAN_LAYER_ID
-              ? { ...prev.floorPlan, locked: nextLocked }
-              : prev.floorPlan,
-          layers: prev.layers.map((l) =>
-            l.id === layerId ? { ...l, locked: nextLocked } : l,
-          ),
-        };
-      });
-      // Bereits selektierte Elemente auf nun gesperrten Ebenen sofort deselektieren
-      const { project, selectedItemIds, selectedPolygonIds, selectedDimensionId, selectedAnnotationId } =
-        get();
-      const nextItems = selectedItemIds.filter((id) => {
-        const it = project.items.find((x) => x.id === id);
-        return it ? !isLayerEffectivelyLocked(it.layerId, project.layers) : false;
-      });
-      const nextPolys = selectedPolygonIds.filter((id) => {
-        const p = (project.polygons ?? []).find((x) => x.id === id);
-        return p ? !isLayerEffectivelyLocked(p.layerId, project.layers) : false;
-      });
-      const selDim = selectedDimensionId
-        ? project.dimensions.find((d) => d.id === selectedDimensionId)
-        : null;
-      const selAnn = selectedAnnotationId
-        ? (project.annotations ?? []).find((a) => a.id === selectedAnnotationId)
-        : null;
-      set({
-        selectedItemIds: nextItems,
-        selectedPolygonIds: nextPolys,
-        selectedDimensionId:
-          selDim && isLayerEffectivelyLocked(selDim.layerId, project.layers)
-            ? null
-            : selectedDimensionId,
-        selectedAnnotationId:
-          selAnn && isLayerEffectivelyLocked(selAnn.layerId, project.layers)
-            ? null
-            : selectedAnnotationId,
-      });
+      get().toggleLayerAmpel(layerId);
     },
 
     toggleLayerCollapsed: (layerId) => {
@@ -1189,9 +1384,13 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         },
       }));
 
-      // Aktivieren: erste Kind-Ebene der neuen Kopie oder die Kopie selbst
-      const newActive = clonedLayers.length > 1 ? clonedLayers[1].id : clonedLayers[0].id;
-      set({ activeLayerId: newActive, selectedItemIds: [], editingGroupId: null });
+      // Aktivieren: erste Arbeits-Ebene der neuen Kopie auf Grün schalten
+      const firstWorkLayer = clonedLayers.find((l) => !isVariantNode(l));
+      if (firstWorkLayer) {
+        get().setActiveLayer(firstWorkLayer.id);
+      } else {
+        set({ selectedItemIds: [], editingGroupId: null });
+      }
     },
 
     deleteLayerSubtree: (layerId) => {
@@ -1234,11 +1433,11 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         },
       }));
 
-      set({
-        activeLayerId: findDefaultActiveLayerId(finalLayers),
-        selectedItemIds: [],
-        editingGroupId: null,
-      });
+      const nextActive =
+        state.activeLayerId && !subtreeIds.has(state.activeLayerId)
+          ? state.activeLayerId
+          : null;
+      get().setActiveLayer(nextActive);
     },
 
     // --- Bibliothek (Standard schreibgeschützt + Eigene lokal) ---
@@ -1898,21 +2097,11 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
 
     addZoneDef: (name, color, explicitLayerId) => {
       const state = get();
+      const targetLayerId = ensureUnlockedTargetLayer(explicitLayerId ?? state.activeLayerId);
+      if (!targetLayerId) return null;
+
       const existing = state.project.zones.definitions;
       const nextColor = color ?? ZONE_PALETTE[existing.length % ZONE_PALETTE.length];
-
-      // Bevorzuge explizite Ebene -> sichtbare Bereiche/Zonen-Ebene -> aktive Ebene
-      const defaultZoneLayer = state.project.layers.find(
-        (l) =>
-          l.type === 'zones' &&
-          isLayerEffectivelyVisible(l.id, state.project.layers) &&
-          !isLayerEffectivelyLocked(l.id, state.project.layers),
-      );
-      let targetLayerId = explicitLayerId ?? defaultZoneLayer?.id ?? state.activeLayerId;
-      const activeLayer = state.project.layers.find((l) => l.id === targetLayerId);
-      if (!activeLayer || activeLayer.type === 'floorplan') {
-        targetLayerId = findDefaultActiveLayerId(state.project.layers);
-      }
 
       const newZone: ZoneDef = {
         id: makeId('zone'),
@@ -2184,14 +2373,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       const state = get();
       if (Math.hypot(x2 - x1, y2 - y1) < 10) return null;
 
-      // Bevorzuge sichtbare, ungesperrte Maßlinien-Ebene oder aktive Ebene
-      const dimLayer = state.project.layers.find(
-        (l) =>
-          l.type === 'dimensions' &&
-          isLayerEffectivelyVisible(l.id, state.project.layers) &&
-          !isLayerEffectivelyLocked(l.id, state.project.layers),
-      );
-      const targetLayerId = ensureUnlockedTargetLayer(dimLayer?.id ?? state.activeLayerId);
+      const targetLayerId = ensureUnlockedTargetLayer(state.activeLayerId);
       if (!targetLayerId) return null;
 
       const newDim: DimensionLine = {
@@ -2253,14 +2435,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
 
     addAnnotation: (kind, xMm, yMm, preset) => {
       const state = get();
-      // Bevorzuge sichtbare, ungesperrte Beschriftungs-Ebene, sonst aktive Ebene
-      const annLayer = state.project.layers.find(
-        (l) =>
-          l.type === 'annotations' &&
-          isLayerEffectivelyVisible(l.id, state.project.layers) &&
-          !isLayerEffectivelyLocked(l.id, state.project.layers),
-      );
-      const targetLayerId = ensureUnlockedTargetLayer(annLayer?.id ?? state.activeLayerId);
+      const targetLayerId = ensureUnlockedTargetLayer(state.activeLayerId);
       if (!targetLayerId) return null;
 
       const mode = preset ?? (kind === 'callout' ? 'callout' : 'plain');
@@ -2901,7 +3076,10 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       if (selPolys.length === 0 && selItems.length === 0) return null;
 
       const targetLayerId =
-        selPolys[0]?.layerId ?? selItems[0]?.layerId ?? state.activeLayerId;
+        selPolys[0]?.layerId ??
+        selItems[0]?.layerId ??
+        state.activeLayerId ??
+        findDefaultActiveLayerId(state.project.layers);
       if (!ensureUnlockedTargetLayer(targetLayerId)) return null;
 
       const worldParts = [

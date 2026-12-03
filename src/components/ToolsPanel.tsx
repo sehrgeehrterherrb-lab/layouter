@@ -33,6 +33,7 @@ export const ToolsPanel: React.FC<ToolsPanelProps> = ({ onQuickAddAnnotation }) 
   const selectedAnnotationId = useLayoutStore((s) => s.selectedAnnotationId);
 
   const setActiveTool = useLayoutStore((s) => s.setActiveTool);
+  const requestStandardLayerAction = useLayoutStore((s) => s.requestStandardLayerAction);
   const setDimensionColor = useLayoutStore((s) => s.setDimensionColor);
   const selectDimension = useLayoutStore((s) => s.selectDimension);
   const selectAnnotation = useLayoutStore((s) => s.selectAnnotation);
@@ -73,9 +74,15 @@ export const ToolsPanel: React.FC<ToolsPanelProps> = ({ onQuickAddAnnotation }) 
           </div>
           <button
             type="button"
-            onClick={() =>
-              setActiveTool(activeTool === 'dimension' ? 'select' : 'dimension')
-            }
+            onClick={() => {
+              if (activeTool === 'dimension') {
+                setActiveTool('select');
+              } else {
+                requestStandardLayerAction('dimensions', 'Maßlinien', () => {
+                  setActiveTool('dimension');
+                });
+              }
+            }}
             className={`w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-xs font-semibold border transition ${
               activeTool === 'dimension'
                 ? 'bg-sky-700 text-white border-sky-800 shadow-xs'

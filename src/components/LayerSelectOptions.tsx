@@ -29,7 +29,6 @@ export const LayerSelectOptions: React.FC<LayerSelectOptionsProps> = ({ options 
             {chunk.items.map((opt) => (
               <option key={opt.layer.id} value={opt.layer.id}>
                 {opt.pathLabel}
-                {opt.locked ? ' 🔒' : ''}
               </option>
             ))}
           </optgroup>
@@ -37,7 +36,6 @@ export const LayerSelectOptions: React.FC<LayerSelectOptionsProps> = ({ options 
           chunk.items.map((opt) => (
             <option key={opt.layer.id} value={opt.layer.id}>
               {opt.pathLabel}
-              {opt.locked ? ' 🔒' : ''}
             </option>
           ))
         ),

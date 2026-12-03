@@ -11,6 +11,17 @@ export interface ChangelogEntry {
  */
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: '2.4.0',
+    date: '03.12.2026',
+    title: 'Ampel-Ebenen, kompaktes Ribbon & Export-Fix',
+    items: [
+      'Neues Ampel-System bei Ebenen: Ein Klick schaltet genau eine Ebene auf Grün (alle anderen automatisch auf Rot); zweiter Klick sperrt alles. Schloss-Symbol entfernt, Varianten sind reine Ordner-Knoten.',
+      'Rückfrage-Dialog bei Maßlinien, Text und Zonen (Wechsel auf Standardebene) sowie umgekehrt Warnung beim Ablegen von Objekten/Formen in diesen Spezial-Ebenen.',
+      'Obere Werkzeugleiste auf reine Symbole (mit Tooltip) gestrafft, „Zentrieren“ & „GUI zurücksetzen“ entfernt, automatischer Zeilenumbruch bei schmalen Bildschirmen.',
+      'Bugfix: Schraffierte Räume/Formen laufen im Export nicht mehr über den Grundriss; Mittelklick-Verschieben zieht den Grundriss nicht mehr mit.',
+    ],
+  },
+  {
     version: '2.3.1',
     date: '02.12.2026',
     title: 'Objekt-Stapelung & Versions-Changelog',

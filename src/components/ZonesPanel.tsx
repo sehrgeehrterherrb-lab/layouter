@@ -32,6 +32,7 @@ export const ZonesPanel: React.FC = () => {
   const zoneBrushRadiusCells = useLayoutStore((s) => s.zoneBrushRadiusCells);
 
   const setActiveTool = useLayoutStore((s) => s.setActiveTool);
+  const requestStandardLayerAction = useLayoutStore((s) => s.requestStandardLayerAction);
   const setActiveZoneId = useLayoutStore((s) => s.setActiveZoneId);
   const setZoneBrushRadiusCells = useLayoutStore((s) => s.setZoneBrushRadiusCells);
   const addZoneDef = useLayoutStore((s) => s.addZoneDef);
@@ -84,7 +85,11 @@ export const ZonesPanel: React.FC = () => {
       headerRight={
         <button
           type="button"
-          onClick={() => addZoneDef()}
+          onClick={() => {
+            requestStandardLayerAction('zones', 'Bereiche/Zonen', (targetLayerId) => {
+              addZoneDef(undefined, undefined, targetLayerId);
+            });
+          }}
           className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded text-[11px] font-medium bg-rose-600 hover:bg-rose-700 text-white shadow-xs"
           title="Neuen Bereich anlegen (Sichtbarkeit über Ebenen-Baum)"
         >
@@ -99,16 +104,21 @@ export const ZonesPanel: React.FC = () => {
           <button
             type="button"
             onClick={() => {
-              const visibleZones = zones.definitions.filter((z) =>
-                isLayerEffectivelyVisible(z.layerId, layers),
-              );
-              if (visibleZones.length === 0) {
-                addZoneDef();
-              } else {
-                const currentOk = visibleZones.some((z) => z.id === activeZoneId);
-                if (!currentOk) setActiveZoneId(visibleZones[0].id);
-                setActiveTool('zone-paint');
-              }
+              requestStandardLayerAction('zones', 'Bereiche/Zonen', (targetLayerId) => {
+                const currentDefs = useLayoutStore.getState().project.zones.definitions;
+                const currentLayers = useLayoutStore.getState().project.layers;
+                const zonesOnLayer = currentDefs.filter(
+                  (z) => z.layerId === targetLayerId && isLayerEffectivelyVisible(z.layerId, currentLayers),
+                );
+                if (zonesOnLayer.length === 0) {
+                  addZoneDef(undefined, undefined, targetLayerId);
+                } else {
+                  const curZoneId = useLayoutStore.getState().activeZoneId;
+                  const currentOk = zonesOnLayer.some((z) => z.id === curZoneId);
+                  if (!currentOk) setActiveZoneId(zonesOnLayer[0].id);
+                  setActiveTool('zone-paint');
+                }
+              });
             }}
             className={`inline-flex items-center justify-center gap-1 py-1.5 rounded-md text-xs font-medium border transition ${
               activeTool === 'zone-paint'

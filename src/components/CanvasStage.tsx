@@ -12,7 +12,10 @@ import {
   Shape,
   Image as KonvaImage,
 } from 'react-konva';
-import type Konva from 'konva';
+import Konva from 'konva';
+
+// Verhindert, dass Konva bei Mittel- oder Rechtsklick Shapes/Grundriss zieht (nur Linksklick)
+Konva.dragButtons = [0];
 import { useLayoutStore } from '../store/useLayoutStore';
 import {
   getFreeShapeMetrics,
@@ -1347,7 +1350,9 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       xMm = Math.round(xMm / gridSizeMm) * gridSizeMm;
       yMm = Math.round(yMm / gridSizeMm) * gridSizeMm;
     }
-    placeItem(templateId, xMm, yMm);
+    useLayoutStore.getState().requestObjectLayerAction(() => {
+      placeItem(templateId, xMm, yMm);
+    });
   };
 
   const updateSnapGuidesDeduped = useCallback((guides: SnapGuide[]) => {
@@ -2180,8 +2185,15 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
               width={fpWidthMm}
               height={fpHeightMm}
               opacity={fp.opacity}
-              draggable={!fpLocked && activeTool === 'select' && !isSpaceDown}
+              listening={!fpLocked}
+              draggable={!fpLocked && activeTool === 'select' && !isSpaceDown && !isPanning}
+              onDragStart={(e) => {
+                if (e.evt.button !== 0 || fpLocked || isPanning) {
+                  e.target.stopDrag();
+                }
+              }}
               onDragEnd={(e) => {
+                if (fpLocked) return;
                 updateFloorPlanSettings({
                   offsetX: Math.round(e.target.x()),
                   offsetY: Math.round(e.target.y()),

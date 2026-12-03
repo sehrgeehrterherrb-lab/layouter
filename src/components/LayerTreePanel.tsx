@@ -3,8 +3,6 @@ import {
   Layers,
   Eye,
   EyeOff,
-  Lock,
-  Unlock,
   Plus,
   Copy,
   Trash2,
@@ -29,6 +27,7 @@ import {
   ROOT_FLOORPLAN_LAYER_ID,
   getSubtreeLayerIds,
   isLayerEffectivelyVisible,
+  isVariantNode,
 } from '../utils/layerTree';
 import { formatLengthMm } from '../utils/units';
 import { loadImageOrSvgFile, loadPdfFile, type LoadedPdfHandle } from '../utils/floorPlanImport';
@@ -51,10 +50,10 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
   const activeTool = useLayoutStore((s) => s.activeTool);
 
   const setActiveLayer = useLayoutStore((s) => s.setActiveLayer);
+  const toggleLayerAmpel = useLayoutStore((s) => s.toggleLayerAmpel);
   const addLayer = useLayoutStore((s) => s.addLayer);
   const renameLayer = useLayoutStore((s) => s.renameLayer);
   const toggleLayerVisibility = useLayoutStore((s) => s.toggleLayerVisibility);
-  const toggleLayerLock = useLayoutStore((s) => s.toggleLayerLock);
   const toggleLayerCollapsed = useLayoutStore((s) => s.toggleLayerCollapsed);
   const setLayerOpacity = useLayoutStore((s) => s.setLayerOpacity);
   const moveLayerOrder = useLayoutStore((s) => s.moveLayerOrder);
@@ -68,6 +67,7 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
   const removeFloorPlan = useLayoutStore((s) => s.removeFloorPlan);
   const setActiveTool = useLayoutStore((s) => s.setActiveTool);
 
+  const [focusedLayerId, setFocusedLayerId] = useState<string | null>(activeLayerId);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
   const [pendingPdf, setPendingPdf] = useState<LoadedPdfHandle | null>(null);
@@ -75,7 +75,8 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
 
   const floorPlan = project.floorPlan;
   const hasFloorPlan = Boolean(floorPlan.imageDataUrl);
-  const isRootSelected = activeLayerId === ROOT_FLOORPLAN_LAYER_ID;
+  const isRootSelected =
+    focusedLayerId === ROOT_FLOORPLAN_LAYER_ID || activeLayerId === ROOT_FLOORPLAN_LAYER_ID;
   const isFpEraseTool =
     activeTool === 'floorplan-erase-rect' || activeTool === 'floorplan-erase-brush';
   const fpDisplayMode: FloorPlanDisplayMode = floorPlan.displayMode ?? 'color';
@@ -160,10 +161,13 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
     return total;
   }, [annotations, dimensions, items, layers, polygons, zoneDefs]);
 
-  const activeLayer = useMemo(
-    () => layers.find((l) => l.id === activeLayerId) ?? null,
-    [activeLayerId, layers],
-  );
+  const focusedLayer = useMemo(() => {
+    const byFocus = focusedLayerId ? layers.find((l) => l.id === focusedLayerId) : null;
+    if (byFocus) return byFocus;
+    return activeLayerId ? (layers.find((l) => l.id === activeLayerId) ?? null) : null;
+  }, [activeLayerId, focusedLayerId, layers]);
+
+  const activeLayer = focusedLayer;
 
   const activeSiblings = useMemo(() => {
     if (!activeLayer || activeLayer.type === 'floorplan') return [];
@@ -190,7 +194,9 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
     const children = childrenByParent.get(layer.id) ?? [];
     const hasChildren = children.length > 0;
     const isRoot = layer.type === 'floorplan' || layer.id === ROOT_FLOORPLAN_LAYER_ID;
-    const isActive = layer.id === activeLayerId;
+    const isVariant = isVariantNode(layer);
+    const isGreen = !isVariant && layer.id === activeLayerId;
+    const isFocused = layer.id === activeLayer?.id;
     const effVisible = isLayerEffectivelyVisible(layer.id, layers);
     const count = countMap.get(layer.id) ?? 0;
 
@@ -198,23 +204,31 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
       <div key={layer.id}>
         <div
           onClick={() => {
-            setActiveLayer(layer.id);
+            // Klick auf den Namen fokussiert nur den Eintrag im Baum (Umbenennen/Sortieren/Deckkraft),
+            // verändert aber NICHT die Ampel!
+            setFocusedLayerId(layer.id);
           }}
           onDoubleClick={() => {
             if (!isRoot) startRename(layer);
           }}
           style={{ paddingLeft: `${depth * 12 + 6}px` }}
           className={`flex items-center gap-1.5 pr-1.5 py-1 rounded-md text-xs transition border cursor-pointer ${
-            isActive
-              ? 'bg-neutral-800 text-white border-neutral-900 border-l-4 border-l-[#FFCC00] font-medium shadow-xs'
-              : isRoot
-                ? 'bg-amber-50/90 text-neutral-900 border-amber-300 font-semibold hover:bg-amber-100/80'
-                : 'bg-white text-slate-800 border-slate-200 hover:bg-amber-50/60'
-          } ${!effVisible && !isActive ? 'opacity-55' : ''}`}
+            isGreen
+              ? 'bg-neutral-800 text-white border-neutral-900 border-l-4 border-l-emerald-400 font-medium shadow-xs'
+              : isFocused
+                ? 'bg-amber-50 text-neutral-900 border-amber-400 font-medium'
+                : isRoot
+                  ? 'bg-amber-50/70 text-neutral-900 border-amber-300 font-semibold hover:bg-amber-100/70'
+                  : isVariant
+                    ? 'bg-slate-100/90 text-slate-800 border-slate-300 font-semibold hover:bg-slate-200/70'
+                    : 'bg-white text-slate-800 border-slate-200 hover:bg-amber-50/50'
+          } ${!effVisible && !isGreen ? 'opacity-55' : ''}`}
           title={
-            isRoot
-              ? 'Ebene „Grundriss“ aktivieren (für Wände, Bauelemente & Polygone unter allen Varianten)'
-              : undefined
+            isVariant
+              ? 'Varianten-Ordner (Auge schaltet gesamte Variante ein/aus)'
+              : isGreen
+                ? 'Aktive Arbeitsebene (Ampel auf Grün)'
+                : 'Klick auf Zeile = im Baum markieren · Klick auf Ampel = Ebene auf Grün schalten'
           }
         >
           {hasChildren ? (
@@ -225,7 +239,7 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
                 toggleLayerCollapsed(layer.id);
               }}
               className={`p-0.5 rounded shrink-0 ${
-                isActive ? 'hover:bg-neutral-700 text-[#FFCC00]' : 'hover:bg-amber-200/60 text-neutral-700'
+                isGreen ? 'hover:bg-neutral-700 text-[#FFCC00]' : 'hover:bg-amber-200/60 text-neutral-700'
               }`}
             >
               {layer.collapsed ? (
@@ -239,15 +253,13 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
           )}
 
           {isRoot ? (
-            <MapIcon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-[#FFCC00]' : 'text-neutral-700'}`} />
-          ) : layer.parentId === ROOT_FLOORPLAN_LAYER_ID ? (
-            <FolderTree
-              className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-[#FFCC00]' : 'text-neutral-600'}`}
-            />
+            <MapIcon className={`w-3.5 h-3.5 shrink-0 ${isGreen ? 'text-[#FFCC00]' : 'text-neutral-700'}`} />
+          ) : isVariant ? (
+            <FolderTree className="w-3.5 h-3.5 shrink-0 text-neutral-600" />
           ) : (
             <span
               className={`w-2 h-2 rounded-full shrink-0 ${
-                isActive ? 'bg-[#FFCC00]' : 'bg-amber-500'
+                isGreen ? 'bg-emerald-400' : 'bg-slate-300'
               }`}
             />
           )}
@@ -275,7 +287,7 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
           {layer.opacity < 0.99 && (
             <span
               className={`text-[9px] font-mono px-1 rounded shrink-0 ${
-                isActive ? 'bg-indigo-500/80 text-indigo-100' : 'bg-slate-200/80 text-slate-600'
+                isGreen ? 'bg-neutral-700 text-amber-200' : 'bg-slate-200/80 text-slate-600'
               }`}
               title={`Deckkraft: ${Math.round(layer.opacity * 100)} %`}
             >
@@ -286,7 +298,7 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
           {count > 0 && (
             <span
               className={`text-[10px] font-mono px-1 rounded shrink-0 ${
-                isActive ? 'bg-indigo-500 text-white' : 'bg-indigo-100 text-indigo-800'
+                isGreen ? 'bg-neutral-700 text-white' : 'bg-indigo-100 text-indigo-800'
               }`}
               title={`${count} Element(e) in dieser Ebene`}
             >
@@ -294,7 +306,7 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
             </span>
           )}
 
-          {/* Root-Ebene Grundriss: Bild/PDF laden + Kalibrieren direkt neben Auge & Schloss */}
+          {/* Root-Ebene Grundriss: Bild/PDF laden + Kalibrieren + Radieren + Auge + Ampel */}
           <div className="flex items-center gap-0.5 shrink-0">
             {isRoot && (
               <>
@@ -302,11 +314,12 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
+                    setFocusedLayerId(ROOT_FLOORPLAN_LAYER_ID);
                     floorPlanInputRef.current?.click();
                   }}
                   className={`p-0.5 rounded ${
-                    isActive
-                      ? 'hover:bg-indigo-500 text-white'
+                    isGreen
+                      ? 'hover:bg-neutral-700 text-white'
                       : 'hover:bg-indigo-200 text-sky-700'
                   }`}
                   title="Grundriss-Vorlage laden (PNG / JPG / SVG / PDF)"
@@ -318,13 +331,14 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
                   disabled={!hasFloorPlan}
                   onClick={(e) => {
                     e.stopPropagation();
+                    setFocusedLayerId(ROOT_FLOORPLAN_LAYER_ID);
                     setActiveTool(activeTool === 'calibrate' ? 'select' : 'calibrate');
                   }}
                   className={`p-0.5 rounded disabled:opacity-30 ${
                     activeTool === 'calibrate'
                       ? 'bg-amber-500 text-white'
-                      : isActive
-                        ? 'hover:bg-indigo-500 text-amber-200'
+                      : isGreen
+                        ? 'hover:bg-neutral-700 text-amber-200'
                         : 'hover:bg-indigo-200 text-amber-700'
                   }`}
                   title="Grundriss-Vorlage kalibrieren (2-Punkt-Maßstab)"
@@ -336,6 +350,7 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
                   disabled={!hasFloorPlan}
                   onClick={(e) => {
                     e.stopPropagation();
+                    setFocusedLayerId(ROOT_FLOORPLAN_LAYER_ID);
                     if (isFpEraseTool) {
                       setActiveTool('select');
                     } else {
@@ -346,11 +361,11 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
                   className={`p-0.5 rounded disabled:opacity-30 ${
                     isFpEraseTool
                       ? 'bg-rose-600 text-white'
-                      : isActive
-                        ? 'hover:bg-indigo-500 text-rose-200'
+                      : isGreen
+                        ? 'hover:bg-neutral-700 text-rose-200'
                         : 'hover:bg-indigo-200 text-rose-700'
                   }`}
-                  title="Grundriss-Radiergummi (störende Maßlinien & Texte weiß wegradieren)"
+                  title="Grundriss-Radiergummi (schaltet Grundriss auf Grün)"
                 >
                   <Eraser className="w-3.5 h-3.5" />
                 </button>
@@ -364,8 +379,8 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
                 toggleLayerVisibility(layer.id);
               }}
               className={`p-0.5 rounded ${
-                isActive
-                  ? 'hover:bg-indigo-500 text-white'
+                isGreen
+                  ? 'hover:bg-neutral-700 text-white'
                   : layer.visible
                     ? 'hover:bg-indigo-200 text-indigo-700'
                     : 'hover:bg-indigo-200 text-slate-400'
@@ -375,23 +390,33 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
               {layer.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
             </button>
 
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                toggleLayerLock(layer.id);
-              }}
-              className={`p-0.5 rounded ${
-                isActive
-                  ? 'hover:bg-indigo-500 text-white'
-                  : layer.locked
-                    ? 'hover:bg-amber-200 text-amber-700'
-                    : 'hover:bg-indigo-200 text-slate-400'
-              }`}
-              title={layer.locked ? 'Entsperren' : 'Sperren'}
-            >
-              {layer.locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
-            </button>
+            {/* Ampel-Button (nur für echte Arbeitsebenen + Grundriss, nicht für Varianten-Knoten) */}
+            {!isVariant && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setFocusedLayerId(layer.id);
+                  toggleLayerAmpel(layer.id);
+                }}
+                className={`p-1 rounded-full transition cursor-pointer ${
+                  isGreen ? 'hover:bg-neutral-700' : 'hover:bg-slate-200/80'
+                }`}
+                title={
+                  isGreen
+                    ? 'Ampel GRÜN (aktiv & bearbeitbar) – Klicken zum Sperren (Rot)'
+                    : 'Ampel ROT (gesperrt) – Klicken zum Aktivieren (Grün, alle anderen gehen auf Rot)'
+                }
+              >
+                <span
+                  className={`block w-3 h-3 rounded-full border transition ${
+                    isGreen
+                      ? 'bg-emerald-500 border-emerald-200 shadow-[0_0_6px_rgba(16,185,129,0.85)]'
+                      : 'bg-rose-500 border-rose-700/60 opacity-85 hover:opacity-100'
+                  }`}
+                />
+              </button>
+            )}
           </div>
         </div>
 
@@ -704,10 +729,16 @@ export const LayerTreePanel: React.FC<LayerTreePanelProps> = ({ onFloorPlanImpor
         {roots.map((root) => renderNode(root, 0))}
       </div>
 
-      <div className="px-2.5 py-1 border-t border-indigo-200/80 bg-indigo-100/45 text-[10px] text-indigo-900/70 flex items-center justify-between">
-        <span>↑ Hintergrund</span>
-        <span>Doppelklick = Umbenennen</span>
-        <span>↓ Vordergrund</span>
+      <div className="px-2.5 py-1 border-t border-indigo-200/80 bg-indigo-100/45 text-[10px] text-indigo-900/75 flex items-center justify-between gap-1">
+        {activeLayerId === null ? (
+          <span className="inline-flex items-center gap-1 font-semibold text-rose-700">
+            <span className="w-2 h-2 rounded-full bg-rose-500" />
+            Alle Ebenen auf Rot (Ansicht)
+          </span>
+        ) : (
+          <span>↑ Hintergrund · ↓ Vordergrund</span>
+        )}
+        <span>Ampel = Aktivieren</span>
       </div>
     </PanelBox>
   );

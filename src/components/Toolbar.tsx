@@ -15,20 +15,17 @@ import {
   SaveAll,
   FolderOpen,
   FilePlus2,
-  Maximize2,
   Undo2,
   Redo2,
   Group as GroupIcon,
   Ungroup,
   Copy,
   ClipboardPaste,
-  LayoutGrid,
   Printer,
   Grid3x3,
   HelpCircle,
 } from 'lucide-react';
 import { useLayoutStore } from '../store/useLayoutStore';
-import { useWorkspaceLayout } from '../store/useWorkspaceLayout';
 import { showToast } from '../store/useToastStore';
 import {
   clearCurrentProjectFileHandle,
@@ -83,7 +80,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   const copySelection = useLayoutStore((s) => s.copySelection);
   const pasteClipboard = useLayoutStore((s) => s.pasteClipboard);
   const openExportModal = useLayoutStore((s) => s.openExportModal);
-  const resetGuiLayout = useWorkspaceLayout((s) => s.resetGuiLayout);
 
   const projectInputRef = useRef<HTMLInputElement>(null);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -154,9 +150,9 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   };
 
   return (
-    <header className="h-14 shrink-0 bg-white border-b-2 border-neutral-300 px-2.5 flex items-stretch justify-between gap-2 z-20 shadow-xs">
+    <header className="min-h-14 shrink-0 bg-white border-b-2 border-neutral-300 px-2.5 py-1 flex flex-wrap items-stretch justify-between gap-x-2 gap-y-1.5 z-20 shadow-xs">
       {/* Ribbon-Gruppe 1: Datei & Projekt */}
-      <div className="flex flex-col justify-between pt-1 pb-0.5 min-w-0">
+      <div className="flex flex-col justify-between gap-0.5 min-w-0">
         <div className="flex items-center gap-1.5 min-w-0">
           <button
             type="button"
@@ -187,34 +183,31 @@ export const Toolbar: React.FC<ToolbarProps> = ({
                   onResetView();
                 }
               }}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-neutral-700 hover:bg-neutral-200"
+              className="p-1.5 rounded text-neutral-700 hover:bg-neutral-200"
               title="Neues Projekt"
             >
               <FilePlus2 className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">Neu</span>
             </button>
             <button
               type="button"
               onClick={() => void handleOpenProjectClick()}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-neutral-700 hover:bg-neutral-200"
+              className="p-1.5 rounded text-neutral-700 hover:bg-neutral-200"
               title="Stellplan-Projekt (.layouter) oder ZSP-Layout (.zsplayout / .zip) öffnen"
             >
               <FolderOpen className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">Öffnen</span>
             </button>
             <button
               type="button"
               onClick={() => void handleSaveProject(false)}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-neutral-800 hover:bg-neutral-200"
+              className="p-1.5 rounded text-neutral-800 hover:bg-neutral-200"
               title="Stellplan speichern (Strg+S – überschreibt bestehende Datei)"
             >
               <Save className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">Speichern</span>
             </button>
             <button
               type="button"
               onClick={() => void handleSaveProject(true)}
-              className="inline-flex items-center gap-1 px-1.5 py-1 rounded text-xs font-medium text-neutral-700 hover:bg-neutral-200"
+              className="p-1.5 rounded text-neutral-700 hover:bg-neutral-200"
               title="Speichern unter… (Strg+Shift+S – neuen Namen/Ordner wählen)"
             >
               <SaveAll className="w-3.5 h-3.5" />
@@ -222,11 +215,10 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             <button
               type="button"
               onClick={openExportModal}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-semibold bg-[#D40511] hover:bg-[#b5040e] text-white shadow-2xs"
+              className="p-1.5 rounded bg-[#D40511] hover:bg-[#b5040e] text-white shadow-2xs"
               title="Stellplan druckfertig exportieren (PDF, PNG, CSV-Stückliste & Ausschnittwahl)"
             >
               <Printer className="w-3.5 h-3.5" />
-              <span>Export</span>
             </button>
           </div>
 
@@ -244,7 +236,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               type="button"
               disabled={pastLen === 0}
               onClick={undo}
-              className="p-1 rounded text-neutral-700 hover:bg-neutral-200 disabled:opacity-35"
+              className="p-1.5 rounded text-neutral-700 hover:bg-neutral-200 disabled:opacity-35"
               title="Rückgängig (Strg+Z)"
             >
               <Undo2 className="w-3.5 h-3.5" />
@@ -253,7 +245,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               type="button"
               disabled={futureLen === 0}
               onClick={redo}
-              className="p-1 rounded text-neutral-700 hover:bg-neutral-200 disabled:opacity-35"
+              className="p-1.5 rounded text-neutral-700 hover:bg-neutral-200 disabled:opacity-35"
               title="Wiederholen (Strg+Y)"
             >
               <Redo2 className="w-3.5 h-3.5" />
@@ -267,16 +259,16 @@ export const Toolbar: React.FC<ToolbarProps> = ({
       </div>
 
       {/* Ribbon-Trennlinie */}
-      <div className="w-px self-stretch bg-neutral-300 my-1.5 shrink-0" />
+      <div className="w-px self-stretch bg-neutral-300 my-1 shrink-0 hidden sm:block" />
 
       {/* Ribbon-Gruppe 2: Werkzeug & Objekt */}
-      <div className="flex flex-col justify-between pt-1 pb-0.5">
-        <div className="flex items-center gap-1.5">
+      <div className="flex flex-col justify-between gap-0.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <div className="flex items-center bg-neutral-100 rounded-md border border-neutral-300 p-0.5 gap-0.5">
             <button
               type="button"
               onClick={() => setActiveTool('select')}
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-semibold transition ${
+              className={`p-1.5 rounded transition ${
                 activeTool === 'select'
                   ? 'bg-[#FFCC00] text-neutral-950 shadow-xs ring-1 ring-amber-500/70'
                   : 'text-neutral-700 hover:bg-neutral-200'
@@ -284,12 +276,11 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               title="Auswählen & Bearbeiten (Esc)"
             >
               <MousePointer2 className="w-3.5 h-3.5" />
-              <span className="hidden lg:inline">Auswählen</span>
             </button>
             <button
               type="button"
               onClick={() => setActiveTool(activeTool === 'pan' ? 'select' : 'pan')}
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition ${
+              className={`p-1.5 rounded transition ${
                 activeTool === 'pan'
                   ? 'bg-neutral-800 text-white shadow-xs'
                   : 'text-neutral-700 hover:bg-neutral-200'
@@ -297,12 +288,11 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               title="Hand-Werkzeug: Plan mit linker Maustaste greifen & verschieben (wie Leertaste)"
             >
               <Hand className="w-3.5 h-3.5" />
-              <span className="hidden lg:inline">Verschieben</span>
             </button>
             <button
               type="button"
               onClick={() => setActiveTool(activeTool === 'ruler' ? 'select' : 'ruler')}
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition ${
+              className={`p-1.5 rounded transition ${
                 activeTool === 'ruler'
                   ? 'bg-[#D40511] text-white shadow-xs'
                   : 'text-neutral-700 hover:bg-neutral-200'
@@ -310,13 +300,12 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               title="Lineal (M): Automatische Abstände zu Nachbarelementen beim Drüberfahren & Punkt-zu-Punkt messen per Ziehen"
             >
               <Ruler className="w-3.5 h-3.5" />
-              <span className="hidden lg:inline">Lineal</span>
             </button>
             <div className="w-px h-4 bg-neutral-300 mx-0.5" />
             <button
               type="button"
               onClick={toggleLiveDragDistances}
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition ${
+              className={`p-1.5 rounded transition ${
                 showLiveDragDistances
                   ? 'bg-amber-100 text-neutral-900 ring-1 ring-amber-400 shadow-2xs'
                   : 'text-neutral-600 hover:bg-neutral-200'
@@ -324,7 +313,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               title="Live-Abstände beim Verschieben ein-/ausschalten (zeigt Abstände zu Nachbarn & Wänden direkt beim Platzieren)"
             >
               <MoveHorizontal className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">Abstände</span>
             </button>
           </div>
 
@@ -334,17 +322,16 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               type="button"
               disabled={!canGroup}
               onClick={() => groupSelectedItems()}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium text-neutral-800 hover:bg-amber-100 disabled:opacity-35"
+              className="p-1.5 rounded text-neutral-800 hover:bg-amber-100 disabled:opacity-35"
               title="Auswahl als Arbeitsplatz gruppieren (Strg+G)"
             >
               <GroupIcon className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">Arbeitsplatz</span>
             </button>
             <button
               type="button"
               disabled={!hasGroupedInSelection}
               onClick={ungroupSelected}
-              className="p-1 rounded text-neutral-700 hover:bg-neutral-200 disabled:opacity-35"
+              className="p-1.5 rounded text-neutral-700 hover:bg-neutral-200 disabled:opacity-35"
               title="Gruppierung aufheben (Strg+Shift+G)"
             >
               <Ungroup className="w-3.5 h-3.5" />
@@ -354,7 +341,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               type="button"
               disabled={!hasSelection}
               onClick={copySelection}
-              className="p-1 rounded text-neutral-700 hover:bg-neutral-200 disabled:opacity-35"
+              className="p-1.5 rounded text-neutral-700 hover:bg-neutral-200 disabled:opacity-35"
               title="Kopieren (Strg+C) – auch komplette Arbeitsplätze"
             >
               <Copy className="w-3.5 h-3.5" />
@@ -363,7 +350,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               type="button"
               disabled={!hasClipboard}
               onClick={pasteClipboard}
-              className="p-1 rounded text-neutral-700 hover:bg-neutral-200 disabled:opacity-35"
+              className="p-1.5 rounded text-neutral-700 hover:bg-neutral-200 disabled:opacity-35"
               title="Auf aktive Ebene einfügen (Strg+V)"
             >
               <ClipboardPaste className="w-3.5 h-3.5" />
@@ -373,7 +360,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               type="button"
               disabled={!canTransform}
               onClick={() => rotateSelectionBy(-90)}
-              className="p-1 rounded text-neutral-700 hover:bg-neutral-200 disabled:opacity-35"
+              className="p-1.5 rounded text-neutral-700 hover:bg-neutral-200 disabled:opacity-35"
               title="90° links drehen (Shift+R)"
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -382,7 +369,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               type="button"
               disabled={!canTransform}
               onClick={() => rotateSelectionBy(90)}
-              className="p-1 rounded text-neutral-700 hover:bg-neutral-200 disabled:opacity-35"
+              className="p-1.5 rounded text-neutral-700 hover:bg-neutral-200 disabled:opacity-35"
               title="90° rechts drehen (R)"
             >
               <RotateCw className="w-3.5 h-3.5" />
@@ -392,7 +379,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               type="button"
               disabled={!canTransform}
               onClick={() => flipSelection('x')}
-              className="p-1 rounded text-neutral-700 hover:bg-neutral-200 disabled:opacity-35"
+              className="p-1.5 rounded text-neutral-700 hover:bg-neutral-200 disabled:opacity-35"
               title="Horizontal spiegeln (links ↔ rechts)"
             >
               <FlipHorizontal2 className="w-3.5 h-3.5" />
@@ -401,7 +388,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               type="button"
               disabled={!canTransform}
               onClick={() => flipSelection('y')}
-              className="p-1 rounded text-neutral-700 hover:bg-neutral-200 disabled:opacity-35"
+              className="p-1.5 rounded text-neutral-700 hover:bg-neutral-200 disabled:opacity-35"
               title="Vertikal spiegeln (oben ↕ unten)"
             >
               <FlipVertical2 className="w-3.5 h-3.5" />
@@ -415,15 +402,15 @@ export const Toolbar: React.FC<ToolbarProps> = ({
       </div>
 
       {/* Ribbon-Trennlinie */}
-      <div className="w-px self-stretch bg-neutral-300 my-1.5 shrink-0" />
+      <div className="w-px self-stretch bg-neutral-300 my-1 shrink-0 hidden sm:block" />
 
       {/* Ribbon-Gruppe 3: Ansicht & Hilfen */}
-      <div className="flex flex-col justify-between pt-1 pb-0.5">
-        <div className="flex items-center gap-1.5">
+      <div className="flex flex-col justify-between gap-0.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={toggleClearance}
-            className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-xs font-medium border transition ${
+            className={`p-1.5 rounded-md border transition ${
               showClearance
                 ? 'bg-emerald-600 border-emerald-700 text-white shadow-2xs'
                 : 'bg-neutral-100 border-neutral-300 text-neutral-500 hover:bg-neutral-200'
@@ -431,7 +418,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             title="Arbeitsbereiche ein-/ausblenden"
           >
             {showClearance ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-            <span className="hidden xl:inline">Arbeitsbereich</span>
           </button>
 
           {/* Snap-Steuerung */}
@@ -439,7 +425,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             <button
               type="button"
               onClick={toggleSnap}
-              className={`inline-flex items-center gap-1 px-1.5 py-1 rounded text-xs font-medium transition ${
+              className={`p-1 rounded transition ${
                 snapEnabled
                   ? 'bg-emerald-600 text-white shadow-2xs'
                   : 'text-neutral-500 hover:bg-neutral-200'
@@ -447,7 +433,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               title="Snapping ein-/ausschalten (Alt pausiert temporär)"
             >
               <Magnet className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">Snap</span>
             </button>
             <select
               value={gridSizeMm}
@@ -466,7 +451,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             <button
               type="button"
               onClick={toggleGrid}
-              className={`inline-flex items-center gap-1 px-1.5 py-1 rounded text-xs font-medium transition ${
+              className={`p-1 rounded transition ${
                 showGrid
                   ? 'bg-neutral-800 text-white shadow-2xs'
                   : 'text-neutral-500 hover:bg-neutral-200'
@@ -474,7 +459,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               title={showGrid ? 'Raster ausblenden' : 'Raster über Grundriss einblenden'}
             >
               <Grid3x3 className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">Raster</span>
             </button>
 
             {showGrid && (
@@ -514,31 +498,11 @@ export const Toolbar: React.FC<ToolbarProps> = ({
 
           <button
             type="button"
-            onClick={onResetView}
-            className="p-1.5 rounded-md bg-neutral-100 border border-neutral-300 text-neutral-700 hover:bg-neutral-200"
-            title="Ansicht zentrieren"
-          >
-            <Maximize2 className="w-3.5 h-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={resetGuiLayout}
-            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md bg-neutral-100 border border-neutral-300 text-xs font-medium text-neutral-700 hover:bg-neutral-200"
-            title="GUI-Layout (Fensterpositionen & Breiten) auf Standard zurücksetzen"
-          >
-            <LayoutGrid className="w-3.5 h-3.5" />
-            <span className="hidden 2xl:inline">GUI zurücksetzen</span>
-          </button>
-
-          <button
-            type="button"
             onClick={() => setHelpOpen(true)}
-            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md bg-[#FFCC00] hover:bg-[#f5c400] border border-amber-500/80 text-xs font-semibold text-neutral-950 shadow-2xs"
+            className="p-1.5 rounded-md bg-[#FFCC00] hover:bg-[#f5c400] border border-amber-500/80 text-neutral-950 shadow-2xs"
             title="Grundphilosophie & Kurzleitfaden öffnen"
           >
             <HelpCircle className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline">Hilfe</span>
           </button>
         </div>
         <div className="flex items-center justify-center gap-1 text-[9px] font-semibold uppercase tracking-wider text-neutral-400 select-none leading-none">

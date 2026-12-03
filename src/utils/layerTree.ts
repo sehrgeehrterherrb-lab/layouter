@@ -20,7 +20,7 @@ export function createDefaultLayerTree(): Layer[] {
       name: 'Grundriss',
       type: 'floorplan',
       visible: true,
-      locked: false,
+      locked: true,
       opacity: 1,
       order: 0,
       collapsed: false,
@@ -42,7 +42,7 @@ export function createDefaultLayerTree(): Layer[] {
       name: 'Bereiche/Zonen',
       type: 'zones',
       visible: true,
-      locked: false,
+      locked: true,
       opacity: 1,
       order: 0,
       collapsed: false,
@@ -53,7 +53,7 @@ export function createDefaultLayerTree(): Layer[] {
       name: 'Transportmittel',
       type: 'mobile',
       visible: true,
-      locked: false,
+      locked: true,
       opacity: 1,
       order: 1,
       collapsed: false,
@@ -75,7 +75,7 @@ export function createDefaultLayerTree(): Layer[] {
       name: 'Maßlinien',
       type: 'dimensions',
       visible: true,
-      locked: false,
+      locked: true,
       opacity: 1,
       order: 3,
       collapsed: false,
@@ -86,12 +86,108 @@ export function createDefaultLayerTree(): Layer[] {
       name: 'Beschriftungen',
       type: 'annotations',
       visible: true,
-      locked: false,
+      locked: true,
       opacity: 1,
       order: 4,
       collapsed: false,
     },
   ];
+}
+
+export function isVariantNode(layer: Pick<Layer, 'type'>): boolean {
+  return layer.type === 'variant';
+}
+
+/**
+ * Ampel-Sperrlogik:
+ * Genau EINE Arbeits-Ebene (`greenLayerId`) ist entsperrt (`locked: false`),
+ * alle übrigen Arbeits-Ebenen (inkl. Grundriss) sind gesperrt (`locked: true`).
+ * Varianten-Ordner (`type === 'variant'`) sind reine Knoten und tragen selbst keine Sperre.
+ */
+export function syncExclusiveLayerLocks(
+  layers: Layer[],
+  greenLayerId: string | null,
+): Layer[] {
+  return layers.map((l) => {
+    if (isVariantNode(l)) {
+      return l.locked ? { ...l, locked: false } : l;
+    }
+    const shouldLock = l.id !== greenLayerId;
+    return l.locked === shouldLock ? l : { ...l, locked: shouldLock };
+  });
+}
+
+/**
+ * Prüft, ob innerhalb derselben Variante wie `activeLayerId` eine passende Standardebene
+ * (`dimensions` | `annotations` | `zones` | `furniture`) existiert, die aktuell noch nicht aktiv ist.
+ */
+export function findStandardLayerInSameVariant(
+  layers: Layer[],
+  activeLayerId: string | null,
+  expectedType: 'dimensions' | 'annotations' | 'zones' | 'furniture',
+): { variant: Layer; standardLayer: Layer } | null {
+  if (!activeLayerId) return null;
+  const map = getLayerMap(layers);
+  const active = map.get(activeLayerId);
+  if (!active || active.type === expectedType) return null;
+
+  // Übergeordneten Varianten-Knoten finden
+  let curr: Layer | undefined = active;
+  let variant: Layer | null = null;
+  while (curr) {
+    if (isVariantNode(curr)) {
+      variant = curr;
+      break;
+    }
+    curr = curr.parentId ? map.get(curr.parentId) : undefined;
+  }
+  if (!variant) return null;
+
+  const subtreeIds = new Set(getSubtreeLayerIds(variant.id, layers));
+  const standardLayer = layers.find(
+    (l) => subtreeIds.has(l.id) && l.type === expectedType && l.id !== activeLayerId,
+  );
+  if (!standardLayer) return null;
+  return { variant, standardLayer };
+}
+
+/**
+ * Prüft, ob die aktive Ebene eine der drei Spezial-Ebenen (Maßlinien, Beschriftungen, Bereiche/Zonen)
+ * ist, in der normalerweise keine Betriebsmittel/Formen abgelegt werden sollten.
+ */
+export function getSpecialLayerGuardInfo(
+  layers: Layer[],
+  activeLayerId: string | null,
+): {
+  activeLayer: Layer;
+  purposeLabel: string;
+  suggestedLayer: Layer | null;
+} | null {
+  if (!activeLayerId) return null;
+  const activeLayer = layers.find((l) => l.id === activeLayerId);
+  if (!activeLayer) return null;
+
+  const trimmed = activeLayer.name.trim().toLowerCase();
+  let purposeLabel: string | null = null;
+  if (activeLayer.type === 'dimensions' || trimmed === 'maßlinien') {
+    purposeLabel = 'Maßlinien';
+  } else if (activeLayer.type === 'annotations' || trimmed === 'beschriftungen') {
+    purposeLabel = 'Beschriftungen';
+  } else if (
+    activeLayer.type === 'zones' ||
+    trimmed === 'bereiche/zonen' ||
+    trimmed === 'zonen'
+  ) {
+    purposeLabel = 'Bereiche/Zonen';
+  }
+
+  if (!purposeLabel) return null;
+  const furnitureMatch = findStandardLayerInSameVariant(layers, activeLayerId, 'furniture');
+  return {
+    activeLayer,
+    purposeLabel,
+    suggestedLayer: furnitureMatch?.standardLayer ?? null,
+  };
 }
 
 /**
@@ -238,22 +334,22 @@ export function getLayerZOrderMap(layers: Layer[]): Map<string, number> {
  * Standard aktive Arbeitsebene (bevorzugt "Betriebsmittel" falls vorhanden & sichtbar).
  */
 export function findDefaultActiveLayerId(layers: Layer[]): string {
-  const nonFloorplan = layers.filter((l) => l.type !== 'floorplan');
-  if (nonFloorplan.length === 0) return ROOT_FLOORPLAN_LAYER_ID;
+  const workLayers = layers.filter((l) => l.type !== 'floorplan' && !isVariantNode(l));
+  if (workLayers.length === 0) return ROOT_FLOORPLAN_LAYER_ID;
 
-  const furniture = nonFloorplan.find(
+  const furniture = workLayers.find(
     (l) => l.type === 'furniture' && isLayerEffectivelyVisible(l.id, layers),
   );
   if (furniture) return furniture.id;
 
   const parentIds = new Set(layers.map((l) => l.parentId).filter(Boolean));
-  const visibleLeaf = nonFloorplan.find(
+  const visibleLeaf = workLayers.find(
     (l) => !parentIds.has(l.id) && isLayerEffectivelyVisible(l.id, layers),
   );
   if (visibleLeaf) return visibleLeaf.id;
 
-  const anyVisible = nonFloorplan.find((l) => isLayerEffectivelyVisible(l.id, layers));
-  return anyVisible?.id ?? nonFloorplan[0].id;
+  const anyVisible = workLayers.find((l) => isLayerEffectivelyVisible(l.id, layers));
+  return anyVisible?.id ?? workLayers[0].id;
 }
 
 export interface LayerSelectOption {
@@ -292,10 +388,11 @@ export function getOrderedLayerSelectOptions(
     topVariantName: string | null,
   ) => {
     const isFloorplan = layer.type === 'floorplan' || layer.id === ROOT_FLOORPLAN_LAYER_ID;
+    const isVariant = isVariantNode(layer);
     const nextVariantName = isFloorplan ? null : topVariantName ?? layer.name;
     const pathNames = isFloorplan ? [layer.name] : [...ancestorNames, layer.name];
 
-    if (!isFloorplan || includeFloorplan) {
+    if (!isVariant && (!isFloorplan || includeFloorplan)) {
       result.push({
         layer,
         pathLabel: pathNames.join(' / '),
@@ -322,7 +419,7 @@ export function getOrderedLayerSelectOptions(
   // Fallback falls verwaiste Ebenen existieren
   const visitedIds = new Set(result.map((o) => o.layer.id));
   for (const l of layers) {
-    if (!visitedIds.has(l.id) && (includeFloorplan || l.type !== 'floorplan')) {
+    if (!visitedIds.has(l.id) && !isVariantNode(l) && (includeFloorplan || l.type !== 'floorplan')) {
       result.push({
         layer: l,
         pathLabel: l.name,

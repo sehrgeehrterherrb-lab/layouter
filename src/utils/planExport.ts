@@ -668,12 +668,16 @@ export function renderPlanViewportToCanvas(
       ctx.translate(toX(cx), toY(cy));
       if (rot) ctx.rotate((rot * Math.PI) / 180);
 
-      ctx.beginPath();
-      if (kind === 'circle') {
-        ctx.ellipse(0, 0, Math.max(0.5, wPx / 2), Math.max(0.5, hPx / 2), 0, 0, Math.PI * 2);
-      } else {
-        ctx.rect(-wPx / 2, -hPx / 2, wPx, hPx);
-      }
+      const buildRectOrCirclePath = () => {
+        ctx.beginPath();
+        if (kind === 'circle') {
+          ctx.ellipse(0, 0, Math.max(0.5, wPx / 2), Math.max(0.5, hPx / 2), 0, 0, Math.PI * 2);
+        } else {
+          ctx.rect(-wPx / 2, -hPx / 2, wPx, hPx);
+        }
+      };
+
+      buildRectOrCirclePath();
 
       if (poly.fill) {
         ctx.globalAlpha = poly.fillOpacity * layerOp;
@@ -696,6 +700,8 @@ export function renderPlanViewportToCanvas(
         ctx.lineWidth = Math.max(1, uiUnit * 1.1);
         ctx.stroke();
         ctx.restore();
+        // Canvas restore() stellt den Pfad nicht wieder her -> Kontur-Pfad für Umriss neu aufbauen
+        buildRectOrCirclePath();
       }
 
       ctx.globalAlpha = layerOp;
@@ -729,13 +735,17 @@ export function renderPlanViewportToCanvas(
     if (pts.length < 4) return;
     const m = getFreeShapeMetrics(poly);
 
+    const buildPolygonPath = () => {
+      ctx.beginPath();
+      ctx.moveTo(toX(pts[0]), toY(pts[1]));
+      for (let i = 2; i < pts.length; i += 2) {
+        ctx.lineTo(toX(pts[i]), toY(pts[i + 1]));
+      }
+      if (poly.closed) ctx.closePath();
+    };
+
     ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(toX(pts[0]), toY(pts[1]));
-    for (let i = 2; i < pts.length; i += 2) {
-      ctx.lineTo(toX(pts[i]), toY(pts[i + 1]));
-    }
-    if (poly.closed) ctx.closePath();
+    buildPolygonPath();
 
     if (poly.closed && poly.fill) {
       ctx.globalAlpha = (isBlueprint ? Math.min(0.2, poly.fillOpacity) : poly.fillOpacity) * layerOp;
@@ -762,6 +772,8 @@ export function renderPlanViewportToCanvas(
       ctx.lineWidth = Math.max(1, uiUnit * 1.1);
       ctx.stroke();
       ctx.restore();
+      // Canvas restore() stellt den Pfad nicht wieder her -> Polygon-Pfad für Umriss neu aufbauen
+      buildPolygonPath();
     }
 
     ctx.globalAlpha = layerOp;

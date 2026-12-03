@@ -5,13 +5,16 @@ import {
   bringIdsToFrontInList,
   createDefaultLayerTree,
   findDefaultActiveLayerId,
+  findStandardLayerInSameVariant,
   getLayerEffectiveOpacity,
   getLayerZOrderMap,
   getOrderedLayerSelectOptions,
+  getSpecialLayerGuardInfo,
   getSubtreeLayerIds,
   isLayerEffectivelyLocked,
   isLayerEffectivelyVisible,
   normalizeLayerTree,
+  syncExclusiveLayerLocks,
 } from '../layerTree';
 
 describe('layerTree', () => {
@@ -30,9 +33,9 @@ describe('layerTree', () => {
     expect(isLayerEffectivelyLocked('layer-furniture', layers)).toBe(true);
     expect(getLayerEffectiveOpacity('layer-furniture', layers)).toBeCloseTo(0.25);
 
-    // Grundriss-Root bleibt unabhängig von Varianten-Einstellungen
+    // Grundriss-Root bleibt unabhängig von Varianten-Einstellungen (startet im Ampel-Modus gesperrt/Rot)
     expect(isLayerEffectivelyVisible(ROOT_FLOORPLAN_LAYER_ID, layers)).toBe(true);
-    expect(isLayerEffectivelyLocked(ROOT_FLOORPLAN_LAYER_ID, layers)).toBe(false);
+    expect(isLayerEffectivelyLocked(ROOT_FLOORPLAN_LAYER_ID, layers)).toBe(true);
   });
 
   it('versteckt/sperrt Grundriss nur für sich selbst, nicht für Varianten darunter', () => {
@@ -127,14 +130,12 @@ describe('layerTree', () => {
     const opts = getOrderedLayerSelectOptions(layers, true);
     expect(opts.map((o) => o.pathLabel)).toEqual([
       'Grundriss',
-      'Variante 1',
       'Variante 1 / Bereiche/Zonen',
       'Variante 1 / Transportmittel',
       'Variante 1 / Betriebsmittel',
       'Variante 1 / Betriebsmittel / Sonderregale',
       'Variante 1 / Maßlinien',
       'Variante 1 / Beschriftungen',
-      'Variante 2',
       'Variante 2 / Betriebsmittel',
     ]);
     // Vererbte Sperre von Variante 2 auf ihr Kind
@@ -144,6 +145,41 @@ describe('layerTree', () => {
     // Ohne Grundriss-Root (z. B. für Zonen)
     const noFloor = getOrderedLayerSelectOptions(layers, false);
     expect(noFloor.some((o) => o.layer.id === ROOT_FLOORPLAN_LAYER_ID)).toBe(false);
+  });
+
+  it('setzt Ampel-Sperre exklusiv auf genau eine Ebene oder alle auf Rot', () => {
+    const base = createDefaultLayerTree();
+    const onDims = syncExclusiveLayerLocks(base, 'layer-dimensions');
+    expect(onDims.find((l) => l.id === 'layer-dimensions')?.locked).toBe(false);
+    expect(onDims.find((l) => l.id === 'layer-furniture')?.locked).toBe(true);
+    expect(onDims.find((l) => l.id === ROOT_FLOORPLAN_LAYER_ID)?.locked).toBe(true);
+    expect(onDims.find((l) => l.id === 'layer-variant-1')?.locked).toBe(false);
+
+    const allRed = syncExclusiveLayerLocks(onDims, null);
+    expect(allRed.filter((l) => l.type !== 'variant').every((l) => l.locked)).toBe(true);
+  });
+
+  it('findet die passende Standardebene innerhalb derselben Variante', () => {
+    const layers = createDefaultLayerTree();
+    const dimMatch = findStandardLayerInSameVariant(layers, 'layer-furniture', 'dimensions');
+    expect(dimMatch?.variant.id).toBe('layer-variant-1');
+    expect(dimMatch?.standardLayer.id).toBe('layer-dimensions');
+
+    // Wenn bereits auf Maßlinien -> kein Hinweis nötig
+    expect(findStandardLayerInSameVariant(layers, 'layer-dimensions', 'dimensions')).toBeNull();
+    // Auf Grundriss (keine Variante) -> kein Hinweis nötig
+    expect(
+      findStandardLayerInSameVariant(layers, ROOT_FLOORPLAN_LAYER_ID, 'dimensions'),
+    ).toBeNull();
+
+    // Spezial-Ebenen-Warnung beim Ablegen von Objekten auf Maßlinien -> schlägt Betriebsmittel vor
+    const guard = getSpecialLayerGuardInfo(layers, 'layer-dimensions');
+    expect(guard?.purposeLabel).toBe('Maßlinien');
+    expect(guard?.suggestedLayer?.id).toBe('layer-furniture');
+
+    // Auf Betriebsmittel oder Grundriss -> keine Warnung
+    expect(getSpecialLayerGuardInfo(layers, 'layer-furniture')).toBeNull();
+    expect(getSpecialLayerGuardInfo(layers, ROOT_FLOORPLAN_LAYER_ID)).toBeNull();
   });
 
   it('schiebt selektierte Elemente stabil ans Listenende (nach vorn innerhalb der Ebene)', () => {

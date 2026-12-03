@@ -22,6 +22,7 @@ import { ExportModal } from './components/ExportModal';
 import { ToastHost } from './components/ToastHost';
 import { ZspImportModal } from './components/ZspImportModal';
 import { ChangelogModal } from './components/ChangelogModal';
+import { StandardLayerPromptModal } from './components/StandardLayerPromptModal';
 import { STANDARD_TEMPLATES } from './data/defaultTemplates';
 import {
   APP_VERSION,
@@ -137,6 +138,8 @@ export const App: React.FC = () => {
   const deleteAnnotation = useLayoutStore((s) => s.deleteAnnotation);
   const selectAnnotation = useLayoutStore((s) => s.selectAnnotation);
   const addAnnotation = useLayoutStore((s) => s.addAnnotation);
+  const requestStandardLayerAction = useLayoutStore((s) => s.requestStandardLayerAction);
+  const requestObjectLayerAction = useLayoutStore((s) => s.requestObjectLayerAction);
   const deleteSelectedPolygons = useLayoutStore((s) => s.deleteSelectedPolygons);
   const selectPolygons = useLayoutStore((s) => s.selectPolygons);
   const duplicateSelectedPolygons = useLayoutStore((s) => s.duplicateSelectedPolygons);
@@ -284,8 +287,10 @@ export const App: React.FC = () => {
   ]);
 
   const handleQuickPlace = (templateId: string) => {
-    const center = canvasRef.current?.getViewportCenterMm() ?? { x: 2000, y: 2000 };
-    placeItem(templateId, center.x, center.y);
+    requestObjectLayerAction(() => {
+      const center = canvasRef.current?.getViewportCenterMm() ?? { x: 2000, y: 2000 };
+      placeItem(templateId, center.x, center.y);
+    });
   };
 
   const handleEditTemplateAsShapes = (templateId: string) => {
@@ -294,8 +299,10 @@ export const App: React.FC = () => {
   };
 
   const handleQuickAddAnnotation = (preset: 'plain' | 'box' | 'filled' | 'callout') => {
-    const center = canvasRef.current?.getViewportCenterMm() ?? { x: 2000, y: 2000 };
-    addAnnotation(preset === 'callout' ? 'callout' : 'text', center.x, center.y, preset);
+    requestStandardLayerAction('annotations', 'Beschriftungen', () => {
+      const center = canvasRef.current?.getViewportCenterMm() ?? { x: 2000, y: 2000 };
+      addAnnotation(preset === 'callout' ? 'callout' : 'text', center.x, center.y, preset);
+    });
   };
 
   const [pendingZspFile, setPendingZspFile] = useState<File | null>(null);
@@ -556,6 +563,7 @@ export const App: React.FC = () => {
       <CalibrationModal />
       <SaveToLibraryModal />
       <ExportModal />
+      <StandardLayerPromptModal />
       <ToastHost />
 
       {changelogOpen && (
