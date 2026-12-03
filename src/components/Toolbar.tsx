@@ -24,8 +24,12 @@ import {
   Printer,
   Grid3x3,
   HelpCircle,
+  Monitor,
 } from 'lucide-react';
 import { useLayoutStore } from '../store/useLayoutStore';
+import { useWorkspaceLayout, type PanelId } from '../store/useWorkspaceLayout';
+import { getPanelRegistration } from '../registry/panels';
+import { useExternalWindow } from './ExternalPanelsWindow';
 import { showToast } from '../store/useToastStore';
 import {
   clearCurrentProjectFileHandle,
@@ -80,6 +84,8 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   const copySelection = useLayoutStore((s) => s.copySelection);
   const pasteClipboard = useLayoutStore((s) => s.pasteClipboard);
   const openExportModal = useLayoutStore((s) => s.openExportModal);
+  const workspacePanels = useWorkspaceLayout((s) => s.panels);
+  const { hasExternalPanels, toggleAllExternal } = useExternalWindow();
 
   const projectInputRef = useRef<HTMLInputElement>(null);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -495,6 +501,28 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               </>
             )}
           </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              const allIds = (Object.keys(workspacePanels) as PanelId[]).filter((id) =>
+                Boolean(getPanelRegistration(id)),
+              );
+              toggleAllExternal(allIds);
+            }}
+            className={`p-1.5 rounded-md border transition ${
+              hasExternalPanels
+                ? 'bg-neutral-900 border-amber-400 text-[#FFCC00] shadow-2xs ring-1 ring-amber-400/70'
+                : 'bg-neutral-100 border-neutral-300 text-neutral-700 hover:bg-neutral-200'
+            }`}
+            title={
+              hasExternalPanels
+                ? 'Alle Toolboxes zurück ins Hauptfenster holen'
+                : 'Alle Toolboxes in 2. Fenster auslagern (Multimonitor)'
+            }
+          >
+            <Monitor className="w-3.5 h-3.5" />
+          </button>
 
           <button
             type="button"

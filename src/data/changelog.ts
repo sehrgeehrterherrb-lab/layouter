@@ -11,6 +11,16 @@ export interface ChangelogEntry {
  */
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: '2.5.0',
+    date: '03.12.2026',
+    title: 'Multimonitor-Modus (2. Werkzeug-Fenster)',
+    items: [
+      'Neuer Monitor-Button oben in der Leiste: lagert alle Toolboxes per 1 Klick in ein separates 2.-Monitor-Fenster aus (100 % Zeichenfläche auf Monitor 1).',
+      'Einzelne Toolboxes lassen sich ebenfalls über das Monitor-Icon in der Titelleiste gezielt auslagern oder zurückholen.',
+      'Beim Schließen des 2. Fensters docken alle Toolboxes automatisch wieder an ihren gewohnten Plätzen im Hauptfenster an.',
+    ],
+  },
+  {
     version: '2.4.1',
     date: '03.12.2026',
     title: 'Einklappbare & eigene Bibliothek-Kategorien',

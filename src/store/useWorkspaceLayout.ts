@@ -79,6 +79,8 @@ interface WorkspaceLayoutState extends PersistedWorkspaceLayout {
   floatingZOrder: PanelId[];
   /** Aktuell per Drag & Drop gezogenes Panel */
   draggingPanelId: PanelId | null;
+  /** Sitzungsbezogene Panels, die aktuell ins 2.-Monitor-Fenster ausgelagert sind (nicht persistiert) */
+  externalPanelIds: PanelId[];
 
   setLeftWidth: (w: number) => void;
   setRightWidth: (w: number) => void;
@@ -92,6 +94,10 @@ interface WorkspaceLayoutState extends PersistedWorkspaceLayout {
   ) => void;
   bringFloatingToFront: (id: PanelId) => void;
   setDraggingPanelId: (id: PanelId | null) => void;
+  sendPanelToExternal: (id: PanelId) => void;
+  returnPanelFromExternal: (id: PanelId) => void;
+  sendAllPanelsToExternal: (panelIds: PanelId[]) => void;
+  returnAllPanelsFromExternal: () => void;
   /** Meldet ein dynamisch registriertes Panel im Workspace-Layout an (bewahrt gespeicherte Nutzerpositionen). */
   registerPanelLayout: (defaultConfig: PanelLayoutConfig) => void;
   resetGuiLayout: () => void;
@@ -114,6 +120,7 @@ export const useWorkspaceLayout = create<WorkspaceLayoutState>((set) => {
       (id) => initial.panels[id].dock === 'floating',
     ),
     draggingPanelId: null,
+    externalPanelIds: [],
 
     setLeftWidth: (w) =>
       set((state) => {
@@ -243,6 +250,26 @@ export const useWorkspaceLayout = create<WorkspaceLayoutState>((set) => {
 
     setDraggingPanelId: (id) => set({ draggingPanelId: id }),
 
+    sendPanelToExternal: (id) =>
+      set((state) => ({
+        externalPanelIds: state.externalPanelIds.includes(id)
+          ? state.externalPanelIds
+          : [...state.externalPanelIds, id],
+      })),
+
+    returnPanelFromExternal: (id) =>
+      set((state) => ({
+        externalPanelIds: state.externalPanelIds.filter((eid) => eid !== id),
+      })),
+
+    sendAllPanelsToExternal: (panelIds) =>
+      set(() => ({
+        externalPanelIds: Array.from(new Set(panelIds)),
+      })),
+
+    returnAllPanelsFromExternal: () =>
+      set((state) => (state.externalPanelIds.length === 0 ? state : { externalPanelIds: [] })),
+
     resetGuiLayout: () =>
       set(() => {
         const fresh = createDefaultWorkspaceLayout();
@@ -251,6 +278,7 @@ export const useWorkspaceLayout = create<WorkspaceLayoutState>((set) => {
           ...fresh,
           floatingZOrder: [],
           draggingPanelId: null,
+          externalPanelIds: [],
         };
       }),
   };

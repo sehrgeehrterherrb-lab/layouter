@@ -23,6 +23,7 @@ import { ToastHost } from './components/ToastHost';
 import { ZspImportModal } from './components/ZspImportModal';
 import { ChangelogModal } from './components/ChangelogModal';
 import { StandardLayerPromptModal } from './components/StandardLayerPromptModal';
+import { ExternalWindowProvider } from './components/ExternalPanelsWindow';
 import { STANDARD_TEMPLATES } from './data/defaultTemplates';
 import {
   APP_VERSION,
@@ -156,6 +157,7 @@ export const App: React.FC = () => {
   const leftWidth = useWorkspaceLayout((s) => s.leftWidth);
   const rightWidth = useWorkspaceLayout((s) => s.rightWidth);
   const panels = useWorkspaceLayout((s) => s.panels);
+  const externalPanelIds = useWorkspaceLayout((s) => s.externalPanelIds);
   const draggingPanelId = useWorkspaceLayout((s) => s.draggingPanelId);
   const setLeftWidth = useWorkspaceLayout((s) => s.setLeftWidth);
   const setRightWidth = useWorkspaceLayout((s) => s.setRightWidth);
@@ -449,8 +451,9 @@ export const App: React.FC = () => {
   };
 
   const { leftIds, rightIds, floatingIds } = useMemo(() => {
-    const all = (Object.values(panels) as PanelLayoutConfig[]).filter((p) =>
-      Boolean(getPanelRegistration(p.id)),
+    const extSet = new Set(externalPanelIds);
+    const all = (Object.values(panels) as PanelLayoutConfig[]).filter(
+      (p) => Boolean(getPanelRegistration(p.id)) && !extSet.has(p.id),
     );
     return {
       leftIds: all
@@ -463,7 +466,7 @@ export const App: React.FC = () => {
         .map((p) => p.id),
       floatingIds: all.filter((p) => p.dock === 'floating').map((p) => p.id),
     };
-  }, [panels]);
+  }, [externalPanelIds, panels]);
 
   const panelContext: PanelRenderContext = {
     onFloorPlanImported: handleResetView,
@@ -483,7 +486,8 @@ export const App: React.FC = () => {
   }
 
   return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden bg-slate-300/90">
+    <ExternalWindowProvider renderPanel={renderPanel}>
+      <div className="h-screen w-screen flex flex-col overflow-hidden bg-slate-300/90">
       <Toolbar
         onResetView={handleResetView}
         onOpenProjectFile={handleOpenProjectFile}
@@ -608,7 +612,8 @@ export const App: React.FC = () => {
           </div>
         </div>
       )}
-    </div>
+      </div>
+    </ExternalWindowProvider>
   );
 };
 

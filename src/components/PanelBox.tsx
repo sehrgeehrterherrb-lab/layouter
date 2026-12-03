@@ -6,8 +6,11 @@ import {
   ExternalLink,
   PanelLeft,
   PanelRight,
+  Monitor,
+  ArrowLeftToLine,
 } from 'lucide-react';
 import { useWorkspaceLayout, type PanelId } from '../store/useWorkspaceLayout';
+import { useExternalWindow } from './ExternalPanelsWindow';
 
 export type PanelTone = 'indigo' | 'amber' | 'emerald' | 'rose' | 'violet' | 'sky' | 'stone';
 
@@ -101,6 +104,7 @@ export const PanelBox: React.FC<PanelBoxProps> = ({
 }) => {
   const cfg = useWorkspaceLayout((s) => s.panels[panelId]);
   const floatingZOrder = useWorkspaceLayout((s) => s.floatingZOrder);
+  const externalPanelIds = useWorkspaceLayout((s) => s.externalPanelIds);
   const togglePanelOpen = useWorkspaceLayout((s) => s.togglePanelOpen);
   const setPanelOpen = useWorkspaceLayout((s) => s.setPanelOpen);
   const floatPanel = useWorkspaceLayout((s) => s.floatPanel);
@@ -108,9 +112,11 @@ export const PanelBox: React.FC<PanelBoxProps> = ({
   const updateFloatingRect = useWorkspaceLayout((s) => s.updateFloatingRect);
   const bringFloatingToFront = useWorkspaceLayout((s) => s.bringFloatingToFront);
   const setDraggingPanelId = useWorkspaceLayout((s) => s.setDraggingPanelId);
+  const { popOutPanel, returnPanel } = useExternalWindow();
 
   const styles = TONE_STYLES[tone];
-  const isFloating = cfg.dock === 'floating';
+  const isExternal = externalPanelIds.includes(panelId);
+  const isFloating = !isExternal && cfg.dock === 'floating';
   const open = cfg.open;
 
   useEffect(() => {
@@ -197,9 +203,9 @@ export const PanelBox: React.FC<PanelBoxProps> = ({
     >
       {/* Titelleiste: Drag-Griff für Dock-Tausch ODER freies Verschieben im Floating-Modus */}
       <div
-        draggable={!isFloating}
+        draggable={!isFloating && !isExternal}
         onDragStart={(e) => {
-          if (isFloating) return;
+          if (isFloating || isExternal) return;
           e.dataTransfer.setData(PANEL_DRAG_MIME, panelId);
           e.dataTransfer.effectAllowed = 'move';
           setDraggingPanelId(panelId);
@@ -209,16 +215,22 @@ export const PanelBox: React.FC<PanelBoxProps> = ({
         className={`flex items-center justify-between gap-1 px-2 py-1.5 select-none transition-colors ${
           styles.header
         } ${!open ? 'border-b-0' : ''} ${
-          isFloating ? 'cursor-move' : 'cursor-grab active:cursor-grabbing'
+          isExternal
+            ? ''
+            : isFloating
+              ? 'cursor-move'
+              : 'cursor-grab active:cursor-grabbing'
         }`}
         title={
-          isFloating
-            ? 'Ziehen zum Verschieben · Andocken über die Icons rechts'
-            : 'Ziehen zum Verschieben (links/rechts/Reihenfolge) oder auf den Plan ziehen zum Abdocken'
+          isExternal
+            ? 'Im 2.-Monitor-Fenster · Klick auf Zurück-Icon holt Panel ins Hauptfenster'
+            : isFloating
+              ? 'Ziehen zum Verschieben · Andocken über die Icons rechts'
+              : 'Ziehen zum Verschieben (links/rechts/Reihenfolge) oder auf den Plan ziehen zum Abdocken'
         }
       >
         <div className={`flex items-center gap-1 min-w-0 flex-1 ${styles.title}`}>
-          <GripVertical className="w-3.5 h-3.5 shrink-0 opacity-45" />
+          {!isExternal && <GripVertical className="w-3.5 h-3.5 shrink-0 opacity-45" />}
           <button
             type="button"
             onMouseDown={(e) => e.stopPropagation()}
@@ -242,8 +254,17 @@ export const PanelBox: React.FC<PanelBoxProps> = ({
         >
           {headerRight}
 
-          {/* Abdocken / Links- oder Rechts-Andocken */}
-          {isFloating ? (
+          {/* 2.-Monitor-Fenster / Abdocken / Links- oder Rechts-Andocken */}
+          {isExternal ? (
+            <button
+              type="button"
+              onClick={() => returnPanel(panelId)}
+              className={`p-1 rounded opacity-80 hover:opacity-100 ${styles.iconBtn}`}
+              title="Zurück ins Hauptfenster docken"
+            >
+              <ArrowLeftToLine className="w-3 h-3" />
+            </button>
+          ) : isFloating ? (
             <>
               <button
                 type="button"
@@ -261,16 +282,34 @@ export const PanelBox: React.FC<PanelBoxProps> = ({
               >
                 <PanelRight className="w-3 h-3" />
               </button>
+              <button
+                type="button"
+                onClick={() => popOutPanel(panelId)}
+                className={`p-1 rounded opacity-75 hover:opacity-100 ${styles.iconBtn}`}
+                title="In 2. Fenster (Monitor 2) auslagern"
+              >
+                <Monitor className="w-3 h-3" />
+              </button>
             </>
           ) : (
-            <button
-              type="button"
-              onClick={() => floatPanel(panelId)}
-              className={`p-1 rounded opacity-75 hover:opacity-100 ${styles.iconBtn}`}
-              title="Fenster abdocken (frei verschiebbar)"
-            >
-              <ExternalLink className="w-3 h-3" />
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => popOutPanel(panelId)}
+                className={`p-1 rounded opacity-75 hover:opacity-100 ${styles.iconBtn}`}
+                title="In 2. Fenster (Monitor 2) auslagern"
+              >
+                <Monitor className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => floatPanel(panelId)}
+                className={`p-1 rounded opacity-75 hover:opacity-100 ${styles.iconBtn}`}
+                title="Fenster abdocken (frei verschiebbar)"
+              >
+                <ExternalLink className="w-3 h-3" />
+              </button>
+            </>
           )}
         </div>
       </div>
