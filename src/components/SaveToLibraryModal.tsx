@@ -16,6 +16,7 @@ const DEFAULT_CATEGORIES = [
   'Regale',
   'Transportmittel',
   'Bauelemente',
+  'Fahrzeuge',
   'Möbel',
   'Allgemein',
 ];
@@ -81,8 +82,9 @@ export const SaveToLibraryModal: React.FC = () => {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || previewParts.length === 0) return;
-    saveSelectionToLibrary(name.trim(), category, replaceOnCanvas);
+    const trimmedCategory = category.trim();
+    if (!name.trim() || !trimmedCategory || previewParts.length === 0) return;
+    saveSelectionToLibrary(name.trim(), trimmedCategory, replaceOnCanvas);
   };
 
   return createPortal(
@@ -206,19 +208,40 @@ export const SaveToLibraryModal: React.FC = () => {
 
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
-              Kategorie
+              Kategorie <span className="text-[11px] font-normal text-slate-500">(auswählen oder neu eintippen)</span>
             </label>
-            <select
+            <input
+              type="text"
+              list="layouter-library-categories"
               value={category}
               onChange={(e) => setCategory(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm bg-white focus:border-amber-600 focus:outline-none"
-            >
+              placeholder="Bestehende wählen oder neue Kategorie eintippen…"
+              className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm bg-white focus:border-amber-600 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+            />
+            <datalist id="layouter-library-categories">
               {categories.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
+                <option key={c} value={c} />
               ))}
-            </select>
+            </datalist>
+            <div className="flex flex-wrap gap-1 mt-1.5">
+              {categories.map((c) => {
+                const isSelected = category.trim().toLowerCase() === c.toLowerCase();
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setCategory(c)}
+                    className={`px-2 py-0.5 rounded-full text-[11px] border transition cursor-pointer ${
+                      isSelected
+                        ? 'bg-amber-600 text-white border-amber-700 font-semibold'
+                        : 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-amber-50 hover:border-amber-400'
+                    }`}
+                  >
+                    {c}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer pt-0.5">
@@ -242,7 +265,7 @@ export const SaveToLibraryModal: React.FC = () => {
           </button>
           <button
             type="submit"
-            disabled={!name.trim() || previewParts.length === 0}
+            disabled={!name.trim() || !category.trim() || previewParts.length === 0}
             className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold bg-amber-700 hover:bg-amber-800 text-white shadow-xs disabled:opacity-40"
           >
             <Save className="w-3.5 h-3.5" />

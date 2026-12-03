@@ -8,6 +8,8 @@ import {
   Package,
   Globe,
   User,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 import type { EquipmentTemplate } from '../types/layout';
 import { useLayoutStore } from '../store/useLayoutStore';
@@ -113,7 +115,12 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
 
   const [query, setQuery] = useState('');
   const [scopeFilter, setScopeFilter] = useState<ScopeFilter>('all');
+  const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const toggleCategory = (category: string) => {
+    setCollapsedCategories((prev) => ({ ...prev, [category]: !prev[category] }));
+  };
 
   const globalCount = useMemo(
     () => library.filter((t) => t.scope !== 'local').length,
@@ -259,13 +266,30 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
       </div>
 
       {/* Liste */}
-      <div className="flex-1 overflow-y-auto p-2 space-y-3">
-        {grouped.map(([category, items]) => (
+      <div className="flex-1 overflow-y-auto p-2 space-y-2">
+        {grouped.map(([category, items]) => {
+          const isCollapsed = query.trim().length === 0 && Boolean(collapsedCategories[category]);
+          return (
           <div key={category} className="space-y-1">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-amber-900/70 px-1">
-              {category}
-            </div>
-            {items.map((tpl) => {
+            <button
+              type="button"
+              onClick={() => toggleCategory(category)}
+              className="w-full flex items-center justify-between gap-1 text-[10px] font-bold uppercase tracking-wider text-amber-950/80 hover:text-amber-950 hover:bg-amber-200/60 rounded px-1 py-0.5 transition cursor-pointer"
+              title={isCollapsed ? `Kategorie „${category}“ aufklappen` : `Kategorie „${category}“ einklappen`}
+            >
+              <span className="inline-flex items-center gap-1 truncate">
+                {isCollapsed ? (
+                  <ChevronRight className="w-3 h-3 shrink-0" />
+                ) : (
+                  <ChevronDown className="w-3 h-3 shrink-0" />
+                )}
+                <span className="truncate">{category}</span>
+              </span>
+              <span className="text-[10px] font-mono font-semibold text-amber-900/70 bg-amber-200/70 px-1.5 rounded-full shrink-0">
+                {items.length}
+              </span>
+            </button>
+            {!isCollapsed && items.map((tpl) => {
               const isLocal = tpl.scope === 'local';
               const bodyParts = tpl.parts.filter((p) => p.role === 'body');
               const b = getPartsBounds(bodyParts.length > 0 ? bodyParts : tpl.parts);
@@ -340,7 +364,8 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({
               );
             })}
           </div>
-        ))}
+          );
+        })}
 
         {grouped.length === 0 && (
           <div className="text-xs text-amber-800/60 text-center py-6">

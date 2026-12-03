@@ -11,6 +11,15 @@ export interface ChangelogEntry {
  */
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: '2.4.1',
+    date: '03.12.2026',
+    title: 'Einklappbare & eigene Bibliothek-Kategorien',
+    items: [
+      'Kategorien in der Bibliothek sind jetzt einzeln ein- und ausklappbar (inkl. Element-Zähler; bei Suche automatisch aufgeklappt).',
+      'Beim Speichern neuer Objekte in die Bibliothek können bestehende Kategorien angeklickt oder direkt neue Kategorien frei eingetippt werden.',
+    ],
+  },
+  {
     version: '2.4.0',
     date: '03.12.2026',
     title: 'Ampel-Ebenen, kompaktes Ribbon & Export-Fix',
