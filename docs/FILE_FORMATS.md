@@ -1,6 +1,7 @@
-# Dateiformate – `.layouter`, `.layouter-bib` & `standardLibrary.json`
+# Dateiformate – `.layouter`, `.layouter-bib`, `standardLibrary.json` & `.zsplayout`
 
-Alle Dateien des 2D-Betriebs-Layout-Planers sind intern lesbares **UTF-8 JSON** mit eindeutiger `fileType`-Signatur. Alle Maße und Koordinaten sind in **Millimetern (`mm`)** angegeben; Winkel in **Grad (`0–360`, im Uhrzeigersinn)**.
+Alle nativen Dateien des 2D-Betriebs-Layout-Planers sind intern lesbares **UTF-8 JSON** mit eindeutiger `fileType`-Signatur. Alle Maße und Koordinaten sind in **Millimetern (`mm`)** angegeben; Winkel in **Grad (`0–360`, im Uhrzeigersinn)**.
+Alle unterstützten Formate lassen sich sowohl über die Werkzeugleiste als auch per **Drag & Drop** ins Anwendungsfenster öffnen (`src/utils/projectFileLoader.ts`).
 
 ---
 
@@ -13,14 +14,15 @@ Speichert einen kompletten, eigenständigen Stellplan inkl. Grundrissbild, Ebene
 ```json
 {
   "fileType": "layouter-project",
-  "version": "2.1",
+  "version": "2.5",
   "meta": {
     "name": "Halle Nord – Montage",
     "location": "Werk 1",
     "author": "Max Mustermann",
-    "updatedAt": "2026-11-28T12:00:00.000Z"
+    "updatedAt": "2026-12-03T12:00:00.000Z"
   },
   "floorPlan": {
+    "mode": "import",
     "imageDataUrl": "data:image/png;base64,...",
     "imageWidthPx": 2400,
     "imageHeightPx": 1600,
@@ -28,7 +30,10 @@ Speichert einen kompletten, eigenständigen Stellplan inkl. Grundrissbild, Ebene
     "offsetX": 0,
     "offsetY": 0,
     "opacity": 0.85,
-    "locked": false
+    "locked": false,
+    "displayMode": "color",
+    "bwThreshold": 185,
+    "eraserOps": []
   },
   "layers": [],
   "embeddedTemplates": {},
@@ -46,9 +51,10 @@ Speichert einen kompletten, eigenständigen Stellplan inkl. Grundrissbild, Ebene
 ```
 
 ### Validierung & Rückwärtskompatibilität
-- Beim Import prüft `Toolbar.tsx` auf `fileType === "layouter-project"`.
+- Beim Import prüft `projectFileLoader.ts` auf `fileType === "layouter-project"`.
 - Ältere `.json`-Projektdateien ohne `fileType` werden aus Kompatibilitätsgründen weiterhin akzeptiert, sofern `meta`, `items`, `layers` und `floorPlan` vorhanden sind.
-- Bibliotheksdateien (`fileType === "layouter-library"`) werden beim Projekt-Import mit einer klaren Hinweismeldung abgewiesen.
+- Neuere optionale Felder wie `floorPlan.displayMode` (`"color" | "grayscale" | "bw"`), `floorPlan.bwThreshold`, `floorPlan.eraserOps` (zerstörungsfreie Radier-Operationen in Original-Bildpixeln), `annotations[].verticalAlign` (`"top" | "middle" | "bottom"`) sowie `polygons[].kind` / `role` / `hatched` besitzen sichere Standardwerte, sodass ältere Projekte problemlos geladen werden.
+- Bibliotheksdateien (`fileType === "layouter-library"`) werden beim Projekt-Import mit einer klaren Hinweismeldung abgewiesen (beim Drag & Drop ins Fenster werden sie hingegen direkt als Bibliothek importiert).
 
 ---
 
@@ -141,3 +147,9 @@ Beliebige Kombinationen aus Rechtecken, Kreisen und Polygonen (identisch zu `Equ
 | `widthMm`, `depthMm` | `number?` | Physische Maße für die Kurzform (in `mm`) |
 | `clearanceDepthMm` | `number?` | Optionaler Arbeits-/Freiraum vor dem Objekt (in `mm`) |
 | `parts` | `ShapePart[]?` | Optional für mehrteilige oder runde/polygonale Standard-Vorlagen |
+
+---
+
+## 4. Fremdformat-Import: ZSP-Layout (`.zsplayout` & `.zip`)
+
+Über `src/utils/zspImport.ts` und `ZspImportModal.tsx` lassen sich bestehende **ZSP-Layout-Dateien** (einzelne `.zsplayout`-Dateien oder komplette Export-`.zip`-Archive inkl. Grundriss) direkt importieren und in ein natives `Project` umwandeln – inklusive Übernahme von Vektor-Grundrissen, Objekten und Maßstab.

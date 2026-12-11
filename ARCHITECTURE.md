@@ -21,48 +21,62 @@ Dieses Dokument richtet sich an Entwicklerinnen und Entwickler, die den Code ver
 
 ```text
 src/
-├── App.tsx                          # Haupt-Shell: Toolbar, DockColumns, Floating-Panels, Shortcuts
+├── App.tsx                          # Haupt-Shell: Ribbon-Toolbar, DockColumns, Floating- & 2.-Monitor-Panels, Drag-&-Drop, Shortcuts
 ├── main.tsx                         # React-Einstiegspunkt
 ├── types/
-│   └── layout.ts                    # Zentrales TypeScript-Datenmodell (Project, Layer, Item, ActiveTool ...)
+│   └── layout.ts                    # Zentrales TypeScript-Datenmodell (Project, Layer, Item, ActiveTool, FloorPlanFilter ...)
 ├── store/
-│   ├── useLayoutStore.ts            # Zustand-Store für Projekt, Bibliothek, Auswahl, Undo/Redo
-│   └── useWorkspaceLayout.ts        # Zustand-Store für Panel-Docking, Floating-Fenster & Spaltenbreiten
+│   ├── useLayoutStore.ts            # Zustand-Store für Projekt, Bibliothek, Auswahl, Ampel-Ebenen, Undo/Redo
+│   ├── useWorkspaceLayout.ts        # Zustand-Store für Panel-Docking, Floating-/External-Fenster & Spaltenbreiten
+│   └── useToastStore.ts             # Globale Benachrichtigungs-Toasts (Speichern, Import, Hinweise)
 ├── registry/
 │   ├── defaultPanelLayouts.ts       # Pure Standard-Positionen/Größen der eingebauten Panels (zyklenfrei)
 │   └── panels.tsx                   # Zentrale Panel-Registry & `registerPanel()`-API für Toolboxes
 ├── data/
-│   ├── standardLibrary.json         # Deklarative Standard-Betriebsmittel & skalierbare Bauelemente
-│   └── defaultTemplates.ts          # Lädt & konvertiert `standardLibrary.json` in `EquipmentTemplate[]`
+│   ├── standardLibrary.json         # Deklarative Standard-Betriebsmittel, Bauelemente & Fahrzeuge
+│   ├── defaultTemplates.ts          # Lädt & konvertiert `standardLibrary.json` in `EquipmentTemplate[]`
+│   └── changelog.ts                 # Versions-Historie & `APP_VERSION` (automatisch aus dem obersten Eintrag)
 ├── components/
-│   ├── CanvasStage.tsx              # Interaktive 2D-Konva-Zeichenfläche (5 Layer, Zero-Render Drag/Rotate/Lineal)
-│   ├── Toolbar.tsx                  # Obere Leiste (Datei, Undo/Redo, Maus-Modi inkl. Lineal, Transform, Snap, Raster)
-│   ├── PanelBox.tsx                 # Gemeinsamer Container für alle andock- & abdockbaren Toolboxes
-│   ├── LayerTreePanel.tsx           # Ebenen- & Variantenbaum (inkl. Deckkraft-Regler & Grundriss-Import)
-│   ├── LibrarySidebar.tsx           # 2-Namespace-Bibliothek (Standard + Eigene, Suche, `.layouter-bib` Import/Export)
-│   ├── InspectorPanel.tsx           # Eigenschaften-Inspektor (Item, Gruppe/Mehrfachauswahl, Form, Maß, Text) & Shortcuts
-│   ├── ShapesPanel.tsx              # Toolbox „Formen zeichnen“ (Rechteck, Kreis, Polygon, Presets, Winkel-Snap)
-│   ├── ToolsPanel.tsx               # Toolbox „Maße & Beschriftungen“ (Maßlinien mit Farbe, Text/Box/Sprechblase)
+│   ├── CanvasStage.tsx              # Interaktive 2D-Konva-Zeichenfläche (5 Layer, Zero-Render Drag/Rotate/Lineal/Radiergummi)
+│   ├── Toolbar.tsx                  # Kompakte Corporate-Ribbon-Leiste (Datei, Undo/Redo, Maus-Modi, Transform, Snap, Raster, Monitor-Popout)
+│   ├── PanelBox.tsx                 # Gemeinsamer Container für alle andock-, abdock- & auslagerbaren Toolboxes
+│   ├── ExternalPanelsWindow.tsx     # Multimonitor-Popout-Fenster (`window.open` + React-Portal + Stylesheet-Sync)
+│   ├── LayerTreePanel.tsx           # Ebenen- & Variantenbaum mit Ampel-Sperre, Deckkraft-Regler, Grundriss-Import & S/W-Filter
+│   ├── LayerSelectOptions.tsx       # Hierarchische Ebenen-Dropdown-Optionen mit Varianten-Pfaden
+│   ├── LibrarySidebar.tsx           # 2-Namespace-Bibliothek (einklappbare Kategorien, Suche, `.layouter-bib` Import/Export)
+│   ├── InspectorPanel.tsx           # Eigenschaften-Inspektor (Item, Gruppe/Mehrfachauswahl, Form, Maß, Text) & Tastenkürzel
+│   ├── ShapesPanel.tsx              # Toolbox „Formen zeichnen“ (Rechteck, Kreis, Linie, Polygon, Union, Presets, Winkel-Snap)
+│   ├── ToolsPanel.tsx               # Toolbox „Maße & Beschriftungen“ (Maßlinien, Text/Box/Sprechblase)
 │   ├── ZonesPanel.tsx               # Toolbox „Bereiche / Zonen“ (Pinsel, Radiergummi, Vektor-Glättung, m²)
-│   ├── FreePolygonShape.tsx         # Konva-Renderer für Rechtecke, Kreise & freie Polygone
+│   ├── FreePolygonShape.tsx         # Konva-Renderer für Rechtecke, Kreise, Linien & freie Polygone
 │   ├── DimensionLineShape.tsx       # Konva-Renderer für Handwerker-Maßlinien
-│   ├── AnnotationShape.tsx          # Konva-Renderer für Freitext, Textbox & Sprechblasen
+│   ├── AnnotationShape.tsx          # Konva-Renderer für Freitext, Textbox & Sprechblasen (inkl. vertikaler Ausrichtung)
+│   ├── ColorPickerPopover.tsx       # Excel-artiger Farbwähler mit Standard- & Freifarben
 │   ├── DecimalInput.tsx             # Draft-gepuffertes Zahlenfeld (erlaubt „0“, „0,8“, „1.25“ beim Tippen)
-│   ├── CalibrationModal.tsx         # 2-Punkt-Maßstabskalibrierung für importierte Grundrisse
+│   ├── ToastHost.tsx                # Anzeige-Overlay für globale Toast-Meldungen
+│   ├── CalibrationModal.tsx         # 2-Punkt-Maßstabskalibrierung für importierte Grundrisse (per Portal)
 │   ├── PdfPagePickerModal.tsx       # Seitenauswahl für mehrseitige PDF-Grundrisse (per Portal)
-│   ├── SaveToLibraryModal.tsx       # Auswahl als eigene Vorlage in die Bibliothek speichern (per Portal)
-│   └── ExportModal.tsx              # Druckfertiger Export (PDF A4/A3, PNG, CSV-Stückliste, Ausschnitt)
+│   ├── ZspImportModal.tsx           # Import-Dialog für `.zsplayout` / `.zip` Projekte (per Portal)
+│   ├── SaveToLibraryModal.tsx       # Auswahl als eigene Vorlage inkl. Kategoriewahl/-anlage speichern (per Portal)
+│   ├── StandardLayerPromptModal.tsx # Rückfrage-Dialog beim Zeichnen auf fachfremden Ebenen (per Portal)
+│   ├── ExportModal.tsx              # Druckfertiger Export (PDF A4/A3, PNG, Farbe/SW/Blaupause, CSV-Stückliste, per Portal)
+│   ├── HelpModal.tsx                # Onepager-Kurzleitfaden & Tastenkürzel-Hilfe (per Portal)
+│   └── ChangelogModal.tsx           # „Was ist neu?“-Versions-Popup beim ersten Start einer neuen Version (per Portal)
 └── utils/
     ├── geometry.ts                  # Bounds, Rotation, Skalierung (Bauelemente), Spiegeln, Polygon-Metriken
+    ├── polygonUnion.ts              # Geometrisches Verschmelzen (Union) ausgewählter Formen/Polygone
     ├── rulerGeometry.ts             # Vektor-Raycasting für das PowerToys-Lineal (Gangbreiten & 4-Wege-Objektabstände)
-    ├── layerTree.ts                 # Baum-Sichtbarkeit, Sperre, Deckkraft-Vererbung & Painter-Order (Z-Index)
-    ├── planExport.ts                # Maßstabsgetreuer PDF/PNG/CSV-Export
+    ├── layerTree.ts                 # Baum-Sichtbarkeit, Ampel-Sperre, Deckkraft-Vererbung & Painter-Order (Z-Index)
+    ├── planExport.ts                # Maßstabsgetreuer PDF/PNG/CSV-Export (Farbe, S/W, Blaupause)
     ├── floorPlanImport.ts           # Offline-Import von PNG, JPG, SVG & PDF (via pdfjs-dist)
+    ├── floorPlanFilter.ts           # Zerstörungsfreie Grundriss-Filter (Graustufen, S/W-Schwellwert) & Radiergummi-Renderer
+    ├── zspImport.ts                 # Parser & Konverter für ZSP-Layout-Dateien (`.zsplayout` & Export-`.zip`)
+    ├── projectFileLoader.ts         # Vereinheitlichtes Öffnen per Dialog oder Drag & Drop (`.layouter`, `.zsplayout`, `.zip`, `.layouter-bib`)
     ├── zoneCanvas.ts                # Offscreen-Canvas-Rendering & Bresenham-Pinsel für Raster-Zonen
     ├── zoneSmoothing.ts             # Marching-Squares & Chaikin/Douglas-Peucker Vektor-Glättung für Zonen
-    ├── storage.ts                   # IndexedDB-Persistenz + Datei-Download/Upload-Helfer
+    ├── storage.ts                   # IndexedDB-Persistenz, File-System-Handle (Strg+S) & Datei-Download/Upload-Helfer
     ├── units.ts                     # Formatierung (`mm`/`cm`/`m`), Locale-Parsing & Winkel-Normalisierung
-    └── __tests__/                   # Vitest Unit-Tests für die Kern-Rechenmodule
+    └── __tests__/                   # Vitest Unit-Tests für Kern-Rechenmodule, Importer, Filter & Changelog
 ```
 
 ---
@@ -127,7 +141,9 @@ registerPanel({
 });
 ```
 
-Docking (links/rechts), Drag-and-Drop-Umsortierung, Abdocken als schwebendes Fenster, Resize, `localStorage`-Persistenz und GUI-Reset funktionieren dadurch automatisch.
+Docking (links/rechts), Drag-and-Drop-Umsortierung, Abdocken als schwebendes Fenster, **Auslagern ins 2.-Monitor-Fenster (`ExternalPanelsWindow.tsx`)**, Resize und `localStorage`-Persistenz funktionieren dadurch automatisch.
+
+> **Hinweis zum Multimonitor-Modus:** `ExternalPanelsWindow.tsx` öffnet per `window.open(...)` ein separates Browser-/WebView2-Fenster, spiegelt sämtliche Stylesheets des Hauptfensters hinein und rendert alle mit `dock: 'external'` markierten Panels über `createPortal(...)` im selben React- und Zustand-Kontext – ohne IPC-Serialisierung oder State-Duplizierung. Beim Schließen des zweiten Fensters docken alle Panels automatisch an ihrer gemerkten Position (`previousDock`) wieder im Hauptfenster an.
 
 ### B) Neue Standard-Betriebsmittel oder Bauelemente hinzufügen
 
