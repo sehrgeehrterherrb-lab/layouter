@@ -214,6 +214,15 @@ export function computeAutoContentBoundsMm(
     }
   }
 
+  // Sichtbare Referenzfotos
+  for (const ph of project.photos ?? []) {
+    if (!isLayerEffectivelyVisible(ph.layerId, project.layers)) continue;
+    expand(ph.x - ph.width / 2, ph.y - ph.height / 2, ph.x + ph.width / 2, ph.y + ph.height / 2);
+    if (ph.hasPointer && ph.pointerX !== undefined && ph.pointerY !== undefined) {
+      expand(ph.pointerX, ph.pointerY, ph.pointerX, ph.pointerY);
+    }
+  }
+
   if (!Number.isFinite(minX) || maxX - minX < 100 || maxY - minY < 100) {
     return { x: 0, y: 0, width: 15000, height: 10000 };
   }
@@ -563,6 +572,28 @@ function getSheetPalette(style: ExportStyle): SheetPalette {
   };
 }
 
+export async function loadPhotoImagesAsync(
+  project: Project,
+): Promise<Map<string, HTMLImageElement>> {
+  const map = new Map<string, HTMLImageElement>();
+  const assets = project.photoAssets ?? {};
+  const neededIds = new Set<string>();
+  for (const ph of project.photos ?? []) {
+    if (isLayerEffectivelyVisible(ph.layerId, project.layers) && ph.assetId) {
+      neededIds.add(ph.assetId);
+    }
+  }
+  await Promise.all(
+    Array.from(neededIds).map(async (assetId) => {
+      const dataUrl = assets[assetId];
+      if (!dataUrl) return;
+      const img = await loadImageAsync(dataUrl);
+      if (img) map.set(assetId, img);
+    }),
+  );
+  return map;
+}
+
 export function renderPlanViewportToCanvas(
   project: Project,
   resolveTemplate: (id: string) => EquipmentTemplate | undefined,
@@ -572,6 +603,7 @@ export function renderPlanViewportToCanvas(
   pixelH: number,
   options: ExportOptions,
   mapBoxWidthPaperMm?: number,
+  photoImages?: Map<string, HTMLImageElement>,
 ): HTMLCanvasElement {
   const exportStyle: ExportStyle = options.exportStyle ?? 'color';
   const palette = getSheetPalette(exportStyle);
@@ -1313,6 +1345,89 @@ export function renderPlanViewportToCanvas(
     ctx.restore();
   }
 
+  // 10. Referenzfotos auf Ebenen (rein ebenengesteuert, inkl. Zuschnitt, Zeiger & Bildunterschrift)
+  const visiblePhotos = (project.photos ?? [])
+    .filter((ph) => isLayerEffectivelyVisible(ph.layerId, project.layers))
+    .sort((a, b) => (layerZOrder.get(a.layerId) ?? 0) - (layerZOrder.get(b.layerId) ?? 0));
+
+  for (const ph of visiblePhotos) {
+    const img = photoImages?.get(ph.assetId);
+    if (!img) continue;
+    const layerOp = getLayerEffectiveOpacity(ph.layerId, project.layers);
+    const effOp = (ph.opacity ?? 1) * layerOp;
+    const cxPx = toX(ph.x);
+    const cyPx = toY(ph.y);
+    const wPx = ph.width * pxPerMm;
+    const hPx = ph.height * pxPerMm;
+    const caption = ph.caption?.trim() || '';
+    const captionFontPx = Math.max(5.5, Math.min(paperMm(2.6), wPx * 0.068));
+    const captionHpx = caption ? captionFontPx * 1.75 : 0;
+    const strokeW = (ph.borderWidth ?? 2) > 0 ? Math.max(0.8, paperMm(0.32)) : 0;
+
+    ctx.save();
+    ctx.globalAlpha = effOp;
+
+    // Optionaler Zeiger-Pfeil (hinter dem Foto)
+    if (ph.hasPointer) {
+      const pX = toX(ph.pointerX ?? ph.x - ph.width * 0.4);
+      const pY = toY(ph.pointerY ?? ph.y + ph.height * 0.7);
+      ctx.beginPath();
+      ctx.moveTo(cxPx, cyPx);
+      ctx.lineTo(pX, pY);
+      ctx.strokeStyle = isBlueprint ? '#bae6fd' : ph.borderColor || '#334155';
+      ctx.lineWidth = Math.max(1, paperMm(0.38));
+      ctx.lineCap = 'round';
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(pX, pY, Math.max(2, paperMm(0.85)), 0, Math.PI * 2);
+      ctx.fillStyle = isBlueprint ? '#7dd3fc' : palette.isBw ? '#111827' : '#D40511';
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = Math.max(0.6, paperMm(0.25));
+      ctx.stroke();
+    }
+
+    ctx.translate(cxPx, cyPx);
+    if (ph.rotation) ctx.rotate((ph.rotation * Math.PI) / 180);
+
+    // Weißer Kartenhintergrund
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-wPx / 2, -hPx / 2, wPx, hPx + captionHpx);
+
+    // Foto (mit zerstörungsfreiem Zuschnitt)
+    const nw = img.naturalWidth || img.width;
+    const nh = img.naturalHeight || img.height;
+    const sx = ph.crop ? Math.max(0, ph.crop.x * nw) : 0;
+    const sy = ph.crop ? Math.max(0, ph.crop.y * nh) : 0;
+    const sw = ph.crop ? Math.max(1, ph.crop.width * nw) : nw;
+    const sh = ph.crop ? Math.max(1, ph.crop.height * nh) : nh;
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, sx, sy, sw, sh, -wPx / 2, -hPx / 2, wPx, hPx);
+
+    // Optionale Bildunterschrift
+    if (caption) {
+      ctx.fillStyle = isBlueprint ? '#102f5e' : '#f8fafc';
+      ctx.fillRect(-wPx / 2, hPx / 2, wPx, captionHpx);
+      ctx.font = `600 ${captionFontPx}px ${isBlueprint ? BLUEPRINT_FONT_CSS : 'system-ui, -apple-system, sans-serif'}`;
+      ctx.fillStyle = isBlueprint ? '#f0f9ff' : '#1e293b';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(caption, 0, hPx / 2 + captionHpx / 2, Math.max(10, wPx - captionFontPx * 0.8));
+    }
+
+    // Rahmen
+    if (ph.borderColor && strokeW > 0) {
+      ctx.strokeStyle = isBlueprint ? '#bae6fd' : palette.isBw ? '#334155' : ph.borderColor;
+      ctx.lineWidth = strokeW;
+      ctx.strokeRect(-wPx / 2, -hPx / 2, wPx, hPx + captionHpx);
+    }
+
+    ctx.restore();
+  }
+
   if (exportStyle === 'bw') {
     convertCanvasToGrayscale(canvas);
   }
@@ -1330,6 +1445,7 @@ export function renderCompleteSheetToCanvas(
   floorPlanImg: HTMLImageElement | null,
   options: ExportOptions,
   sheetPxWidth: number,
+  photoImages?: Map<string, HTMLImageElement>,
 ): { canvas: HTMLCanvasElement; geometry: SheetGeometry; legend: ExportLegendData } {
   const targetCrop =
     options.cropMode === 'custom' && options.cropRect
@@ -1367,6 +1483,7 @@ export function renderCompleteSheetToCanvas(
     Math.round(mm(geometry.mapBox.height)),
     options,
     geometry.mapBox.width,
+    photoImages,
   );
   ctx.drawImage(mapCanvas, mm(geometry.mapBox.x), mm(geometry.mapBox.y));
 
@@ -1633,7 +1750,10 @@ export async function exportPlanToPdf(
   resolveTemplate: (id: string) => EquipmentTemplate | undefined,
   options: ExportOptions,
 ): Promise<void> {
-  const floorPlanImg = await loadImageAsync(project.floorPlan.imageDataUrl);
+  const [floorPlanImg, photoImages] = await Promise.all([
+    loadImageAsync(project.floorPlan.imageDataUrl),
+    loadPhotoImagesAsync(project),
+  ]);
   const targetCrop =
     options.cropMode === 'custom' && options.cropRect
       ? options.cropRect
@@ -1684,6 +1804,7 @@ export async function exportPlanToPdf(
     mapPxH,
     options,
     geometry.mapBox.width,
+    photoImages,
   );
   const mapDataUrl = mapCanvas.toDataURL('image/png');
   pdf.addImage(
@@ -1928,7 +2049,10 @@ export async function exportPlanToPng(
   resolveTemplate: (id: string) => EquipmentTemplate | undefined,
   options: ExportOptions,
 ): Promise<void> {
-  const floorPlanImg = await loadImageAsync(project.floorPlan.imageDataUrl);
+  const [floorPlanImg, photoImages] = await Promise.all([
+    loadImageAsync(project.floorPlan.imageDataUrl),
+    loadPhotoImagesAsync(project),
+  ]);
   const targetPxW = options.paperFormat === 'a3' ? 3500 : 2600;
   const { canvas } = renderCompleteSheetToCanvas(
     project,
@@ -1936,6 +2060,7 @@ export async function exportPlanToPng(
     floorPlanImg,
     options,
     targetPxW,
+    photoImages,
   );
 
   const dataUrl = canvas.toDataURL('image/png');

@@ -17,6 +17,7 @@ import {
   FilePlus2,
   Undo2,
   Redo2,
+  History,
   Group as GroupIcon,
   Ungroup,
   Copy,
@@ -36,6 +37,7 @@ import {
   openProjectFileNative,
   saveProjectFileNative,
 } from '../utils/storage';
+import { packProjectArchive } from '../utils/projectArchive';
 import { HelpModal } from './HelpModal';
 import { APP_VERSION } from '../data/changelog';
 
@@ -53,9 +55,14 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   const project = useLayoutStore((s) => s.project);
   const pastLen = useLayoutStore((s) => s.past.length);
   const futureLen = useLayoutStore((s) => s.future.length);
+  const timeMachineOpen = useLayoutStore((s) => s.timeMachineOpen);
+  const timeMachineCount = useLayoutStore((s) => s.timeMachineSnapshots.length);
+  const timeMachinePreviewId = useLayoutStore((s) => s.timeMachinePreviewId);
   const selectedItemIds = useLayoutStore((s) => s.selectedItemIds);
   const selectedPolygonIds = useLayoutStore((s) => s.selectedPolygonIds);
-  const hasClipboard = useLayoutStore((s) => Boolean(s.clipboard && s.clipboard.items.length > 0));
+  const hasClipboard = useLayoutStore((s) =>
+    Boolean(s.clipboard && (s.clipboard.items.length > 0 || s.clipboard.photo)),
+  );
   const activeTool = useLayoutStore((s) => s.activeTool);
   const showClearance = useLayoutStore((s) => s.showClearance);
   const snapEnabled = useLayoutStore((s) => s.snapEnabled);
@@ -79,6 +86,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   const flipSelection = useLayoutStore((s) => s.flipSelection);
   const undo = useLayoutStore((s) => s.undo);
   const redo = useLayoutStore((s) => s.redo);
+  const toggleTimeMachine = useLayoutStore((s) => s.toggleTimeMachine);
   const groupSelectedItems = useLayoutStore((s) => s.groupSelectedItems);
   const ungroupSelected = useLayoutStore((s) => s.ungroupSelected);
   const copySelection = useLayoutStore((s) => s.copySelection);
@@ -98,6 +106,8 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   );
 
   const handleSaveProject = useCallback(async (saveAs: boolean) => {
+    const store = useLayoutStore.getState();
+    const snapshots = store.recordSaveSnapshot();
     const curProject = useLayoutStore.getState().project;
     const safeName =
       curProject.meta.name
@@ -105,19 +115,17 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         .toLowerCase()
         .replace(/[^a-z0-9äöüß_-]+/gi, '-')
         .replace(/^-+|-+$/g, '') || 'stellplan';
-    const res = await saveProjectFileNative(
-      `${safeName}.layouter`,
-      {
-        ...curProject,
-        fileType: 'layouter-project' as const,
-      },
-      saveAs,
-    );
+    const archiveBytes = await packProjectArchive(curProject, snapshots);
+    const res = await saveProjectFileNative(`${safeName}.layouter`, archiveBytes, saveAs);
     if (res.status === 'saved') {
+      const snapNote =
+        snapshots.length > 0
+          ? `${res.filename} (${snapshots.length} Zeitreise-${snapshots.length === 1 ? 'Stand' : 'Stände'})`
+          : res.filename;
       showToast(
         res.overwritten ? 'Projekt erfolgreich überschrieben' : 'Projekt erfolgreich gespeichert',
         'success',
-        res.filename,
+        snapNote,
       );
     }
   }, []);
@@ -236,11 +244,11 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             onChange={handleImportProject}
           />
 
-          {/* Undo / Redo */}
+          {/* Undo / Redo / Zeitreise */}
           <div className="flex items-center bg-neutral-100 rounded-md border border-neutral-300 p-0.5 gap-0.5">
             <button
               type="button"
-              disabled={pastLen === 0}
+              disabled={pastLen === 0 || timeMachinePreviewId !== null}
               onClick={undo}
               className="p-1.5 rounded text-neutral-700 hover:bg-neutral-200 disabled:opacity-35"
               title="Rückgängig (Strg+Z)"
@@ -249,12 +257,38 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             </button>
             <button
               type="button"
-              disabled={futureLen === 0}
+              disabled={futureLen === 0 || timeMachinePreviewId !== null}
               onClick={redo}
               className="p-1.5 rounded text-neutral-700 hover:bg-neutral-200 disabled:opacity-35"
               title="Wiederholen (Strg+Y)"
             >
               <Redo2 className="w-3.5 h-3.5" />
+            </button>
+            <span className="w-px h-4 bg-neutral-300 mx-0.5" />
+            <button
+              type="button"
+              onClick={() => toggleTimeMachine()}
+              className={`relative p-1.5 rounded transition ${
+                timeMachineOpen
+                  ? 'bg-[#FFCC00] text-neutral-950 shadow-2xs ring-1 ring-amber-500'
+                  : 'text-neutral-700 hover:bg-neutral-200'
+              }`}
+              title={`Zeitreise · Versionsverlauf (${timeMachineCount} ${
+                timeMachineCount === 1 ? 'Stand' : 'Stände'
+              })`}
+            >
+              <History className="w-3.5 h-3.5" />
+              {timeMachineCount > 0 && (
+                <span
+                  className={`absolute -top-1 -right-1 min-w-[14px] h-[14px] px-0.5 rounded-full text-[9px] font-bold leading-[14px] text-center ${
+                    timeMachineOpen
+                      ? 'bg-neutral-900 text-[#FFCC00]'
+                      : 'bg-neutral-800 text-white'
+                  }`}
+                >
+                  {timeMachineCount > 99 ? '99+' : timeMachineCount}
+                </span>
+              )}
             </button>
           </div>
         </div>

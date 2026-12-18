@@ -51,11 +51,14 @@ src/
 │   ├── FreePolygonShape.tsx         # Konva-Renderer für Rechtecke, Kreise, Linien & freie Polygone
 │   ├── DimensionLineShape.tsx       # Konva-Renderer für Handwerker-Maßlinien
 │   ├── AnnotationShape.tsx          # Konva-Renderer für Freitext, Textbox & Sprechblasen (inkl. vertikaler Ausrichtung)
+│   ├── PhotoShape.tsx               # Konva-Renderer für Referenzfotos auf Ebenen (Crop, Resize, Rotate, Zeiger, Unterschrift)
+│   ├── TimeMachineBar.tsx           # Einblendbare Zeitreise-Leiste (Scrubber, Meilensteine ★, Wiederherstellen)
 │   ├── ColorPickerPopover.tsx       # Excel-artiger Farbwähler mit Standard- & Freifarben
 │   ├── DecimalInput.tsx             # Draft-gepuffertes Zahlenfeld (erlaubt „0“, „0,8“, „1.25“ beim Tippen)
 │   ├── ToastHost.tsx                # Anzeige-Overlay für globale Toast-Meldungen
 │   ├── CalibrationModal.tsx         # 2-Punkt-Maßstabskalibrierung für importierte Grundrisse (per Portal)
 │   ├── PdfPagePickerModal.tsx       # Seitenauswahl für mehrseitige PDF-Grundrisse (per Portal)
+│   ├── PhotoCropModal.tsx           # Vollbild-Zuschneide- & 90°-Dreh-Dialog für Referenzfotos (per Portal)
 │   ├── ZspImportModal.tsx           # Import-Dialog für `.zsplayout` / `.zip` Projekte (per Portal)
 │   ├── SaveToLibraryModal.tsx       # Auswahl als eigene Vorlage inkl. Kategoriewahl/-anlage speichern (per Portal)
 │   ├── StandardLayerPromptModal.tsx # Rückfrage-Dialog beim Zeichnen auf fachfremden Ebenen (per Portal)
@@ -72,7 +75,10 @@ src/
     ├── floorPlanImport.ts           # Offline-Import von PNG, JPG, SVG & PDF (via pdfjs-dist)
     ├── floorPlanFilter.ts           # Zerstörungsfreie Grundriss-Filter (Graustufen, S/W-Schwellwert) & Radiergummi-Renderer
     ├── zspImport.ts                 # Parser & Konverter für ZSP-Layout-Dateien (`.zsplayout` & Export-`.zip`)
-    ├── projectFileLoader.ts         # Vereinheitlichtes Öffnen per Dialog oder Drag & Drop (`.layouter`, `.zsplayout`, `.zip`, `.layouter-bib`)
+    ├── projectArchive.ts            # `.layouter`-ZIP-Container v3.0 (Assets dedupliziert + Zeitreise-History, abwärtskompatibel)
+    ├── timeMachine.ts               # Zeitreise-Engine (Aktivitäts-Score, Strg+S-Coalescing, Alters-Ausdünnung, Vorschau-Hydration)
+    ├── photoUtils.ts                # Clientseitige Foto-Kompression (max. 1280 px JPEG) & 90°-Drehung
+    ├── projectFileLoader.ts         # Vereinheitlichtes Öffnen per Dialog oder Drag & Drop (ZIP/JSON `.layouter`, `.zsplayout`, `.zip`, `.layouter-bib`)
     ├── zoneCanvas.ts                # Offscreen-Canvas-Rendering & Bresenham-Pinsel für Raster-Zonen
     ├── zoneSmoothing.ts             # Marching-Squares & Chaikin/Douglas-Peucker Vektor-Glättung für Zonen
     ├── storage.ts                   # IndexedDB-Persistenz, File-System-Handle (Strg+S) & Datei-Download/Upload-Helfer

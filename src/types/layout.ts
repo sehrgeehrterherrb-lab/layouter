@@ -259,6 +259,65 @@ export interface Annotation {
   rotation: number;
 }
 
+export interface PhotoCropNormalized {
+  /** Normierte Ausschnitts-Koordinaten im Bereich 0..1 */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Referenzfoto / Detailbild auf einer Ebene (z. B. für Rollout-Vorgaben oder Handwerker-Hinweise).
+ * Die eigentlichen Bilddaten liegen dedupliziert unter `project.photoAssets[assetId]`.
+ */
+export interface PlanPhoto {
+  id: string;
+  layerId: string;
+  /** Referenzschlüssel in `project.photoAssets` */
+  assetId: string;
+  /** Mittelpunkt des Bildes in Welt-mm */
+  x: number;
+  y: number;
+  /** Breite & Höhe in Welt-mm */
+  width: number;
+  height: number;
+  /** Drehung in Grad (0..360) */
+  rotation: number;
+  /** Deckkraft (0..1, Standard: 1) */
+  opacity?: number;
+  /** Optionale Bildunterschrift unter dem Foto */
+  caption?: string;
+  /** Rahmenfarbe (null = kein Rahmen) */
+  borderColor?: string | null;
+  /** Rahmenstärke in visuellen px-Einheiten (Standard: 2) */
+  borderWidth?: number;
+  /** Optionaler Zeiger-Pfeil auf eine konkrete Stelle im Plan */
+  hasPointer?: boolean;
+  pointerX?: number;
+  pointerY?: number;
+  /** Zerstörungsfreier Bildausschnitt (normiert 0..1) */
+  crop?: PhotoCropNormalized;
+}
+
+/**
+ * Einzelner Stand im Versionsverlauf („Zeitreise“).
+ * Der enthaltene Projekt-Snapshot speichert keine großen Bild-Data-URLs,
+ * sondern teilt sich Grundriss und Foto-Assets mit dem Projekt / ZIP-Archiv.
+ */
+export interface TimeMachineSnapshot {
+  id: string;
+  createdAt: string;
+  /** Angepinnte Meilensteine werden niemals automatisch ausgedünnt */
+  pinned: boolean;
+  /** Optionaler manueller Name (z. B. "Vor Termin Betriebsrat") */
+  label?: string;
+  /** Automatische Kurz-Zusammenfassung (z. B. "+8 Objekte · 9 Varianten") */
+  summary: string;
+  /** Schlankes Projekt-Abbild ohne `floorPlan.imageDataUrl` und ohne `photoAssets` */
+  project: Project;
+}
+
 export interface ProjectMeta {
   name: string;
   location?: string;
@@ -287,6 +346,10 @@ export interface Project {
   dimensions: DimensionLine[];
   annotations: Annotation[];
   polygons: FreePolygon[];
+  /** Referenzfotos auf Ebenen (v3.0+) */
+  photos?: PlanPhoto[];
+  /** Deduplizierte Bild-Assets für Fotos (`assetId -> data:image/...;base64,...`) */
+  photoAssets?: Record<string, string>;
 }
 
 export type ActiveTool =

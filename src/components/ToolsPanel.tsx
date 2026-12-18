@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import {
   MoveHorizontal,
   Type,
@@ -6,6 +6,7 @@ import {
   MessageSquare,
   MousePointer2,
   PenTool,
+  ImagePlus,
 } from 'lucide-react';
 import { useLayoutStore } from '../store/useLayoutStore';
 import { isLayerEffectivelyVisible } from '../utils/layerTree';
@@ -23,20 +24,27 @@ export const DIMENSION_COLOR_SWATCHES = [
 
 interface ToolsPanelProps {
   onQuickAddAnnotation: (preset: 'plain' | 'box' | 'filled' | 'callout') => void;
+  onQuickAddPhoto: (file: File) => Promise<void>;
 }
 
-export const ToolsPanel: React.FC<ToolsPanelProps> = ({ onQuickAddAnnotation }) => {
+export const ToolsPanel: React.FC<ToolsPanelProps> = ({
+  onQuickAddAnnotation,
+  onQuickAddPhoto,
+}) => {
   const project = useLayoutStore((s) => s.project);
   const activeTool = useLayoutStore((s) => s.activeTool);
   const dimensionColor = useLayoutStore((s) => s.dimensionColor);
   const selectedDimensionId = useLayoutStore((s) => s.selectedDimensionId);
   const selectedAnnotationId = useLayoutStore((s) => s.selectedAnnotationId);
+  const selectedPhotoId = useLayoutStore((s) => s.selectedPhotoId);
 
   const setActiveTool = useLayoutStore((s) => s.setActiveTool);
   const requestStandardLayerAction = useLayoutStore((s) => s.requestStandardLayerAction);
   const setDimensionColor = useLayoutStore((s) => s.setDimensionColor);
   const selectDimension = useLayoutStore((s) => s.selectDimension);
   const selectAnnotation = useLayoutStore((s) => s.selectAnnotation);
+  const selectPhoto = useLayoutStore((s) => s.selectPhoto);
+  const photoInputRef = useRef<HTMLInputElement>(null);
 
   const isToolActive =
     activeTool === 'dimension' ||
@@ -44,6 +52,7 @@ export const ToolsPanel: React.FC<ToolsPanelProps> = ({ onQuickAddAnnotation }) 
     activeTool === 'annotation-callout';
 
   const annotations = project.annotations ?? [];
+  const photos = project.photos ?? [];
 
   return (
     <PanelBox
@@ -158,6 +167,73 @@ export const ToolsPanel: React.FC<ToolsPanelProps> = ({ onQuickAddAnnotation }) 
             </button>
           </div>
         </div>
+
+        {/* Referenzfotos / Detailbilder */}
+        <div className="space-y-1.5 pt-1.5 border-t border-sky-200/80">
+          <div className="text-[11px] font-bold tracking-wide text-sky-900/80">
+            Referenzfotos (Rollout &amp; Handwerker)
+          </div>
+          <button
+            type="button"
+            onClick={() => photoInputRef.current?.click()}
+            className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-xs font-semibold bg-white hover:bg-sky-100 text-slate-800 border border-sky-300 shadow-2xs"
+            title="Foto auswählen oder einfach Screenshot per Strg+V direkt auf dem Plan einfügen"
+          >
+            <ImagePlus className="w-3.5 h-3.5 text-sky-700" />
+            Foto / Bild einfügen
+          </button>
+          <p className="text-[10px] text-slate-500 leading-snug">
+            Tipp: Screenshots lassen sich auch direkt mit{' '}
+            <kbd className="px-1 rounded bg-slate-200 font-mono text-slate-700">Strg+V</kbd>{' '}
+            einfügen.
+          </p>
+          <input
+            ref={photoInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              try {
+                await onQuickAddPhoto(file);
+              } finally {
+                e.target.value = '';
+              }
+            }}
+          />
+        </div>
+
+        {/* Liste vorhandener Referenzfotos */}
+        {photos.length > 0 && (
+          <div className="space-y-1 pt-1.5 border-t border-sky-200/80">
+            <div className="text-[11px] font-bold tracking-wide text-sky-900/80">
+              Fotos ({photos.length})
+            </div>
+            {photos.map((ph, idx) => {
+              const vis = isLayerEffectivelyVisible(ph.layerId, project.layers);
+              return (
+                <button
+                  key={ph.id}
+                  type="button"
+                  onClick={() => selectPhoto(ph.id)}
+                  className={`w-full flex items-center justify-between gap-1.5 px-2 py-1 rounded text-xs border text-left transition ${
+                    ph.id === selectedPhotoId
+                      ? 'bg-sky-700 text-white border-sky-800 font-medium'
+                      : 'bg-white/90 hover:bg-white border-sky-200 text-slate-800'
+                  } ${!vis ? 'opacity-50' : ''}`}
+                >
+                  <span className="truncate flex-1">
+                    📷 {ph.caption?.trim() || `Foto ${idx + 1}`}
+                  </span>
+                  <span className="text-[10px] font-mono shrink-0">
+                    {formatSmartMm(ph.width)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Liste vorhandener Kommentare */}
         {annotations.length > 0 && (

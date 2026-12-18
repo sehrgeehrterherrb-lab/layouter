@@ -55,6 +55,7 @@ import { computeAutoContentBoundsMm } from '../utils/planExport';
 import { DimensionLineShape } from './DimensionLineShape';
 import { AnnotationShape } from './AnnotationShape';
 import { FreePolygonShape } from './FreePolygonShape';
+import { PhotoShape } from './PhotoShape';
 
 export interface CanvasStageHandle {
   resetView: () => void;
@@ -212,10 +213,14 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   const [floorPlanImg, setFloorPlanImg] = useState<HTMLImageElement | null>(null);
   const [rulerFloorPlanMode, setRulerFloorPlanMode] = useState<RulerFloorPlanMode>('normal');
 
-  const project = useLayoutStore((s) => s.project);
+  const liveProject = useLayoutStore((s) => s.project);
+  const timeMachinePreviewProject = useLayoutStore((s) => s.timeMachinePreviewProject);
+  const isTimeMachinePreview = timeMachinePreviewProject !== null;
+  const project = timeMachinePreviewProject ?? liveProject;
   const selectedItemIds = useLayoutStore((s) => s.selectedItemIds);
   const selectedDimensionId = useLayoutStore((s) => s.selectedDimensionId);
   const selectedAnnotationId = useLayoutStore((s) => s.selectedAnnotationId);
+  const selectedPhotoId = useLayoutStore((s) => s.selectedPhotoId);
   const selectedPolygonIds = useLayoutStore((s) => s.selectedPolygonIds);
   const editingGroupId = useLayoutStore((s) => s.editingGroupId);
   const activeTool = useLayoutStore((s) => s.activeTool);
@@ -235,6 +240,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   const selectItems = useLayoutStore((s) => s.selectItems);
   const selectDimension = useLayoutStore((s) => s.selectDimension);
   const selectAnnotation = useLayoutStore((s) => s.selectAnnotation);
+  const selectPhoto = useLayoutStore((s) => s.selectPhoto);
   const selectPolygon = useLayoutStore((s) => s.selectPolygon);
   const selectPolygons = useLayoutStore((s) => s.selectPolygons);
   const togglePolygonSelection = useLayoutStore((s) => s.togglePolygonSelection);
@@ -242,6 +248,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   const addDimension = useLayoutStore((s) => s.addDimension);
   const updateDimension = useLayoutStore((s) => s.updateDimension);
   const updateAnnotation = useLayoutStore((s) => s.updateAnnotation);
+  const updatePhoto = useLayoutStore((s) => s.updatePhoto);
   const addPolygon = useLayoutStore((s) => s.addPolygon);
   const addFreeRectOrCircle = useLayoutStore((s) => s.addFreeRectOrCircle);
   const updatePolygon = useLayoutStore((s) => s.updatePolygon);
@@ -372,6 +379,13 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       .filter((a) => isLayerEffectivelyVisible(a.layerId, project.layers))
       .sort((a, b) => (layerZOrder.get(a.layerId) ?? 0) - (layerZOrder.get(b.layerId) ?? 0));
   }, [layerZOrder, project.annotations, project.layers]);
+
+  // Sichtbare Referenzfotos (rein über Ebenen-Logik!)
+  const visiblePhotos = useMemo(() => {
+    return (project.photos ?? [])
+      .filter((ph) => isLayerEffectivelyVisible(ph.layerId, project.layers))
+      .sort((a, b) => (layerZOrder.get(a.layerId) ?? 0) - (layerZOrder.get(b.layerId) ?? 0));
+  }, [layerZOrder, project.photos, project.layers]);
 
   // Sichtbare freie Formen & Polygone (in allen Ebenen verfügbar; Arbeitsbereiche über showClearance schaltbar!)
   const visiblePolygons = useMemo(() => {
@@ -979,6 +993,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         selectItems([]);
         selectDimension(null);
         selectAnnotation(null);
+        selectPhoto(null);
         selectPolygons([]);
       }
       setMarquee({ x1: xMm, y1: yMm, x2: xMm, y2: yMm });
@@ -2185,8 +2200,10 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
               width={fpWidthMm}
               height={fpHeightMm}
               opacity={fp.opacity}
-              listening={!fpLocked}
-              draggable={!fpLocked && activeTool === 'select' && !isSpaceDown && !isPanning}
+              listening={!fpLocked && !isTimeMachinePreview}
+              draggable={
+                !fpLocked && !isTimeMachinePreview && activeTool === 'select' && !isSpaceDown && !isPanning
+              }
               onDragStart={(e) => {
                 if (e.evt.button !== 0 || fpLocked || isPanning) {
                   e.target.stopDrag();
@@ -2430,7 +2447,9 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
             if (!tpl) return null;
 
             const isSelected = selectedSet.has(item.id);
-            const itemLocked = isLayerEffectivelyLocked(item.layerId, project.layers);
+            const itemLocked =
+              isTimeMachinePreview || isLayerEffectivelyLocked(item.layerId, project.layers);
+            const canClickItem = isTimeMachinePreview || !itemLocked;
             const layerOpacity = getLayerEffectiveOpacity(item.layerId, project.layers);
             const dimmedByGroupEdit =
               Boolean(editingGroupId) && item.groupId !== editingGroupId;
@@ -2458,15 +2477,15 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                 y={item.y}
                 rotation={item.rotation}
                 opacity={dimmedByGroupEdit ? layerOpacity * 0.35 : layerOpacity}
-                listening={!itemLocked}
+                listening={canClickItem}
                 draggable={!itemLocked && activeTool === 'select' && !isSpaceDown}
                 onClick={(e) => {
-                  if (itemLocked || activeTool !== 'select') return;
+                  if (!canClickItem || activeTool !== 'select') return;
                   e.cancelBubble = true;
                   selectItemWithGroupExpansion(item.id, e.evt.shiftKey);
                 }}
                 onTap={(e) => {
-                  if (itemLocked || activeTool !== 'select') return;
+                  if (!canClickItem || activeTool !== 'select') return;
                   e.cancelBubble = true;
                   selectItemWithGroupExpansion(item.id, false);
                 }}
@@ -2967,7 +2986,8 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
 
           {/* Freie Beschriftungen, Kommentare & Sprechblasen (rein ebenengesteuert!) */}
           {visibleAnnotations.map((ann) => {
-            const locked = isLayerEffectivelyLocked(ann.layerId, project.layers);
+            const locked =
+              isTimeMachinePreview || isLayerEffectivelyLocked(ann.layerId, project.layers);
             const layerOpacity = getLayerEffectiveOpacity(ann.layerId, project.layers);
             return (
               <AnnotationShape
@@ -2977,7 +2997,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
                 layerOpacity={layerOpacity}
                 selected={ann.id === selectedAnnotationId}
                 locked={locked}
-                draggable={activeTool === 'select' && !isSpaceDown}
+                draggable={activeTool === 'select' && !isSpaceDown && !isTimeMachinePreview}
                 onSelect={() => {
                   if (locked || activeTool !== 'select') return;
                   selectAnnotation(ann.id);
@@ -2994,8 +3014,46 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
             );
           })}
 
+          {/* Referenzfotos auf Ebenen (rein ebenengesteuert, inkl. Zuschneiden/Drehen/Zeiger) */}
+          {visiblePhotos.map((ph) => {
+            const locked =
+              isTimeMachinePreview || isLayerEffectivelyLocked(ph.layerId, project.layers);
+            const layerOpacity = getLayerEffectiveOpacity(ph.layerId, project.layers);
+            return (
+              <PhotoShape
+                key={ph.id}
+                photo={ph}
+                dataUrl={project.photoAssets?.[ph.assetId]}
+                scale={scale}
+                layerOpacity={layerOpacity}
+                selected={ph.id === selectedPhotoId}
+                locked={locked}
+                draggable={activeTool === 'select' && !isSpaceDown && !isTimeMachinePreview}
+                allowSelectWhenLocked={isTimeMachinePreview}
+                onSelect={() => {
+                  if ((!isTimeMachinePreview && locked) || activeTool !== 'select') return;
+                  selectPhoto(ph.id);
+                }}
+                onDragEnd={(x, y, pointerX, pointerY) =>
+                  updatePhoto(
+                    ph.id,
+                    pointerX !== undefined && pointerY !== undefined
+                      ? { x, y, pointerX, pointerY }
+                      : { x, y },
+                    true,
+                  )
+                }
+                onResizeEnd={(width, height) => updatePhoto(ph.id, { width, height }, true)}
+                onRotateEnd={(rotation) => updatePhoto(ph.id, { rotation }, true)}
+                onPointerDragEnd={(px, py) =>
+                  updatePhoto(ph.id, { pointerX: px, pointerY: py }, true)
+                }
+              />
+            );
+          })}
+
           {/* Gemeinsamer Dreh-Griff für Mehrfachauswahl / Arbeitsplatz (Zero-Render Live-Drehung) */}
-          {multiSelectionPivot && activeTool === 'select' && (
+          {multiSelectionPivot && activeTool === 'select' && !isTimeMachinePreview && (
             <Group
               ref={pivotGroupRef}
               x={multiSelectionPivot.cx}
@@ -3953,6 +4011,15 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
           )}
         </KonvaLayer>
       </Stage>
+
+      {/* Oben Mitte: Dezenter Rahmen & Hinweis bei aktiver Zeitreise-Vorschau */}
+      {isTimeMachinePreview && (
+        <div className="pointer-events-none absolute inset-0 z-20 ring-4 ring-inset ring-[#FFCC00]/80 flex items-start justify-center pt-3">
+          <div className="rounded-full bg-neutral-900/92 text-[#FFCC00] border border-[#FFCC00]/80 px-3.5 py-1 text-xs font-semibold shadow-lg">
+            Zeitreise-Vorschau (Nur Ansicht) · Objekte oder Fotos anklicken &amp; mit Strg+C kopieren
+          </div>
+        </div>
+      )}
 
       {/* Unten links: Maßstabsbalken & Koordinaten (Zero-Render via DOM-Ref) */}
       <div className="absolute bottom-3 left-3 z-10 flex items-center gap-3 bg-white/95 border border-slate-300 rounded-lg px-3 py-1.5 shadow-sm text-[11px] text-slate-600 pointer-events-none">

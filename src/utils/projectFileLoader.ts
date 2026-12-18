@@ -1,11 +1,16 @@
-import type { EquipmentTemplate, Project } from '../types/layout';
+import type { EquipmentTemplate, Project, TimeMachineSnapshot } from '../types/layout';
 import { readJsonFile } from './storage';
 import { isZspFileName } from './zspImport';
+import {
+  isLayouterArchiveZip,
+  isZipBuffer,
+  unpackProjectArchive,
+} from './projectArchive';
 
 export const TEMPLATE_DRAG_MIME = 'application/x-layouter-template-id';
 
 export type LoadedFilePayload =
-  | { kind: 'project'; project: Project }
+  | { kind: 'project'; project: Project; snapshots?: TimeMachineSnapshot[] }
   | { kind: 'zsp'; file: File }
   | { kind: 'library'; templates: EquipmentTemplate[] }
   | { kind: 'floorplan-hint' };
@@ -67,12 +72,33 @@ export function classifyParsedJsonPayload(
  * Liest eine ausgewählte oder ins Fenster gezogene Datei und bestimmt deren Import-Typ.
  */
 export async function loadOpenedFile(file: File): Promise<LoadedFilePayload> {
-  if (isZspFileName(file.name)) {
-    return { kind: 'zsp', file };
-  }
   if (FLOORPLAN_EXT_RE.test(file.name)) {
     return { kind: 'floorplan-hint' };
   }
+
+  // Prüfen ob ZIP-Container (.layouter v3+ ODER umbenanntes .zip ODER ZSP-Export-ZIP)
+  if (typeof file.arrayBuffer === 'function') {
+    const buf = new Uint8Array(await file.arrayBuffer());
+    if (isZipBuffer(buf)) {
+      if (await isLayouterArchiveZip(buf)) {
+        const unpacked = await unpackProjectArchive(buf);
+        return {
+          kind: 'project',
+          project: unpacked.project,
+          snapshots: unpacked.snapshots,
+        };
+      }
+      if (isZspFileName(file.name)) {
+        return { kind: 'zsp', file };
+      }
+      throw new Error('Unbekanntes ZIP-Archiv');
+    }
+  }
+
+  if (isZspFileName(file.name)) {
+    return { kind: 'zsp', file };
+  }
+
   const parsed = await readJsonFile<unknown>(file);
   return classifyParsedJsonPayload(parsed);
 }

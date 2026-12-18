@@ -11,6 +11,16 @@ export interface ChangelogEntry {
  */
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: '3.0.0',
+    date: '18.12.2026',
+    title: 'Zeitreise (Versionsverlauf), Fotos auf Ebenen & ZIP-Projektarchiv',
+    items: [
+      'Neue „Zeitreise“ (Uhr-Icon neben Rückgängig/Wiederholen): Automatische Aktivitäts-Stände, Sicherheits-Snapshots, angepinnte Meilensteine (★) und ein Schieberegler für die Zeitreise durch frühere Stände – inkl. Objekt-Kopieren aus der Vergangenheit per Strg+C → Aktuell → Strg+V.',
+      'Referenzfotos direkt auf Ebenen (Toolbox „Maße & Beschriftungen“ oder direkt per Strg+V aus der Zwischenablage): frei skalier- & drehbar, mit Bildunterschrift, optionalem Zeiger-Pfeil, eigenem Zuschneide-/90°-Dreh-Dialog und vollständigem PDF-/PNG-Export.',
+      'Neues, kompaktes `.layouter`-ZIP-Containerformat mit dedupliziertem Grundriss, automatisch komprimierten Fotos und integriertem Zeitreise-Verlauf (100 % abwärtskompatibel zu bisherigen `.layouter`-Dateien).',
+    ],
+  },
+  {
     version: '2.5.1',
     date: '18.12.2026',
     title: 'Feinere Export-Schriften, Maßlinien & Beschriftungs-Skalierung',

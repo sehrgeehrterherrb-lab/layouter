@@ -25,6 +25,9 @@ import {
   Box,
   Scissors,
   Combine,
+  Crop,
+  Image as ImageIcon,
+  MapPin,
 } from 'lucide-react';
 import type {
   AnnotationAlign,
@@ -45,6 +48,7 @@ import { ColorPickerPopover } from './ColorPickerPopover';
 import { DIMENSION_COLOR_SWATCHES } from './ToolsPanel';
 import { LayerSelectOptions } from './LayerSelectOptions';
 import { getOrderedLayerSelectOptions } from '../utils/layerTree';
+import { PhotoCropModal } from './PhotoCropModal';
 
 /**
  * Einheitliche Leiste für gradgenaue Drehung (inkl. Eingabefeld, -90°/+90°/0°) & Spiegeln (H/V),
@@ -167,9 +171,13 @@ export const ObjectInspectorPanel: React.FC = () => {
   const selectedItemIds = useLayoutStore((s) => s.selectedItemIds);
   const selectedDimensionId = useLayoutStore((s) => s.selectedDimensionId);
   const selectedAnnotationId = useLayoutStore((s) => s.selectedAnnotationId);
+  const selectedPhotoId = useLayoutStore((s) => s.selectedPhotoId);
   const selectedPolygonIds = useLayoutStore((s) => s.selectedPolygonIds);
   const editingGroupId = useLayoutStore((s) => s.editingGroupId);
-  const hasClipboard = useLayoutStore((s) => Boolean(s.clipboard && s.clipboard.items.length > 0));
+  const hasClipboard = useLayoutStore((s) =>
+    Boolean(s.clipboard && (s.clipboard.items.length > 0 || s.clipboard.photo)),
+  );
+  const [cropModalOpen, setCropModalOpen] = useState(false);
 
   const resolveTemplate = useLayoutStore((s) => s.resolveTemplate);
   const updateItem = useLayoutStore((s) => s.updateItem);
@@ -191,6 +199,10 @@ export const ObjectInspectorPanel: React.FC = () => {
   const deleteDimension = useLayoutStore((s) => s.deleteDimension);
   const updateAnnotation = useLayoutStore((s) => s.updateAnnotation);
   const deleteAnnotation = useLayoutStore((s) => s.deleteAnnotation);
+  const updatePhoto = useLayoutStore((s) => s.updatePhoto);
+  const replacePhotoAsset = useLayoutStore((s) => s.replacePhotoAsset);
+  const duplicatePhoto = useLayoutStore((s) => s.duplicatePhoto);
+  const deletePhoto = useLayoutStore((s) => s.deletePhoto);
   const updatePolygon = useLayoutStore((s) => s.updatePolygon);
   const flipPolygon = useLayoutStore((s) => s.flipPolygon);
   const duplicatePolygon = useLayoutStore((s) => s.duplicatePolygon);
@@ -212,6 +224,12 @@ export const ObjectInspectorPanel: React.FC = () => {
     () => (project.annotations ?? []).find((a) => a.id === selectedAnnotationId) ?? null,
     [project.annotations, selectedAnnotationId],
   );
+
+  const selectedPhoto = useMemo(
+    () => (project.photos ?? []).find((ph) => ph.id === selectedPhotoId) ?? null,
+    [project.photos, selectedPhotoId],
+  );
+  const selectedPhotoDataUrl = selectedPhoto ? project.photoAssets?.[selectedPhoto.assetId] : undefined;
 
   const selectedPolygons = useMemo(
     () => (project.polygons ?? []).filter((p) => selectedPolygonIds.includes(p.id)),
@@ -1761,11 +1779,252 @@ export const ObjectInspectorPanel: React.FC = () => {
           </div>
         )}
 
+        {/* Fall D2: Referenzfoto */}
+        {selectedPhoto && (
+          <div className="space-y-3">
+            <div className="rounded-md bg-white/95 border border-sky-200 p-2.5 flex items-center gap-2.5">
+              {selectedPhotoDataUrl ? (
+                <img
+                  src={selectedPhotoDataUrl}
+                  alt={selectedPhoto.caption || 'Foto'}
+                  className="w-12 h-12 rounded object-cover border border-slate-300 shrink-0"
+                />
+              ) : (
+                <div className="w-12 h-12 rounded bg-slate-100 border border-slate-300 flex items-center justify-center shrink-0">
+                  <ImageIcon className="w-5 h-5 text-slate-400" />
+                </div>
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-sky-700">
+                  Referenzfoto
+                </div>
+                <div className="text-xs font-semibold text-slate-900 truncate">
+                  {selectedPhoto.caption?.trim() || 'Ohne Bildunterschrift'}
+                </div>
+                <div className="text-[11px] font-mono text-slate-500">
+                  {formatSmartMm(selectedPhoto.width)} × {formatSmartMm(selectedPhoto.height)}
+                </div>
+              </div>
+            </div>
+
+            {selectedPhotoDataUrl && (
+              <button
+                type="button"
+                onClick={() => setCropModalOpen(true)}
+                className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-md bg-neutral-900 hover:bg-neutral-800 text-[#FFCC00] text-xs font-semibold shadow-2xs"
+              >
+                <Crop className="w-3.5 h-3.5" />
+                Foto zuschneiden &amp; 90° drehen
+              </button>
+            )}
+
+            {/* Bildunterschrift */}
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-slate-700">
+                Bildunterschrift (optional)
+              </label>
+              <input
+                type="text"
+                value={selectedPhoto.caption ?? ''}
+                onChange={(e) =>
+                  updatePhoto(selectedPhoto.id, { caption: e.target.value || undefined }, false)
+                }
+                placeholder="z. B. Montagehöhe Ladestation 1,40 m"
+                className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-xs focus:border-sky-600 focus:outline-none"
+              />
+            </div>
+
+            {/* Breite & Höhe in Metern */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <div>
+                <label className="block text-[11px] text-slate-600 mb-0.5">Breite (m)</label>
+                <DecimalInput
+                  value={selectedPhoto.width / 1000}
+                  min={0.2}
+                  step={0.1}
+                  decimals={2}
+                  onChangeValue={(m) => {
+                    const aspect = selectedPhoto.width / Math.max(1, selectedPhoto.height);
+                    const newW = Math.min(50000, Math.round(m * 1000));
+                    updatePhoto(selectedPhoto.id, {
+                      width: newW,
+                      height: Math.max(200, Math.round(newW / aspect)),
+                    });
+                  }}
+                  className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-600 mb-0.5">Höhe (m)</label>
+                <DecimalInput
+                  value={selectedPhoto.height / 1000}
+                  min={0.2}
+                  step={0.1}
+                  decimals={2}
+                  onChangeValue={(m) => {
+                    const aspect = selectedPhoto.width / Math.max(1, selectedPhoto.height);
+                    const newH = Math.min(50000, Math.round(m * 1000));
+                    updatePhoto(selectedPhoto.id, {
+                      height: newH,
+                      width: Math.max(200, Math.round(newH * aspect)),
+                    });
+                  }}
+                  className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono"
+                />
+              </div>
+            </div>
+
+            {/* Drehung */}
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-slate-700">Drehung (°)</label>
+              <div className="flex items-center gap-1">
+                <DecimalInput
+                  value={selectedPhoto.rotation}
+                  step={5}
+                  decimals={1}
+                  onChangeValue={(deg) => updatePhoto(selectedPhoto.id, { rotation: deg })}
+                  className="flex-1 min-w-0 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    updatePhoto(selectedPhoto.id, { rotation: selectedPhoto.rotation - 90 })
+                  }
+                  className="p-1.5 rounded border border-slate-300 bg-white hover:bg-slate-100"
+                  title="90° links drehen"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updatePhoto(selectedPhoto.id, { rotation: selectedPhoto.rotation + 90 })
+                  }
+                  className="p-1.5 rounded border border-slate-300 bg-white hover:bg-slate-100"
+                  title="90° rechts drehen"
+                >
+                  <RotateCw className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Deckkraft */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-xs text-slate-700">
+                <span>Deckkraft</span>
+                <span className="font-mono text-[11px]">
+                  {Math.round((selectedPhoto.opacity ?? 1) * 100)} %
+                </span>
+              </div>
+              <input
+                type="range"
+                min={20}
+                max={100}
+                value={Math.round((selectedPhoto.opacity ?? 1) * 100)}
+                onChange={(e) =>
+                  updatePhoto(selectedPhoto.id, { opacity: Number(e.target.value) / 100 }, false)
+                }
+                className="w-full accent-sky-700"
+              />
+            </div>
+
+            {/* Zeiger-Pfeil & Rahmen */}
+            <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200">
+              <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(selectedPhoto.hasPointer)}
+                  onChange={(e) => {
+                    const enable = e.target.checked;
+                    updatePhoto(selectedPhoto.id, {
+                      hasPointer: enable,
+                      pointerX:
+                        enable && selectedPhoto.pointerX === undefined
+                          ? Math.round(selectedPhoto.x - selectedPhoto.width * 0.6)
+                          : selectedPhoto.pointerX,
+                      pointerY:
+                        enable && selectedPhoto.pointerY === undefined
+                          ? Math.round(selectedPhoto.y + selectedPhoto.height * 0.7)
+                          : selectedPhoto.pointerY,
+                    });
+                  }}
+                  className="accent-sky-700"
+                />
+                <MapPin className="w-3.5 h-3.5 text-red-600" />
+                Zeiger-Pfeil
+              </label>
+
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] text-slate-600">Rahmen</span>
+                <ColorPickerPopover
+                  value={selectedPhoto.borderColor ?? '#334155'}
+                  onChange={(c) =>
+                    updatePhoto(selectedPhoto.id, { borderColor: c, borderWidth: 2 })
+                  }
+                  size="sm"
+                  title="Rahmenfarbe des Fotos"
+                />
+              </div>
+            </div>
+
+            {/* Ebene */}
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-slate-700">Ebene</label>
+              <select
+                value={selectedPhoto.layerId}
+                onChange={(e) => updatePhoto(selectedPhoto.id, { layerId: e.target.value })}
+                className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-xs"
+              >
+                <LayerSelectOptions options={layerSelectOptions} />
+              </select>
+            </div>
+
+            {/* Aktionen */}
+            <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => duplicatePhoto(selectedPhoto.id)}
+                className="inline-flex items-center justify-center gap-1 py-1.5 rounded-md text-xs font-medium bg-white hover:bg-slate-100 border border-slate-300 text-slate-800"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                Duplizieren
+              </button>
+              <button
+                type="button"
+                onClick={() => deletePhoto(selectedPhoto.id)}
+                className="inline-flex items-center justify-center gap-1 py-1.5 rounded-md text-xs font-medium bg-red-50 hover:bg-red-100 border border-red-300 text-red-700"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Löschen
+              </button>
+            </div>
+
+            {cropModalOpen && selectedPhotoDataUrl && (
+              <PhotoCropModal
+                photo={selectedPhoto}
+                dataUrl={selectedPhotoDataUrl}
+                onApplyCrop={(crop, newWidthMm, newHeightMm) => {
+                  updatePhoto(selectedPhoto.id, {
+                    crop,
+                    width: newWidthMm,
+                    height: newHeightMm,
+                  });
+                }}
+                onReplaceRotatedAsset={(newDataUrl, newWidthMm, newHeightMm) => {
+                  replacePhotoAsset(selectedPhoto.id, newDataUrl, newWidthMm, newHeightMm);
+                }}
+                onClose={() => setCropModalOpen(false)}
+              />
+            )}
+          </div>
+        )}
+
         {/* Fall E: Nichts ausgewählt */}
         {selectedItems.length === 0 &&
           selectedPolygons.length === 0 &&
           !selectedDimension &&
-          !selectedAnnotation && (
+          !selectedAnnotation &&
+          !selectedPhoto && (
           <div className="space-y-3">
             <p className="text-xs text-emerald-950/70 leading-relaxed">
               Klicke ein Objekt oder eine Maßlinie an – oder ziehe einen{' '}

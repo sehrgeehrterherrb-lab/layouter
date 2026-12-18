@@ -21,6 +21,7 @@ export interface PanelRenderContext {
   onQuickPlace: (templateId: string) => void;
   onEditTemplateAsShapes: (templateId: string) => void;
   onQuickAddAnnotation: (preset: 'plain' | 'box' | 'filled' | 'callout') => void;
+  onQuickAddPhoto: (file: File) => Promise<void>;
 }
 
 /**
@@ -80,7 +81,11 @@ const BUILTIN_PANELS: PanelRegistration[] = [
     id: 'tools',
     defaultLayout: defaults.tools,
     render: (ctx) => (
-      <ToolsPanel key="tools" onQuickAddAnnotation={ctx.onQuickAddAnnotation} />
+      <ToolsPanel
+        key="tools"
+        onQuickAddAnnotation={ctx.onQuickAddAnnotation}
+        onQuickAddPhoto={ctx.onQuickAddPhoto}
+      />
     ),
   },
   {

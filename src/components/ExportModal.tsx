@@ -17,6 +17,7 @@ import {
   exportPlanToPdf,
   exportPlanToPng,
   loadImageAsync,
+  loadPhotoImagesAsync,
   renderCompleteSheetToCanvas,
   type ExportLabelScale,
   type ExportOptions,
@@ -113,6 +114,7 @@ export const ExportModal: React.FC = () => {
   const [planNote, setPlanNote] = useState('');
 
   const [floorPlanImg, setFloorPlanImg] = useState<HTMLImageElement | null>(null);
+  const [photoImages, setPhotoImages] = useState<Map<string, HTMLImageElement>>(new Map());
   const [previewInfo, setPreviewInfo] = useState<{
     geometry: SheetGeometry;
     itemCount: number;
@@ -135,12 +137,16 @@ export const ExportModal: React.FC = () => {
     void loadImageAsync(project.floorPlan.imageDataUrl).then((img) => {
       if (!cancelled) setFloorPlanImg(img);
     });
+    void loadPhotoImagesAsync(project).then((map) => {
+      if (!cancelled) setPhotoImages(map);
+    });
     return () => {
       cancelled = true;
     };
   }, [
     exportCropRect,
     isOpen,
+    project,
     project.floorPlan.imageDataUrl,
     project.meta.author,
     project.meta.location,
@@ -182,6 +188,7 @@ export const ExportModal: React.FC = () => {
       floorPlanImg,
       currentOptions,
       previewW,
+      photoImages,
     );
 
     targetCanvas.width = canvas.width;
@@ -202,6 +209,7 @@ export const ExportModal: React.FC = () => {
     isOpen,
     project,
     floorPlanImg,
+    photoImages,
     paperFormat,
     orientation,
     scaleMode,

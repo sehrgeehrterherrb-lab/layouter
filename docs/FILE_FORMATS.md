@@ -7,9 +7,24 @@ Alle unterstützten Formate lassen sich sowohl über die Werkzeugleiste als auch
 
 ## 1. Projektdatei (`.layouter`)
 
-Speichert einen kompletten, eigenständigen Stellplan inkl. Grundrissbild, Ebenen-Baum, Varianten, platzierten Objekten, eingebetteten Vorlagen, Arbeitsplätzen, Zonen, Maßlinien, Beschriftungen und freien Formen.
+Speichert einen kompletten, eigenständigen Stellplan inkl. Grundrissbild, Ebenen-Baum, Varianten, platzierten Objekten, eingebetteten Vorlagen, Arbeitsplätzen, Zonen, Maßlinien, Beschriftungen, freien Formen, **Referenzfotos** und **Zeitreise-Ständen**.
 
-### Top-Level-Struktur (`Project` in `src/types/layout.ts`)
+### Format v3.0+: Kompakter ZIP-Container (Standard beim Speichern)
+Ab **v3.0.0** speichert die App `.layouter`-Dateien als standardkonformes **ZIP-Archiv** (erkannt an den Magic-Bytes `PK\x03\x04`, umgesetzt in `src/utils/projectArchive.ts`):
+
+```text
+mein-plan.layouter (ZIP)
+├── manifest.json            # { fileType: "layouter-archive", archiveVersion: 1, floorPlanAsset, photoAssetPaths, historyCount }
+├── project.json             # Schlankes Project-JSON ohne Base64-Binärdaten (DEFLATE)
+├── assets/
+│   ├── floorplan.png        # Dedupliziertes Grundrissbild (STORE)
+│   └── photo-img-xxxx.jpg   # Automatisch komprimierte Referenzfotos (STORE, nur aktiv/in History genutzte Assets)
+└── history/
+    ├── index.json           # Metadaten aller Zeitreise-Stände (Zeitstempel, pinned, label, summary)
+    └── 000-tm-xxxx.json     # Schlanke Projekt-Snapshots ohne Bild-Duplikate (DEFLATE)
+```
+
+### Top-Level-Struktur (`Project` in `src/types/layout.ts` / Legacy-JSON)
 
 ```json
 {
@@ -46,13 +61,15 @@ Speichert einen kompletten, eigenständigen Stellplan inkl. Grundrissbild, Ebene
   },
   "dimensions": [],
   "annotations": [],
-  "polygons": []
+  "polygons": [],
+  "photos": [],
+  "photoAssets": {}
 }
 ```
 
 ### Validierung & Rückwärtskompatibilität
-- Beim Import prüft `projectFileLoader.ts` auf `fileType === "layouter-project"`.
-- Ältere `.json`-Projektdateien ohne `fileType` werden aus Kompatibilitätsgründen weiterhin akzeptiert, sofern `meta`, `items`, `layers` und `floorPlan` vorhanden sind.
+- Beim Import prüft `projectFileLoader.ts` zuerst anhand der Magic-Bytes (`PK`), ob es sich um ein `.layouter`-ZIP-Archiv (`fileType === "layouter-archive"` in `manifest.json`) handelt, und entpackt Grundriss, Foto-Assets sowie den kompletten Zeitreise-Verlauf.
+- Klassische JSON-`.layouter`-Dateien (v1.x / v2.x mit `fileType === "layouter-project"` oder Legacy-`.json` mit `meta`, `items`, `layers`, `floorPlan`) werden weiterhin zu 100 % abwärtskompatibel geladen.
 - Neuere optionale Felder wie `floorPlan.displayMode` (`"color" | "grayscale" | "bw"`), `floorPlan.bwThreshold`, `floorPlan.eraserOps` (zerstörungsfreie Radier-Operationen in Original-Bildpixeln), `annotations[].verticalAlign` (`"top" | "middle" | "bottom"`) sowie `polygons[].kind` / `role` / `hatched` besitzen sichere Standardwerte, sodass ältere Projekte problemlos geladen werden.
 - Bibliotheksdateien (`fileType === "layouter-library"`) werden beim Projekt-Import mit einer klaren Hinweismeldung abgewiesen (beim Drag & Drop ins Fenster werden sie hingegen direkt als Bibliothek importiert).
 

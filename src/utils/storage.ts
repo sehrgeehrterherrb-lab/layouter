@@ -1,5 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import type { EquipmentTemplate, Project } from '../types/layout';
+import type { EquipmentTemplate, Project, TimeMachineSnapshot } from '../types/layout';
 
 interface LayouterDB extends DBSchema {
   state: {
@@ -44,6 +44,26 @@ export async function loadProjectFromDb(): Promise<Project | null> {
   } catch (err) {
     console.warn('IndexedDB Projekt-Laden fehlgeschlagen:', err);
     return null;
+  }
+}
+
+export async function saveTimeMachineToDb(snapshots: TimeMachineSnapshot[]): Promise<void> {
+  try {
+    const db = await getDb();
+    await db.put(STORE_NAME, snapshots, 'timeMachineSnapshots');
+  } catch (err) {
+    console.warn('IndexedDB Zeitreise-Speicherung fehlgeschlagen:', err);
+  }
+}
+
+export async function loadTimeMachineFromDb(): Promise<TimeMachineSnapshot[]> {
+  try {
+    const db = await getDb();
+    const data = await db.get(STORE_NAME, 'timeMachineSnapshots');
+    return Array.isArray(data) ? (data as TimeMachineSnapshot[]) : [];
+  } catch (err) {
+    console.warn('IndexedDB Zeitreise-Laden fehlgeschlagen:', err);
+    return [];
   }
 }
 
@@ -176,7 +196,14 @@ export async function saveProjectFileNative(
   payload: unknown,
   saveAs = false,
 ): Promise<{ status: 'saved'; filename: string; overwritten: boolean } | { status: 'cancelled' }> {
-  const json = JSON.stringify(payload, null, 2);
+  const blob =
+    payload instanceof Blob
+      ? payload
+      : payload instanceof Uint8Array
+        ? new Blob([payload.buffer.slice(payload.byteOffset, payload.byteOffset + payload.byteLength) as ArrayBuffer], {
+            type: 'application/octet-stream',
+          })
+        : new Blob([JSON.stringify(payload, null, 2)], { type: 'application/octet-stream' });
   const w = window as FilePickerWindow;
 
   if (typeof w.showSaveFilePicker === 'function') {
@@ -198,7 +225,7 @@ export async function saveProjectFileNative(
       }
 
       const writable = await handle.createWritable();
-      await writable.write(new Blob([json], { type: 'application/octet-stream' }));
+      await writable.write(blob);
       await writable.close();
       currentProjectFileHandle = handle;
       return { status: 'saved', filename: handle.name, overwritten };
@@ -210,17 +237,11 @@ export async function saveProjectFileNative(
     }
   }
 
-  downloadJsonFile(suggestedFilename, payload);
+  downloadBlobFile(suggestedFilename, blob);
   return { status: 'saved', filename: suggestedFilename, overwritten: false };
 }
 
-/**
- * Lädt eine JSON-basierte Datei (.layouter / .layouter-bib) als Download im Browser herunter.
- * `application/octet-stream` verhindert, dass Browser automatisch `.json` anhängen.
- */
-export function downloadJsonFile(filename: string, payload: unknown): void {
-  const json = JSON.stringify(payload, null, 2);
-  const blob = new Blob([json], { type: 'application/octet-stream' });
+export function downloadBlobFile(filename: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -229,6 +250,15 @@ export function downloadJsonFile(filename: string, payload: unknown): void {
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+}
+
+/**
+ * Lädt eine JSON-basierte Datei (.layouter / .layouter-bib) als Download im Browser herunter.
+ * `application/octet-stream` verhindert, dass Browser automatisch `.json` anhängen.
+ */
+export function downloadJsonFile(filename: string, payload: unknown): void {
+  const json = JSON.stringify(payload, null, 2);
+  downloadBlobFile(filename, new Blob([json], { type: 'application/octet-stream' }));
 }
 
 /**

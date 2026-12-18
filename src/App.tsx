@@ -24,7 +24,9 @@ import { ZspImportModal } from './components/ZspImportModal';
 import { ChangelogModal } from './components/ChangelogModal';
 import { StandardLayerPromptModal } from './components/StandardLayerPromptModal';
 import { ExternalWindowProvider } from './components/ExternalPanelsWindow';
+import { TimeMachineBar } from './components/TimeMachineBar';
 import { STANDARD_TEMPLATES } from './data/defaultTemplates';
+import { compressPhotoFile, computeInitialPhotoSizeMm } from './utils/photoUtils';
 import {
   APP_VERSION,
   markChangelogVersionSeen,
@@ -139,6 +141,12 @@ export const App: React.FC = () => {
   const deleteAnnotation = useLayoutStore((s) => s.deleteAnnotation);
   const selectAnnotation = useLayoutStore((s) => s.selectAnnotation);
   const addAnnotation = useLayoutStore((s) => s.addAnnotation);
+  const selectPhoto = useLayoutStore((s) => s.selectPhoto);
+  const addPhoto = useLayoutStore((s) => s.addPhoto);
+  const deletePhoto = useLayoutStore((s) => s.deletePhoto);
+  const duplicatePhoto = useLayoutStore((s) => s.duplicatePhoto);
+  const toggleTimeMachine = useLayoutStore((s) => s.toggleTimeMachine);
+  const tickTimeMachineAutoCheck = useLayoutStore((s) => s.tickTimeMachineAutoCheck);
   const requestStandardLayerAction = useLayoutStore((s) => s.requestStandardLayerAction);
   const requestObjectLayerAction = useLayoutStore((s) => s.requestObjectLayerAction);
   const deleteSelectedPolygons = useLayoutStore((s) => s.deleteSelectedPolygons);
@@ -163,9 +171,104 @@ export const App: React.FC = () => {
   const setRightWidth = useWorkspaceLayout((s) => s.setRightWidth);
   const floatPanel = useWorkspaceLayout((s) => s.floatPanel);
 
+  const lastInternalCopyAtRef = useRef<number>(0);
+  const lastWindowBlurAtRef = useRef<number>(0);
+
   useEffect(() => {
     void initFromStorage();
   }, [initFromStorage]);
+
+  // Periodischer Hintergrund-Check (60s) für automatische Zeitreise-Stände (nur bei echter Aktivität!)
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      tickTimeMachineAutoCheck();
+    }, 60_000);
+    return () => window.clearInterval(id);
+  }, [tickTimeMachineAutoCheck]);
+
+  const placePhotoBlob = useCallback(
+    async (blob: Blob, labelHint?: string) => {
+      try {
+        const compressed = await compressPhotoFile(blob);
+        const { widthMm, heightMm } = computeInitialPhotoSizeMm(
+          compressed.widthPx,
+          compressed.heightPx,
+        );
+        requestStandardLayerAction('annotations', 'Referenzfotos', (targetLayerId) => {
+          const center = canvasRef.current?.getViewportCenterMm() ?? { x: 2000, y: 2000 };
+          addPhoto({
+            dataUrl: compressed.dataUrl,
+            widthMm,
+            heightMm,
+            xMm: center.x,
+            yMm: center.y,
+            caption: labelHint,
+            layerId: targetLayerId,
+          });
+          showToast(
+            'Foto eingefügt',
+            'success',
+            'Über die Eckgriffe skalierbar · Zuschnitt & Zeiger im Inspektor rechts.',
+          );
+        });
+      } catch {
+        showToast('Foto konnte nicht verarbeitet werden', 'error');
+      }
+    },
+    [addPhoto, requestStandardLayerAction],
+  );
+
+  const handleQuickAddPhoto = useCallback(
+    async (file: File) => {
+      const baseName = file.name.replace(/\.[^.]+$/, '').trim();
+      await placePhotoBlob(file, baseName || undefined);
+    },
+    [placePhotoBlob],
+  );
+
+  // Globales Strg+V Paste-Event (unterstützt SOWOHL interne Kopien ALS AUCH OS-Screenshots wie Win+Shift+S!)
+  useEffect(() => {
+    const onBlur = () => {
+      lastWindowBlurAtRef.current = Date.now();
+    };
+    const onPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT';
+      if (inInput) return;
+
+      const items = Array.from(e.clipboardData?.items ?? []);
+      const imgItem = items.find((it) => it.kind === 'file' && it.type.startsWith('image/'));
+      const internalClip = useLayoutStore.getState().clipboard;
+      const hasInternal = Boolean(
+        internalClip && (internalClip.items.length > 0 || internalClip.photo),
+      );
+
+      // Wenn ein Screenshot/Bild aus dem Betriebssystem vorliegt und keine neuere interne Kopie existiert -> Foto einfügen
+      if (imgItem && (!hasInternal || lastWindowBlurAtRef.current >= lastInternalCopyAtRef.current)) {
+        const blob = imgItem.getAsFile();
+        if (blob) {
+          e.preventDefault();
+          void placePhotoBlob(blob);
+          return;
+        }
+      }
+
+      if (hasInternal) {
+        e.preventDefault();
+        pasteClipboard();
+      }
+    };
+
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('paste', onPaste);
+    return () => {
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('paste', onPaste);
+    };
+  }, [pasteClipboard, placePhotoBlob]);
 
   // Globale Tastenkürzel
   useEffect(() => {
@@ -180,13 +283,17 @@ export const App: React.FC = () => {
       const mod = e.ctrlKey || e.metaKey;
 
       if (e.key === 'Escape') {
-        if (useLayoutStore.getState().editingGroupId) {
+        const st = useLayoutStore.getState();
+        if (st.timeMachineOpen) {
+          toggleTimeMachine(false);
+        } else if (st.editingGroupId) {
           exitGroupEdit();
         } else {
           setActiveTool('select');
           selectItems([]);
           selectDimension(null);
           selectAnnotation(null);
+          selectPhoto(null);
           selectPolygons([]);
         }
         return;
@@ -207,20 +314,17 @@ export const App: React.FC = () => {
 
       if (mod && (e.key === 'c' || e.key === 'C')) {
         e.preventDefault();
+        lastInternalCopyAtRef.current = Date.now();
         copySelection();
-        return;
-      }
-
-      if (mod && (e.key === 'v' || e.key === 'V')) {
-        e.preventDefault();
-        pasteClipboard();
         return;
       }
 
       if (mod && (e.key === 'd' || e.key === 'D')) {
         e.preventDefault();
         const st = useLayoutStore.getState();
-        if (st.selectedPolygonIds.length > 0 && st.selectedItemIds.length === 0) {
+        if (st.selectedPhotoId) {
+          duplicatePhoto(st.selectedPhotoId);
+        } else if (st.selectedPolygonIds.length > 0 && st.selectedItemIds.length === 0) {
           duplicateSelectedPolygons();
         } else {
           duplicateSelection();
@@ -253,7 +357,9 @@ export const App: React.FC = () => {
         // Während des Polygon-Zeichnens nimmt Backspace im Canvas den letzten Punkt zurück
         if (state.activeTool === 'polygon') return;
         e.preventDefault();
-        if (state.selectedAnnotationId) {
+        if (state.selectedPhotoId) {
+          deletePhoto(state.selectedPhotoId);
+        } else if (state.selectedAnnotationId) {
           deleteAnnotation(state.selectedAnnotationId);
         } else if (state.selectedDimensionId) {
           deleteDimension(state.selectedDimensionId);
@@ -270,20 +376,23 @@ export const App: React.FC = () => {
     copySelection,
     deleteAnnotation,
     deleteDimension,
+    deletePhoto,
     deleteSelectedItems,
     deleteSelectedPolygons,
+    duplicatePhoto,
     duplicateSelectedPolygons,
     duplicateSelection,
     exitGroupEdit,
     groupSelectedItems,
-    pasteClipboard,
     redo,
     rotateSelectionBy,
     selectAnnotation,
     selectDimension,
     selectItems,
+    selectPhoto,
     selectPolygons,
     setActiveTool,
+    toggleTimeMachine,
     undo,
     ungroupSelected,
   ]);
@@ -370,9 +479,14 @@ export const App: React.FC = () => {
           return;
         }
 
-        loadProject(result.project);
+        loadProject(result.project, result.snapshots);
         handleResetView();
-        showToast('Projekt geladen', 'success', options?.displayName ?? file.name);
+        const snapCount = result.snapshots?.length ?? 0;
+        const loadSubtitle =
+          snapCount > 0
+            ? `${options?.displayName ?? file.name} (${snapCount} Zeitreise-${snapCount === 1 ? 'Stand' : 'Stände'})`
+            : options?.displayName ?? file.name;
+        showToast('Projekt geladen', 'success', loadSubtitle);
       } catch {
         showToast(
           'Ungültige Projektdatei',
@@ -473,6 +587,7 @@ export const App: React.FC = () => {
     onQuickPlace: handleQuickPlace,
     onEditTemplateAsShapes: handleEditTemplateAsShapes,
     onQuickAddAnnotation: handleQuickAddAnnotation,
+    onQuickAddPhoto: handleQuickAddPhoto,
   };
 
   const renderPanel = (id: PanelId) => renderRegisteredPanel(id, panelContext);
@@ -532,6 +647,7 @@ export const App: React.FC = () => {
           }}
         >
           <CanvasStage ref={canvasRef} />
+          <TimeMachineBar />
           {draggingPanelId && (
             <div className="pointer-events-none absolute inset-3 rounded-lg border-2 border-dashed border-blue-400/70 bg-blue-50/20 flex items-end justify-center pb-4 z-20">
               <span className="px-3 py-1 rounded-full bg-blue-600/90 text-white text-xs font-medium shadow">

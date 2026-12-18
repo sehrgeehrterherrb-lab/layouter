@@ -12,8 +12,10 @@ import type {
   FreePolygon,
   Layer,
   PlacedItem,
+  PlanPhoto,
   PolygonPreset,
   Project,
+  TimeMachineSnapshot,
   WorkstationGroup,
   ZoneDef,
   ZoneSmoothStyle,
@@ -36,9 +38,18 @@ import {
 import {
   loadLocalLibraryFromDb,
   loadProjectFromDb,
+  loadTimeMachineFromDb,
   saveLocalLibraryToDb,
   saveProjectToDb,
+  saveTimeMachineToDb,
 } from '../utils/storage';
+import {
+  createTimeMachineSnapshot,
+  hydrateSnapshotForPreview,
+  pruneTimeMachineSnapshots,
+  shouldCreateAutoSnapshot,
+  upsertSaveSnapshot,
+} from '../utils/timeMachine';
 import {
   ROOT_FLOORPLAN_LAYER_ID,
   bringIdsToFrontInList,
@@ -98,6 +109,8 @@ export function createEmptyProject(name = 'Neuer Stellplan'): Project {
     dimensions: [],
     annotations: [],
     polygons: [],
+    photos: [],
+    photoAssets: {},
   };
 }
 
@@ -116,10 +129,20 @@ function scheduleProjectSave(project: Project) {
   }, 350);
 }
 
+let saveTimeMachineTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleTimeMachineSave(snapshots: TimeMachineSnapshot[]) {
+  if (saveTimeMachineTimer) clearTimeout(saveTimeMachineTimer);
+  saveTimeMachineTimer = setTimeout(() => {
+    void saveTimeMachineToDb(snapshots);
+  }, 500);
+}
+
 interface ClipboardData {
   items: PlacedItem[];
   workstations: WorkstationGroup[];
   templates: Record<string, EquipmentTemplate>;
+  photo?: PlanPhoto;
+  photoAssetDataUrl?: string;
   pasteCount: number;
 }
 
@@ -143,12 +166,21 @@ interface LayoutState {
   past: Project[];
   future: Project[];
 
+  // Zeitreise (Time Machine)
+  timeMachineSnapshots: TimeMachineSnapshot[];
+  timeMachineOpen: boolean;
+  timeMachinePreviewId: string | null;
+  timeMachinePreviewProject: Project | null;
+  timeMachineChangeScore: number;
+  timeMachineLastAutoAt: number;
+
   // Selection & Layers (Ampel-System: genau eine grüne Ebene oder null = alle Rot)
   activeLayerId: string | null;
   pendingStandardLayerPrompt: StandardLayerPromptState | null;
   selectedItemIds: string[];
   selectedDimensionId: string | null;
   selectedAnnotationId: string | null;
+  selectedPhotoId: string | null;
   selectedPolygonIds: string[];
   polygonPreset: PolygonPreset;
   dimensionColor: string;
@@ -197,7 +229,18 @@ interface LayoutState {
   // Project actions
   setProjectMeta: (patch: Partial<Project['meta']>) => void;
   newProject: () => void;
-  loadProject: (project: Project) => void;
+  loadProject: (project: Project, snapshots?: TimeMachineSnapshot[]) => void;
+
+  // Zeitreise (Time Machine)
+  toggleTimeMachine: (open?: boolean) => void;
+  setTimeMachinePreview: (snapshotId: string | null) => void;
+  createMilestone: (label?: string) => TimeMachineSnapshot;
+  toggleSnapshotPin: (snapshotId: string) => void;
+  renameSnapshot: (snapshotId: string, label: string) => void;
+  deleteSnapshot: (snapshotId: string) => void;
+  restoreSnapshot: (snapshotId: string) => void;
+  recordSaveSnapshot: () => TimeMachineSnapshot[];
+  tickTimeMachineAutoCheck: () => void;
 
   // Floorplan actions
   importFloorPlanImage: (imageDataUrl: string, widthPx: number, heightPx: number) => void;
@@ -294,6 +337,27 @@ interface LayoutState {
   ) => Annotation | null;
   updateAnnotation: (annId: string, patch: Partial<Annotation>, recordHistory?: boolean) => void;
   deleteAnnotation: (annId: string) => void;
+
+  // Referenzfotos auf Ebenen (v3.0+)
+  selectPhoto: (photoId: string | null) => void;
+  addPhoto: (params: {
+    dataUrl: string;
+    widthMm: number;
+    heightMm: number;
+    xMm: number;
+    yMm: number;
+    caption?: string;
+    layerId?: string;
+  }) => PlanPhoto | null;
+  updatePhoto: (photoId: string, patch: Partial<PlanPhoto>, recordHistory?: boolean) => void;
+  replacePhotoAsset: (
+    photoId: string,
+    newDataUrl: string,
+    newWidthMm?: number,
+    newHeightMm?: number,
+  ) => void;
+  deletePhoto: (photoId: string) => void;
+  duplicatePhoto: (photoId: string) => void;
 
   // Free Shapes & Polygons (direkt auf dem Haupt-Canvas in allen Ebenen, mit Mehrfachauswahl)
   setPolygonPreset: (preset: PolygonPreset) => void;
@@ -410,21 +474,55 @@ function normalizeZones(
  */
 function cloneProjectForHistory(project: Project): Project {
   const imgUrl = project.floorPlan.imageDataUrl;
-  if (!imgUrl) return structuredClone(project);
-  const withoutImg: Project = {
+  const photoAssets = project.photoAssets;
+  if (!imgUrl && !photoAssets) return structuredClone(project);
+  const withoutBinaries: Project = {
     ...project,
     floorPlan: { ...project.floorPlan, imageDataUrl: undefined },
+    photoAssets: undefined,
   };
-  const cloned = structuredClone(withoutImg);
-  cloned.floorPlan.imageDataUrl = imgUrl;
+  const cloned = structuredClone(withoutBinaries);
+  if (imgUrl) cloned.floorPlan.imageDataUrl = imgUrl;
+  if (photoAssets) cloned.photoAssets = { ...photoAssets };
   return cloned;
 }
 
 export const useLayoutStore = create<LayoutState>((set, get) => {
+  const pushSafetySnapshot = (label?: string) => {
+    const state = get();
+    if (state.timeMachinePreviewId !== null) return;
+    const nowMs = Date.now();
+    const last = state.timeMachineSnapshots[state.timeMachineSnapshots.length - 1];
+    const snap = createTimeMachineSnapshot(state.project, {
+      pinned: false,
+      label,
+      previousProject: last?.project ?? null,
+      nowMs,
+    });
+    const nextSnaps = pruneTimeMachineSnapshots([...state.timeMachineSnapshots, snap], nowMs);
+    scheduleTimeMachineSave(nextSnaps);
+    set({
+      timeMachineSnapshots: nextSnaps,
+      timeMachineChangeScore: 0,
+      timeMachineLastAutoAt: nowMs,
+    });
+  };
+
   const commitProject = (
     updater: (prev: Project) => Project,
     recordHistory = true,
+    changeWeight = 1,
   ) => {
+    const currentState = get();
+    if (currentState.timeMachinePreviewId !== null) {
+      showToast(
+        'Zeitreise-Vorschau ist schreibgeschützt',
+        'info',
+        'Objekte können mit Strg+C kopiert werden. Zum Bearbeiten zuerst zu „Aktuell“ zurückkehren.',
+      );
+      return;
+    }
+
     set((state) => {
       const next = updater(state.project);
       if (next === state.project && !recordHistory) {
@@ -444,10 +542,41 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       }
 
       const nextPast = [...state.past, cloneProjectForHistory(state.project)].slice(-MAX_HISTORY);
+      const nextScore = state.timeMachineChangeScore + Math.max(1, changeWeight);
+      const nowMs = Date.now();
+
+      if (
+        shouldCreateAutoSnapshot({
+          changeScore: nextScore,
+          elapsedMs: nowMs - state.timeMachineLastAutoAt,
+        })
+      ) {
+        const lastSnap = state.timeMachineSnapshots[state.timeMachineSnapshots.length - 1];
+        const autoSnap = createTimeMachineSnapshot(stamped, {
+          pinned: false,
+          previousProject: lastSnap?.project ?? null,
+          nowMs,
+        });
+        const nextSnaps = pruneTimeMachineSnapshots(
+          [...state.timeMachineSnapshots, autoSnap],
+          nowMs,
+        );
+        scheduleTimeMachineSave(nextSnaps);
+        return {
+          project: stamped,
+          past: nextPast,
+          future: [],
+          timeMachineSnapshots: nextSnaps,
+          timeMachineChangeScore: 0,
+          timeMachineLastAutoAt: nowMs,
+        };
+      }
+
       return {
         project: stamped,
         past: nextPast,
         future: [],
+        timeMachineChangeScore: nextScore,
       };
     });
   };
@@ -462,7 +591,9 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     polyIds?: readonly string[];
     annotationId?: string | null;
     dimensionId?: string | null;
+    photoId?: string | null;
   }) => {
+    if (get().timeMachinePreviewId !== null) return;
     commitProject((prev) => {
       const nextItems = targets.itemIds?.length
         ? bringIdsToFrontInList(prev.items, targets.itemIds)
@@ -476,12 +607,16 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       const nextDimensions = targets.dimensionId
         ? bringIdsToFrontInList(prev.dimensions, [targets.dimensionId])
         : prev.dimensions;
+      const nextPhotos = targets.photoId
+        ? bringIdsToFrontInList(prev.photos ?? [], [targets.photoId])
+        : prev.photos;
 
       if (
         nextItems === prev.items &&
         nextPolygons === prev.polygons &&
         nextAnnotations === prev.annotations &&
-        nextDimensions === prev.dimensions
+        nextDimensions === prev.dimensions &&
+        nextPhotos === prev.photos
       ) {
         return prev;
       }
@@ -492,6 +627,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         polygons: nextPolygons,
         annotations: nextAnnotations,
         dimensions: nextDimensions,
+        photos: nextPhotos,
       };
     }, false);
   };
@@ -632,11 +768,19 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     past: [],
     future: [],
 
+    timeMachineSnapshots: [],
+    timeMachineOpen: false,
+    timeMachinePreviewId: null,
+    timeMachinePreviewProject: null,
+    timeMachineChangeScore: 0,
+    timeMachineLastAutoAt: Date.now(),
+
     activeLayerId: findDefaultActiveLayerId(initialProject.layers),
     pendingStandardLayerPrompt: null,
     selectedItemIds: [],
     selectedDimensionId: null,
     selectedAnnotationId: null,
+    selectedPhotoId: null,
     selectedPolygonIds: [],
     polygonPreset: 'shape',
     dimensionColor: '#0369a1',
@@ -718,8 +862,15 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
           ...p,
           layerId: validLayerIds.has(p.layerId) ? p.layerId : fallbackLayerId,
         })),
+        photos: (rawProject.photos ?? []).map((ph) => ({
+          ...ph,
+          layerId: validLayerIds.has(ph.layerId) ? ph.layerId : fallbackLayerId,
+        })),
+        photoAssets: rawProject.photoAssets ? { ...rawProject.photoAssets } : {},
         zones: normalizeZones(rawProject.zones, normalizedLayers, fallbackLayerId),
       };
+
+      const savedSnapshots = await loadTimeMachineFromDb();
 
       set({
         project: normalizedProject,
@@ -728,6 +879,12 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         activeZoneId: normalizedProject.zones.definitions[0]?.id ?? null,
         past: [],
         future: [],
+        timeMachineSnapshots: savedSnapshots,
+        timeMachineOpen: false,
+        timeMachinePreviewId: null,
+        timeMachinePreviewProject: null,
+        timeMachineChangeScore: 0,
+        timeMachineLastAutoAt: Date.now(),
         hydrated: true,
       });
     },
@@ -740,8 +897,8 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     },
 
     undo: () => {
-      const { past, project, future } = get();
-      if (past.length === 0) return;
+      const { past, project, future, timeMachinePreviewId } = get();
+      if (timeMachinePreviewId !== null || past.length === 0) return;
       const previous = past[past.length - 1];
       const nextPast = past.slice(0, -1);
       scheduleProjectSave(previous);
@@ -750,6 +907,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         past: nextPast,
         future: [cloneProjectForHistory(project), ...future].slice(0, MAX_HISTORY),
         selectedItemIds: [],
+        selectedPhotoId: null,
         editingGroupId: null,
         activeLayerId: previous.layers.some((l) => l.id === get().activeLayerId)
           ? get().activeLayerId
@@ -758,8 +916,8 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     },
 
     redo: () => {
-      const { past, project, future } = get();
-      if (future.length === 0) return;
+      const { past, project, future, timeMachinePreviewId } = get();
+      if (timeMachinePreviewId !== null || future.length === 0) return;
       const next = future[0];
       const nextFuture = future.slice(1);
       scheduleProjectSave(next);
@@ -768,6 +926,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         past: [...past, cloneProjectForHistory(project)].slice(-MAX_HISTORY),
         future: nextFuture,
         selectedItemIds: [],
+        selectedPhotoId: null,
         editingGroupId: null,
         activeLayerId: next.layers.some((l) => l.id === get().activeLayerId)
           ? get().activeLayerId
@@ -785,20 +944,31 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     newProject: () => {
       const fresh = createEmptyProject();
       scheduleProjectSave(fresh);
+      scheduleTimeMachineSave([]);
       set({
         project: fresh,
         past: [],
         future: [],
+        timeMachineSnapshots: [],
+        timeMachineOpen: false,
+        timeMachinePreviewId: null,
+        timeMachinePreviewProject: null,
+        timeMachineChangeScore: 0,
+        timeMachineLastAutoAt: Date.now(),
         activeLayerId: findDefaultActiveLayerId(fresh.layers),
         activeZoneId: null,
         selectedItemIds: [],
+        selectedDimensionId: null,
+        selectedAnnotationId: null,
+        selectedPhotoId: null,
+        selectedPolygonIds: [],
         editingGroupId: null,
         activeTool: 'select',
         calibrationPoints: [],
       });
     },
 
-    loadProject: (incoming) => {
+    loadProject: (incoming, incomingSnapshots) => {
       const rawLayers = normalizeLayerTree(incoming.layers);
       const validLayerIds = new Set(rawLayers.map((l) => l.id));
       const fallbackLayerId = findDefaultActiveLayerId(rawLayers);
@@ -834,23 +1004,261 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
           ...p,
           layerId: validLayerIds.has(p.layerId) ? p.layerId : fallbackLayerId,
         })),
+        photos: (incoming.photos ?? []).map((ph) => ({
+          ...ph,
+          layerId: validLayerIds.has(ph.layerId) ? ph.layerId : fallbackLayerId,
+        })),
+        photoAssets: incoming.photoAssets ? { ...incoming.photoAssets } : {},
         zones: normalizeZones(incoming.zones, layers, fallbackLayerId),
       };
+      const snapshots = Array.isArray(incomingSnapshots) ? incomingSnapshots : [];
       scheduleProjectSave(normalized);
+      scheduleTimeMachineSave(snapshots);
       set({
         project: normalized,
         past: [],
         future: [],
+        timeMachineSnapshots: snapshots,
+        timeMachineOpen: false,
+        timeMachinePreviewId: null,
+        timeMachinePreviewProject: null,
+        timeMachineChangeScore: 0,
+        timeMachineLastAutoAt: Date.now(),
         activeLayerId: fallbackLayerId,
         activeZoneId: normalized.zones.definitions[0]?.id ?? null,
         selectedItemIds: [],
+        selectedDimensionId: null,
+        selectedAnnotationId: null,
+        selectedPhotoId: null,
+        selectedPolygonIds: [],
         editingGroupId: null,
         activeTool: 'select',
         calibrationPoints: [],
       });
     },
 
+    // --- Zeitreise (Time Machine) ---
+    toggleTimeMachine: (open) => {
+      const state = get();
+      const nextOpen = open !== undefined ? open : !state.timeMachineOpen;
+      if (!nextOpen) {
+        set({
+          timeMachineOpen: false,
+          timeMachinePreviewId: null,
+          timeMachinePreviewProject: null,
+          selectedItemIds: [],
+          selectedDimensionId: null,
+          selectedAnnotationId: null,
+          selectedPhotoId: null,
+          selectedPolygonIds: [],
+          editingGroupId: null,
+        });
+      } else {
+        set({
+          timeMachineOpen: true,
+          activeTool: 'select',
+        });
+      }
+    },
+
+    setTimeMachinePreview: (snapshotId) => {
+      const state = get();
+      if (!snapshotId) {
+        set({
+          timeMachinePreviewId: null,
+          timeMachinePreviewProject: null,
+          selectedItemIds: [],
+          selectedDimensionId: null,
+          selectedAnnotationId: null,
+          selectedPhotoId: null,
+          selectedPolygonIds: [],
+          editingGroupId: null,
+        });
+        return;
+      }
+      const snap = state.timeMachineSnapshots.find((s) => s.id === snapshotId);
+      if (!snap) return;
+      const hydrated = hydrateSnapshotForPreview(snap, state.project);
+      set({
+        timeMachinePreviewId: snap.id,
+        timeMachinePreviewProject: hydrated,
+        selectedItemIds: [],
+        selectedDimensionId: null,
+        selectedAnnotationId: null,
+        selectedPhotoId: null,
+        selectedPolygonIds: [],
+        editingGroupId: null,
+        activeTool: 'select',
+      });
+    },
+
+    createMilestone: (label) => {
+      const state = get();
+      const nowMs = Date.now();
+      const last = state.timeMachineSnapshots[state.timeMachineSnapshots.length - 1];
+      const snap = createTimeMachineSnapshot(state.project, {
+        pinned: true,
+        label: label?.trim() || 'Meilenstein',
+        previousProject: last?.project ?? null,
+        nowMs,
+      });
+      const nextSnaps = pruneTimeMachineSnapshots([...state.timeMachineSnapshots, snap], nowMs);
+      scheduleTimeMachineSave(nextSnaps);
+      set({
+        timeMachineSnapshots: nextSnaps,
+        timeMachineChangeScore: 0,
+        timeMachineLastAutoAt: nowMs,
+      });
+      return snap;
+    },
+
+    toggleSnapshotPin: (snapshotId) => {
+      set((state) => {
+        const nextSnaps = state.timeMachineSnapshots.map((s) =>
+          s.id === snapshotId ? { ...s, pinned: !s.pinned } : s,
+        );
+        scheduleTimeMachineSave(nextSnaps);
+        return { timeMachineSnapshots: nextSnaps };
+      });
+    },
+
+    renameSnapshot: (snapshotId, label) => {
+      set((state) => {
+        const nextSnaps = state.timeMachineSnapshots.map((s) =>
+          s.id === snapshotId ? { ...s, label: label.trim() || undefined } : s,
+        );
+        scheduleTimeMachineSave(nextSnaps);
+        return { timeMachineSnapshots: nextSnaps };
+      });
+    },
+
+    deleteSnapshot: (snapshotId) => {
+      const state = get();
+      const nextSnaps = state.timeMachineSnapshots.filter((s) => s.id !== snapshotId);
+      scheduleTimeMachineSave(nextSnaps);
+      const wasPreviewed = state.timeMachinePreviewId === snapshotId;
+      set({
+        timeMachineSnapshots: nextSnaps,
+        ...(wasPreviewed
+          ? {
+              timeMachinePreviewId: null,
+              timeMachinePreviewProject: null,
+              selectedItemIds: [],
+              selectedPhotoId: null,
+            }
+          : {}),
+      });
+    },
+
+    restoreSnapshot: (snapshotId) => {
+      const state = get();
+      const snap = state.timeMachineSnapshots.find((s) => s.id === snapshotId);
+      if (!snap) return;
+
+      // Sicherheits-Stand vom aktuellen Zustand sichern, damit nichts verloren geht
+      const nowMs = Date.now();
+      const last = state.timeMachineSnapshots[state.timeMachineSnapshots.length - 1];
+      const safetySnap = createTimeMachineSnapshot(state.project, {
+        pinned: false,
+        label: 'Vor Wiederherstellung',
+        previousProject: last?.project ?? null,
+        nowMs,
+      });
+      const nextSnaps = pruneTimeMachineSnapshots(
+        [...state.timeMachineSnapshots, safetySnap],
+        nowMs,
+      );
+
+      const restoredRaw = hydrateSnapshotForPreview(snap, state.project);
+      const rawLayers = normalizeLayerTree(restoredRaw.layers);
+      const fallbackLayerId = findDefaultActiveLayerId(rawLayers);
+      const normalizedLayers = syncExclusiveLayerLocks(rawLayers, fallbackLayerId);
+      const restored: Project = {
+        ...restoredRaw,
+        layers: normalizedLayers,
+        floorPlan: {
+          ...restoredRaw.floorPlan,
+          locked: fallbackLayerId !== ROOT_FLOORPLAN_LAYER_ID,
+        },
+        meta: {
+          ...restoredRaw.meta,
+          updatedAt: new Date(nowMs).toISOString(),
+        },
+      };
+
+      scheduleProjectSave(restored);
+      scheduleTimeMachineSave(nextSnaps);
+      set({
+        project: restored,
+        past: [...state.past, cloneProjectForHistory(state.project)].slice(-MAX_HISTORY),
+        future: [],
+        timeMachineSnapshots: nextSnaps,
+        timeMachinePreviewId: null,
+        timeMachinePreviewProject: null,
+        timeMachineChangeScore: 0,
+        timeMachineLastAutoAt: nowMs,
+        activeLayerId: fallbackLayerId,
+        activeZoneId: restored.zones.definitions[0]?.id ?? null,
+        selectedItemIds: [],
+        selectedDimensionId: null,
+        selectedAnnotationId: null,
+        selectedPhotoId: null,
+        selectedPolygonIds: [],
+        editingGroupId: null,
+      });
+    },
+
+    recordSaveSnapshot: () => {
+      const state = get();
+      const nowMs = Date.now();
+      const nextSnaps = upsertSaveSnapshot(
+        state.timeMachineSnapshots,
+        state.project,
+        state.timeMachineChangeScore,
+        nowMs,
+      );
+      if (nextSnaps !== state.timeMachineSnapshots) {
+        scheduleTimeMachineSave(nextSnaps);
+        set({
+          timeMachineSnapshots: nextSnaps,
+          timeMachineChangeScore: 0,
+          timeMachineLastAutoAt: nowMs,
+        });
+      }
+      return nextSnaps;
+    },
+
+    tickTimeMachineAutoCheck: () => {
+      const state = get();
+      if (state.timeMachinePreviewId !== null) return;
+      const nowMs = Date.now();
+      if (
+        !shouldCreateAutoSnapshot({
+          changeScore: state.timeMachineChangeScore,
+          elapsedMs: nowMs - state.timeMachineLastAutoAt,
+        })
+      ) {
+        return;
+      }
+      const last = state.timeMachineSnapshots[state.timeMachineSnapshots.length - 1];
+      const snap = createTimeMachineSnapshot(state.project, {
+        pinned: false,
+        previousProject: last?.project ?? null,
+        nowMs,
+      });
+      const nextSnaps = pruneTimeMachineSnapshots([...state.timeMachineSnapshots, snap], nowMs);
+      scheduleTimeMachineSave(nextSnaps);
+      set({
+        timeMachineSnapshots: nextSnaps,
+        timeMachineChangeScore: 0,
+        timeMachineLastAutoAt: nowMs,
+      });
+    },
+
     importFloorPlanImage: (imageDataUrl, widthPx, heightPx) => {
+      if (get().project.floorPlan.imageDataUrl) {
+        pushSafetySnapshot('Vor Grundriss-Wechsel');
+      }
       const provisionalPxPerMm = widthPx > 0 ? widthPx / 20000 : 0.1;
       commitProject((prev) => ({
         ...prev,
@@ -1356,6 +1764,16 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         points: [...p.points],
       }));
 
+      const sourcePhotos = (state.project.photos ?? []).filter((ph) =>
+        subtreeSet.has(ph.layerId),
+      );
+      const clonedPhotos: PlanPhoto[] = sourcePhotos.map((ph) => ({
+        ...ph,
+        id: makeId('photo'),
+        layerId: layerIdMap.get(ph.layerId)!,
+        crop: ph.crop ? { ...ph.crop } : undefined,
+      }));
+
       const clonedZones: ZoneDef[] = sourceZones.map((z) => ({
         ...z,
         id: makeId('zone'),
@@ -1378,11 +1796,12 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         dimensions: [...prev.dimensions, ...clonedDims],
         annotations: [...(prev.annotations ?? []), ...clonedAnns],
         polygons: [...(prev.polygons ?? []), ...clonedPolys],
+        photos: [...(prev.photos ?? []), ...clonedPhotos],
         zones: {
           ...prev.zones,
           definitions: [...prev.zones.definitions, ...clonedZones],
         },
-      }));
+      }), true, 12);
 
       // Aktivieren: erste Arbeits-Ebene der neuen Kopie auf Grün schalten
       const firstWorkLayer = clonedLayers.find((l) => !isVariantNode(l));
@@ -1397,6 +1816,8 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       const state = get();
       const target = state.project.layers.find((l) => l.id === layerId);
       if (!target || target.type === 'floorplan') return;
+
+      pushSafetySnapshot(`Vor Löschen: ${target.name}`);
 
       const subtreeIds = new Set(getSubtreeLayerIds(layerId, state.project.layers));
       const remainingLayers = state.project.layers.filter((l) => !subtreeIds.has(l.id));
@@ -1427,11 +1848,12 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         dimensions: prev.dimensions.filter((d) => !subtreeIds.has(d.layerId)),
         annotations: (prev.annotations ?? []).filter((a) => !subtreeIds.has(a.layerId)),
         polygons: (prev.polygons ?? []).filter((p) => !subtreeIds.has(p.layerId)),
+        photos: (prev.photos ?? []).filter((ph) => !subtreeIds.has(ph.layerId)),
         zones: {
           ...prev.zones,
           definitions: prev.zones.definitions.filter((z) => !subtreeIds.has(z.layerId)),
         },
-      }));
+      }), true, 15);
 
       const nextActive =
         state.activeLayerId && !subtreeIds.has(state.activeLayerId)
@@ -1507,19 +1929,21 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         selectedItemIds: unique,
         selectedDimensionId: unique.length > 0 ? null : get().selectedDimensionId,
         selectedAnnotationId: unique.length > 0 ? null : get().selectedAnnotationId,
+        selectedPhotoId: unique.length > 0 ? null : get().selectedPhotoId,
         selectedPolygonIds: unique.length > 0 ? [] : get().selectedPolygonIds,
       });
     },
 
     selectItemWithGroupExpansion: (itemId, additive = false) => {
       const state = get();
-      const item = state.project.items.find((i) => i.id === itemId);
+      const activeProject = state.timeMachinePreviewProject ?? state.project;
+      const item = activeProject.items.find((i) => i.id === itemId);
       if (!item) return;
 
       // Wenn wir NICHT im Bearbeitungsmodus dieser Gruppe sind, wählt ein Klick die ganze Gruppe aus
       let targetIds = [itemId];
       if (item.groupId && state.editingGroupId !== item.groupId) {
-        const grp = state.project.workstations.find((w) => w.id === item.groupId);
+        const grp = activeProject.workstations.find((w) => w.id === item.groupId);
         if (grp) {
           targetIds = grp.itemIds;
         }
@@ -1534,7 +1958,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
           targetIds.forEach((id) => current.add(id));
           bringElementsToFront({ itemIds: targetIds });
         }
-        set({ selectedItemIds: Array.from(current) });
+        set({ selectedItemIds: Array.from(current), selectedPhotoId: null });
       } else {
         bringElementsToFront({ itemIds: targetIds });
         // Beim Anklicken eines Elements außerhalb der aktuell bearbeiteten Gruppe -> Bearbeitungsmodus verlassen
@@ -1546,16 +1970,19 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
           selectedItemIds: targetIds,
           selectedDimensionId: null,
           selectedAnnotationId: null,
+          selectedPhotoId: null,
           editingGroupId: nextEditing,
         });
       }
     },
 
     selectWorkstation: (groupId) => {
-      const grp = get().project.workstations.find((w) => w.id === groupId);
+      const state = get();
+      const activeProject = state.timeMachinePreviewProject ?? state.project;
+      const grp = activeProject.workstations.find((w) => w.id === groupId);
       if (!grp) return;
       bringElementsToFront({ itemIds: grp.itemIds });
-      set({ selectedItemIds: [...grp.itemIds], editingGroupId: null });
+      set({ selectedItemIds: [...grp.itemIds], selectedPhotoId: null, editingGroupId: null });
     },
 
     enterGroupEdit: (groupId) => {
@@ -1996,22 +2423,45 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       set({ selectedItemIds: [], editingGroupId: null });
     },
 
-    // --- Copy / Paste & Duplizieren (inkl. kompletter Arbeitsplätze!) ---
+    // --- Copy / Paste & Duplizieren (inkl. kompletter Arbeitsplätze, Fotos & aus der Zeitreise!) ---
     copySelection: () => {
       const state = get();
-      const selectedItems = state.project.items.filter((it) =>
+      const sourceProject = state.timeMachinePreviewProject ?? state.project;
+
+      if (state.selectedPhotoId) {
+        const ph = (sourceProject.photos ?? []).find((p) => p.id === state.selectedPhotoId);
+        if (ph) {
+          const dataUrl =
+            sourceProject.photoAssets?.[ph.assetId] ?? state.project.photoAssets?.[ph.assetId];
+          set({
+            clipboard: {
+              items: [],
+              workstations: [],
+              templates: {},
+              photo: structuredClone(ph),
+              photoAssetDataUrl: dataUrl,
+              pasteCount: 0,
+            },
+          });
+          showToast('Foto kopiert', 'info', 'Mit Strg+V auf dem Plan einfügen');
+          return;
+        }
+      }
+
+      const selectedItems = sourceProject.items.filter((it) =>
         state.selectedItemIds.includes(it.id),
       );
       if (selectedItems.length === 0) return;
 
       const itemSet = new Set(selectedItems.map((i) => i.id));
-      const fullGroups = state.project.workstations.filter(
+      const fullGroups = sourceProject.workstations.filter(
         (ws) => ws.itemIds.length > 0 && ws.itemIds.every((id) => itemSet.has(id)),
       );
 
       const templates: Record<string, EquipmentTemplate> = {};
       for (const it of selectedItems) {
-        const tpl = state.resolveTemplate(it.templateId);
+        const tpl =
+          sourceProject.embeddedTemplates[it.templateId] ?? state.resolveTemplate(it.templateId);
         if (tpl) templates[tpl.id] = structuredClone(tpl);
       }
 
@@ -2023,17 +2473,66 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
           pasteCount: 0,
         },
       });
+      if (state.timeMachinePreviewProject) {
+        showToast(
+          `${selectedItems.length} Objekt${selectedItems.length === 1 ? '' : 'e'} aus Zeitreise kopiert`,
+          'success',
+          'Zurück zu „Aktuell“ wechseln und mit Strg+V einfügen.',
+        );
+      }
     },
 
     pasteClipboard: () => {
       const state = get();
-      if (!state.clipboard || state.clipboard.items.length === 0) return;
+      if (state.timeMachinePreviewId !== null) {
+        showToast(
+          'Einfügen in der Zeitreise nicht möglich',
+          'info',
+          'Bitte erst zu „Aktuell“ zurückkehren und dann Strg+V drücken.',
+        );
+        return;
+      }
+      if (!state.clipboard) return;
 
       const targetLayerId = ensureUnlockedTargetLayer(state.activeLayerId);
       if (!targetLayerId) return;
 
       const nextPasteCount = state.clipboard.pasteCount + 1;
       const offset = nextPasteCount * 400; // 40 cm Versatz pro Einfügevorgang
+
+      if (state.clipboard.photo) {
+        const src = state.clipboard.photo;
+        const newPhoto: PlanPhoto = {
+          ...structuredClone(src),
+          id: makeId('photo'),
+          layerId: targetLayerId,
+          x: Math.round(src.x + offset),
+          y: Math.round(src.y + offset),
+          pointerX: src.pointerX !== undefined ? Math.round(src.pointerX + offset) : undefined,
+          pointerY: src.pointerY !== undefined ? Math.round(src.pointerY + offset) : undefined,
+        };
+        const assetUrl = state.clipboard.photoAssetDataUrl;
+        commitProject((prev) => ({
+          ...prev,
+          photos: [...(prev.photos ?? []), newPhoto],
+          photoAssets:
+            assetUrl && !prev.photoAssets?.[newPhoto.assetId]
+              ? { ...(prev.photoAssets ?? {}), [newPhoto.assetId]: assetUrl }
+              : prev.photoAssets,
+        }));
+        set({
+          clipboard: { ...state.clipboard, pasteCount: nextPasteCount },
+          selectedPhotoId: newPhoto.id,
+          selectedItemIds: [],
+          selectedPolygonIds: [],
+          selectedDimensionId: null,
+          selectedAnnotationId: null,
+          editingGroupId: null,
+        });
+        return;
+      }
+
+      if (state.clipboard.items.length === 0) return;
 
       const { newItems, newGroups } = cloneItemsAndGroups(
         state.clipboard.items,
@@ -2051,11 +2550,12 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         },
         items: [...prev.items, ...newItems],
         workstations: [...prev.workstations, ...newGroups],
-      }));
+      }), true, Math.min(8, newItems.length));
 
       set({
         clipboard: { ...state.clipboard, pasteCount: nextPasteCount },
         selectedItemIds: newItems.map((i) => i.id),
+        selectedPhotoId: null,
         editingGroupId: null,
       });
     },
@@ -2364,6 +2864,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         selectedDimensionId: dimId,
         selectedItemIds: dimId ? [] : get().selectedItemIds,
         selectedAnnotationId: dimId ? null : get().selectedAnnotationId,
+        selectedPhotoId: dimId ? null : get().selectedPhotoId,
         selectedPolygonIds: dimId ? [] : get().selectedPolygonIds,
         editingGroupId: dimId ? null : get().editingGroupId,
       });
@@ -2428,6 +2929,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         selectedAnnotationId: annId,
         selectedItemIds: annId ? [] : get().selectedItemIds,
         selectedDimensionId: annId ? null : get().selectedDimensionId,
+        selectedPhotoId: annId ? null : get().selectedPhotoId,
         selectedPolygonIds: annId ? [] : get().selectedPolygonIds,
         editingGroupId: annId ? null : get().editingGroupId,
       });
@@ -2520,6 +3022,148 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       }
     },
 
+    // --- Referenzfotos auf Ebenen (v3.0+) ---
+    selectPhoto: (photoId) => {
+      if (photoId) {
+        bringElementsToFront({ photoId });
+      }
+      set({
+        selectedPhotoId: photoId,
+        selectedItemIds: photoId ? [] : get().selectedItemIds,
+        selectedDimensionId: photoId ? null : get().selectedDimensionId,
+        selectedAnnotationId: photoId ? null : get().selectedAnnotationId,
+        selectedPolygonIds: photoId ? [] : get().selectedPolygonIds,
+        editingGroupId: photoId ? null : get().editingGroupId,
+      });
+    },
+
+    addPhoto: ({ dataUrl, widthMm, heightMm, xMm, yMm, caption, layerId }) => {
+      const state = get();
+      const targetLayerId = ensureUnlockedTargetLayer(layerId ?? state.activeLayerId);
+      if (!targetLayerId) return null;
+
+      const assetId = makeId('img');
+      const newPhoto: PlanPhoto = {
+        id: makeId('photo'),
+        layerId: targetLayerId,
+        assetId,
+        x: Math.round(xMm),
+        y: Math.round(yMm),
+        width: Math.max(200, Math.round(widthMm)),
+        height: Math.max(200, Math.round(heightMm)),
+        rotation: 0,
+        opacity: 1,
+        caption: caption?.trim() || undefined,
+        borderColor: '#334155',
+        borderWidth: 2,
+        hasPointer: false,
+      };
+
+      commitProject(
+        (prev) => ({
+          ...prev,
+          photos: [...(prev.photos ?? []), newPhoto],
+          photoAssets: {
+            ...(prev.photoAssets ?? {}),
+            [assetId]: dataUrl,
+          },
+        }),
+        true,
+        3,
+      );
+      set({
+        selectedPhotoId: newPhoto.id,
+        selectedItemIds: [],
+        selectedDimensionId: null,
+        selectedAnnotationId: null,
+        selectedPolygonIds: [],
+        editingGroupId: null,
+        activeTool: 'select',
+      });
+      return newPhoto;
+    },
+
+    updatePhoto: (photoId, patch, recordHistory = true) => {
+      commitProject(
+        (prev) => ({
+          ...prev,
+          photos: (prev.photos ?? []).map((ph) =>
+            ph.id === photoId
+              ? {
+                  ...ph,
+                  ...patch,
+                  width: patch.width !== undefined ? Math.max(200, Math.round(patch.width)) : ph.width,
+                  height: patch.height !== undefined ? Math.max(200, Math.round(patch.height)) : ph.height,
+                  rotation:
+                    patch.rotation !== undefined
+                      ? normalizeAngleDeg(patch.rotation)
+                      : ph.rotation,
+                }
+              : ph,
+          ),
+        }),
+        recordHistory,
+      );
+    },
+
+    replacePhotoAsset: (photoId, newDataUrl, newWidthMm, newHeightMm) => {
+      const newAssetId = makeId('img');
+      commitProject((prev) => ({
+        ...prev,
+        photoAssets: {
+          ...(prev.photoAssets ?? {}),
+          [newAssetId]: newDataUrl,
+        },
+        photos: (prev.photos ?? []).map((ph) =>
+          ph.id === photoId
+            ? {
+                ...ph,
+                assetId: newAssetId,
+                crop: undefined,
+                width: newWidthMm !== undefined ? Math.max(200, Math.round(newWidthMm)) : ph.width,
+                height: newHeightMm !== undefined ? Math.max(200, Math.round(newHeightMm)) : ph.height,
+              }
+            : ph,
+        ),
+      }));
+    },
+
+    deletePhoto: (photoId) => {
+      commitProject((prev) => ({
+        ...prev,
+        photos: (prev.photos ?? []).filter((ph) => ph.id !== photoId),
+      }));
+      if (get().selectedPhotoId === photoId) {
+        set({ selectedPhotoId: null });
+      }
+    },
+
+    duplicatePhoto: (photoId) => {
+      const state = get();
+      const src = (state.project.photos ?? []).find((ph) => ph.id === photoId);
+      if (!src) return;
+      if (isLayerEffectivelyLocked(src.layerId, state.project.layers)) return;
+      const copy: PlanPhoto = {
+        ...structuredClone(src),
+        id: makeId('photo'),
+        x: Math.round(src.x + 400),
+        y: Math.round(src.y + 400),
+        pointerX: src.pointerX !== undefined ? Math.round(src.pointerX + 400) : undefined,
+        pointerY: src.pointerY !== undefined ? Math.round(src.pointerY + 400) : undefined,
+      };
+      commitProject((prev) => ({
+        ...prev,
+        photos: [...(prev.photos ?? []), copy],
+      }));
+      set({
+        selectedPhotoId: copy.id,
+        selectedItemIds: [],
+        selectedDimensionId: null,
+        selectedAnnotationId: null,
+        selectedPolygonIds: [],
+      });
+    },
+
     // --- Freie Formen & Polygone (direkt im Haupt-Canvas auf allen Ebenen, mit Mehrfachauswahl) ---
     setPolygonPreset: (preset) => set({ polygonPreset: preset }),
 
@@ -2532,6 +3176,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         selectedItemIds: polyId ? [] : get().selectedItemIds,
         selectedDimensionId: polyId ? null : get().selectedDimensionId,
         selectedAnnotationId: polyId ? null : get().selectedAnnotationId,
+        selectedPhotoId: polyId ? null : get().selectedPhotoId,
         editingGroupId: polyId ? null : get().editingGroupId,
       });
     },
@@ -2546,6 +3191,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         selectedItemIds: unique.length > 0 ? [] : get().selectedItemIds,
         selectedDimensionId: unique.length > 0 ? null : get().selectedDimensionId,
         selectedAnnotationId: unique.length > 0 ? null : get().selectedAnnotationId,
+        selectedPhotoId: unique.length > 0 ? null : get().selectedPhotoId,
         editingGroupId: unique.length > 0 ? null : get().editingGroupId,
       });
     },
@@ -3219,6 +3865,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     resolveTemplate: (templateId) => {
       const state = get();
       return (
+        state.timeMachinePreviewProject?.embeddedTemplates[templateId] ??
         state.project.embeddedTemplates[templateId] ??
         state.library.find((t) => t.id === templateId)
       );
