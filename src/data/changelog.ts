@@ -17,7 +17,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     items: [
       'PDF- und PNG-Export nutzt jetzt reale Papier-Millimeter: Beschriftungen und Maßlinien sind auf DIN A3 und DIN A4 gleichmäßig fein und überdecken keine Details mehr.',
       'Einzel-Objekt-Labels passen sich im Export automatisch an die Objektbreite an, damit eng stehende Elemente nicht mehr ineinanderlaufen.',
-      'Neue Beschriftungs-Skalierung im Export-Dialog: Aus · 75 % · 100 % · 125 % · 150 % (inkl. sofortiger Live-Vorschau).',
+      'Neue Beschriftungs-Skalierung im Export-Dialog: kompaktes Dropdown (Aus, 50 %–200 %) mit freier Prozenteingabe bis 250 % inkl. Live-Vorschau.',
     ],
   },
   {

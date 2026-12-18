@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { computeExportTypographyMetrics } from '../exportTypography';
+import {
+  computeExportTypographyMetrics,
+  parseExportLabelPercentInput,
+} from '../exportTypography';
 
 describe('computeExportTypographyMetrics', () => {
   it('erzeugt identische physische Schrift- und Maßliniengrößen auf DIN A4 und DIN A3 bei gleicher DPI', () => {
@@ -44,5 +47,17 @@ describe('computeExportTypographyMetrics', () => {
     expect(s75.dimFontPx / s100.dimFontPx).toBeCloseTo(0.75, 2);
     // Strichstärke der Maßlinien bleibt konstant fein
     expect(s150.dimLineWidthPx).toBeCloseTo(s100.dimLineWidthPx, 3);
+  });
+});
+
+describe('parseExportLabelPercentInput', () => {
+  it('parst freie Prozentwerte, "Aus" und begrenzt auf 0..250 %', () => {
+    expect(parseExportLabelPercentInput('Aus')).toBe(0);
+    expect(parseExportLabelPercentInput(' 0 % ')).toBe(0);
+    expect(parseExportLabelPercentInput('85')).toBe(85);
+    expect(parseExportLabelPercentInput('135%')).toBe(135);
+    expect(parseExportLabelPercentInput('400')).toBe(250);
+    expect(parseExportLabelPercentInput('')).toBeNull();
+    expect(parseExportLabelPercentInput('abc')).toBeNull();
   });
 });

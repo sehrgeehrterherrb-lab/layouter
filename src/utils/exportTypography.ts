@@ -1,4 +1,23 @@
-export type ExportLabelScale = 0 | 0.75 | 1 | 1.25 | 1.5;
+export type ExportLabelScale = number;
+
+export const MIN_EXPORT_LABEL_PERCENT = 0;
+export const MAX_EXPORT_LABEL_PERCENT = 250;
+
+/**
+ * Parst eine freie Nutzer-Eingabe für die Export-Beschriftungsskalierung
+ * (z. B. "Aus", "0", "85", "125 %") in einen bereinigten Prozentwert (0..250).
+ * Gibt `null` zurück, wenn die Eingabe nicht interpretierbar ist.
+ */
+export function parseExportLabelPercentInput(raw: string): number | null {
+  const cleaned = raw.trim().toLowerCase();
+  if (!cleaned) return null;
+  if (cleaned === 'aus' || cleaned === 'off' || cleaned === 'keine') return 0;
+  const numeric = cleaned.replace(/%/g, '').replace(',', '.').trim();
+  if (!/^\d+(\.\d+)?$/.test(numeric)) return null;
+  const val = Number(numeric);
+  if (!Number.isFinite(val)) return null;
+  return Math.max(MIN_EXPORT_LABEL_PERCENT, Math.min(MAX_EXPORT_LABEL_PERCENT, Math.round(val)));
+}
 
 export interface ExportTypographyMetrics {
   showLabels: boolean;

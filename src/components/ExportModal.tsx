@@ -8,6 +8,7 @@ import {
   Maximize,
   AlertTriangle,
   Printer,
+  ChevronDown,
 } from 'lucide-react';
 import { useLayoutStore } from '../store/useLayoutStore';
 import { showToast } from '../store/useToastStore';
@@ -25,14 +26,17 @@ import {
   type ScaleMode,
   type SheetGeometry,
 } from '../utils/planExport';
+import { parseExportLabelPercentInput } from '../utils/exportTypography';
 import { formatLengthMm } from '../utils/units';
 
-const LABEL_SCALE_OPTIONS: { value: ExportLabelScale; label: string; title: string }[] = [
-  { value: 0, label: 'Aus', title: 'Alle Plan-Beschriftungen im Export ausblenden' },
-  { value: 0.75, label: '75 %', title: 'Sehr dezente Beschriftungen (75 %)' },
-  { value: 1, label: '100 %', title: 'Standard-Planbeschriftung (100 %)' },
-  { value: 1.25, label: '125 %', title: 'Etwas größere Beschriftungen (125 %)' },
-  { value: 1.5, label: '150 %', title: 'Große Beschriftungen für bessere Lesbarkeit (150 %)' },
+const LABEL_SCALE_PRESETS: { percent: number; label: string }[] = [
+  { percent: 0, label: 'Aus (0 %)' },
+  { percent: 50, label: '50 %' },
+  { percent: 75, label: '75 %' },
+  { percent: 100, label: '100 % (Standard)' },
+  { percent: 125, label: '125 %' },
+  { percent: 150, label: '150 %' },
+  { percent: 200, label: '200 %' },
 ];
 
 const SCALE_OPTIONS: { value: ScaleMode; label: string }[] = [
@@ -60,8 +64,40 @@ export const ExportModal: React.FC = () => {
   const [orientation, setOrientation] = useState<PaperOrientation>('landscape');
   const [scaleMode, setScaleMode] = useState<ScaleMode>('fit');
   const [exportStyle, setExportStyle] = useState<ExportStyle>('color');
-  const [labelScale, setLabelScale] = useState<ExportLabelScale>(1);
+  const [labelScalePercent, setLabelScalePercent] = useState<number>(100);
+  const [labelInputDraft, setLabelInputDraft] = useState<string>('100');
+  const [labelDropdownOpen, setLabelDropdownOpen] = useState<boolean>(false);
   const [cropMode, setCropMode] = useState<'all' | 'custom'>('all');
+
+  const labelScale: ExportLabelScale = labelScalePercent / 100;
+  const labelComboRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!labelDropdownOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (labelComboRef.current && !labelComboRef.current.contains(e.target as Node)) {
+        setLabelDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, [labelDropdownOpen]);
+
+  const applyLabelPercent = (percent: number) => {
+    setLabelScalePercent(percent);
+    setLabelInputDraft(percent === 0 ? 'Aus' : String(percent));
+    setLabelDropdownOpen(false);
+  };
+
+  const commitLabelInputDraft = () => {
+    const parsed = parseExportLabelPercentInput(labelInputDraft);
+    if (parsed !== null) {
+      setLabelScalePercent(parsed);
+      setLabelInputDraft(parsed === 0 ? 'Aus' : String(parsed));
+    } else {
+      setLabelInputDraft(labelScalePercent === 0 ? 'Aus' : String(labelScalePercent));
+    }
+  };
 
   const [includeFloorPlan, setIncludeFloorPlan] = useState(true);
   const [includeZones, setIncludeZones] = useState(true);
@@ -554,34 +590,93 @@ export const ExportModal: React.FC = () => {
                 </label>
               </div>
 
-              <div className="pt-2 mt-1.5 border-t border-slate-200 space-y-1.5">
-                <div className="flex items-center justify-between text-[11px] text-slate-600">
-                  <span className="font-semibold text-slate-700">Beschriftungen</span>
-                  <span className="font-mono text-[10px] text-slate-500">
-                    {labelScale === 0 ? 'Ausgeblendet' : `${Math.round(labelScale * 100)} %`}
-                  </span>
-                </div>
-                <div className="grid grid-cols-5 gap-1">
-                  {LABEL_SCALE_OPTIONS.map((opt) => {
-                    const active = labelScale === opt.value;
-                    return (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() => setLabelScale(opt.value)}
-                        title={opt.title}
-                        className={`py-1 rounded text-[11px] font-semibold border transition-colors ${
-                          active
-                            ? opt.value === 0
-                              ? 'bg-slate-700 text-white border-slate-800'
-                              : 'bg-indigo-700 text-white border-indigo-800'
-                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+              <div className="pt-2 mt-1.5 border-t border-slate-200 flex items-center justify-between gap-2">
+                <label
+                  htmlFor="export-label-scale-input"
+                  className="text-xs font-medium text-slate-700"
+                  title="Skalierung aller Plan-Beschriftungen (0 % = Aus, frei eintippbar bis 250 %)"
+                >
+                  Beschriftungen
+                </label>
+                <div ref={labelComboRef} className="relative w-32">
+                  <div
+                    className={`flex items-center rounded-md border bg-white text-xs overflow-hidden transition-colors ${
+                      labelDropdownOpen
+                        ? 'border-indigo-600 ring-1 ring-indigo-500/30'
+                        : 'border-slate-300 focus-within:border-indigo-600'
+                    }`}
+                  >
+                    <input
+                      id="export-label-scale-input"
+                      type="text"
+                      inputMode="numeric"
+                      value={labelInputDraft}
+                      onFocus={(e) => e.currentTarget.select()}
+                      onChange={(e) => setLabelInputDraft(e.target.value)}
+                      onBlur={commitLabelInputDraft}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          commitLabelInputDraft();
+                          e.currentTarget.blur();
+                        } else if (e.key === 'Escape') {
+                          setLabelInputDraft(
+                            labelScalePercent === 0 ? 'Aus' : String(labelScalePercent),
+                          );
+                          setLabelDropdownOpen(false);
+                        } else if (e.key === 'ArrowDown') {
+                          e.preventDefault();
+                          setLabelDropdownOpen(true);
+                        }
+                      }}
+                      className="w-full min-w-0 px-2 py-1 text-right font-mono font-semibold text-slate-800 focus:outline-none"
+                      aria-label="Beschriftungs-Skalierung in Prozent"
+                      title="Freier Prozentwert (0–250) oder „Aus“ eingeben"
+                    />
+                    {labelInputDraft.trim().toLowerCase() !== 'aus' && (
+                      <span className="pr-1 text-[11px] font-mono text-slate-400 select-none">
+                        %
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setLabelDropdownOpen((o) => !o)}
+                      className="px-1.5 py-1 border-l border-slate-200 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                      title="Voreinstellungen für Beschriftungsgröße öffnen"
+                      aria-label="Beschriftungs-Presets öffnen"
+                    >
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 transition-transform ${
+                          labelDropdownOpen ? 'rotate-180' : ''
                         }`}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
+                      />
+                    </button>
+                  </div>
+
+                  {labelDropdownOpen && (
+                    <div className="absolute right-0 bottom-full mb-1 w-40 rounded-lg border border-slate-300 bg-white shadow-lg py-1 z-30">
+                      {LABEL_SCALE_PRESETS.map((preset) => {
+                        const active = labelScalePercent === preset.percent;
+                        return (
+                          <button
+                            key={preset.percent}
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              applyLabelPercent(preset.percent);
+                            }}
+                            className={`w-full text-left px-2.5 py-1.5 text-xs flex items-center justify-between transition-colors ${
+                              active
+                                ? 'bg-indigo-50 text-indigo-800 font-semibold'
+                                : 'text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            <span>{preset.label}</span>
+                            {active && <span className="text-[10px] text-indigo-600">●</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
