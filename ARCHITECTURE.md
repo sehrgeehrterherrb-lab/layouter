@@ -67,7 +67,8 @@ src/
     ├── polygonUnion.ts              # Geometrisches Verschmelzen (Union) ausgewählter Formen/Polygone
     ├── rulerGeometry.ts             # Vektor-Raycasting für das PowerToys-Lineal (Gangbreiten & 4-Wege-Objektabstände)
     ├── layerTree.ts                 # Baum-Sichtbarkeit, Ampel-Sperre, Deckkraft-Vererbung & Painter-Order (Z-Index)
-    ├── planExport.ts                # Maßstabsgetreuer PDF/PNG/CSV-Export (Farbe, S/W, Blaupause)
+    ├── planExport.ts                # Maßstabsgetreuer PDF/PNG/CSV-Export (Farbe, S/W, Blaupause, Papier-mm-Typografie)
+    ├── exportTypography.ts          # Reine DIN-Schrift- & Maßlinien-Metriken in Papier-mm (A4/A3-konsistent, skalierbar)
     ├── floorPlanImport.ts           # Offline-Import von PNG, JPG, SVG & PDF (via pdfjs-dist)
     ├── floorPlanFilter.ts           # Zerstörungsfreie Grundriss-Filter (Graustufen, S/W-Schwellwert) & Radiergummi-Renderer
     ├── zspImport.ts                 # Parser & Konverter für ZSP-Layout-Dateien (`.zsplayout` & Export-`.zip`)

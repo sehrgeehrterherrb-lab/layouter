@@ -15,7 +15,7 @@ Moderner, 100 % lokal im Browser (oder als Windows-Desktop-App) laufender 2D-Ste
 - **Arbeitsplätze & Beschriftungen:** Mehrfachauswahl, Gruppierung (`Strg+G`), **gradgenaue Drehung** auch für Arbeitsplätze & Mehrfachauswahlen, verschiebbare Beschriftung, Einzel-Objekt-Labels, freie Textfelder (inkl. vertikaler Ausrichtung) & Sprechblasen-Kommentare sowie Copy & Paste kompletter Arbeitsplätze.
 - **Bereiche / Zonen:** Pinsel & Radiergummi (ebenengebunden) mit automatischer `m²`-Berechnung und Vektor-Glättung (*Gerade* / *Weich*, Stufen 1–3).
 - **Maßlinien für Handwerker:** 2-Punkt-Bemaßung mit freier Farbauswahl (Excel-Farbwähler), Objekt- & Wand-Snap, `Shift`-Ortho und optionalen Zusatzlabels.
-- **Druckfertiger Export:** Maßstabsgetreues PDF (DIN A4/A3 mit Ausschnittwahl, Titelblock, Maßstabsbalken & automatischer Legende) und hochauflösendes PNG in den Stilen **Farbe**, **Schwarz-Weiß** oder **Blaupause** sowie Excel-fertige CSV-Stückliste.
+- **Druckfertiger Export:** Maßstabsgetreues PDF (DIN A4/A3 mit Ausschnittwahl, Titelblock, Maßstabsbalken & automatischer Legende) und hochauflösendes PNG in den Stilen **Farbe**, **Schwarz-Weiß** oder **Blaupause** mit konsistenter DIN-Typografie, feinen Maßlinien und einstellbarer **Beschriftungs-Skalierung (`Aus` bis `150 %`)** sowie Excel-fertige CSV-Stückliste.
 - **Flexible Oberfläche & Multimonitor-Modus:** Kompaktes Corporate-Ribbon mit Hilfe-Onepager, Tastenkürzel-Übersicht und „Was ist neu?“-Changelog; frei verschieb- und abdockbare Panels sowie **2.-Monitor-Werkzeugfenster** per 1 Klick (100 % Zeichenfläche auf Monitor 1); flüssiges Zero-Render-Verschieben & -Drehen auch bei vielen Objekten.
 
 ## Lokal entwickeln, testen & bauen

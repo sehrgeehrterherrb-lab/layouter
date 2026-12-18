@@ -11,6 +11,16 @@ export interface ChangelogEntry {
  */
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: '2.5.1',
+    date: '18.12.2026',
+    title: 'Feinere Export-Schriften, Maßlinien & Beschriftungs-Skalierung',
+    items: [
+      'PDF- und PNG-Export nutzt jetzt reale Papier-Millimeter: Beschriftungen und Maßlinien sind auf DIN A3 und DIN A4 gleichmäßig fein und überdecken keine Details mehr.',
+      'Einzel-Objekt-Labels passen sich im Export automatisch an die Objektbreite an, damit eng stehende Elemente nicht mehr ineinanderlaufen.',
+      'Neue Beschriftungs-Skalierung im Export-Dialog: Aus · 75 % · 100 % · 125 % · 150 % (inkl. sofortiger Live-Vorschau).',
+    ],
+  },
+  {
     version: '2.5.0',
     date: '03.12.2026',
     title: 'Multimonitor-Modus (2. Werkzeug-Fenster)',

@@ -29,6 +29,13 @@ import {
   DEFAULT_FLOORPLAN_BW_THRESHOLD,
   type FloorPlanRenderMode,
 } from './floorPlanFilter';
+import {
+  computeExportTypographyMetrics,
+  type ExportLabelScale,
+  type ExportTypographyMetrics,
+} from './exportTypography';
+
+export { computeExportTypographyMetrics, type ExportLabelScale, type ExportTypographyMetrics };
 
 export type PaperFormat = 'a4' | 'a3';
 export type PaperOrientation = 'landscape' | 'portrait';
@@ -42,6 +49,8 @@ export interface ExportOptions {
   orientation: PaperOrientation;
   scaleMode: ScaleMode;
   exportStyle?: ExportStyle;
+  /** Skalierungsfaktor für Plan-Beschriftungen (0 = Aus, 0.75, 1 = Standard, 1.25, 1.5) */
+  labelScale?: ExportLabelScale;
   cropMode: 'all' | 'custom';
   cropRect: CropRectMm | null;
   includeFloorPlan: boolean;
@@ -562,6 +571,7 @@ export function renderPlanViewportToCanvas(
   pixelW: number,
   pixelH: number,
   options: ExportOptions,
+  mapBoxWidthPaperMm?: number,
 ): HTMLCanvasElement {
   const exportStyle: ExportStyle = options.exportStyle ?? 'color';
   const palette = getSheetPalette(exportStyle);
@@ -579,8 +589,21 @@ export function renderPlanViewportToCanvas(
   const pxPerMm = canvas.width / worldViewRect.width;
   const toX = (xMm: number) => (xMm - worldViewRect.x) * pxPerMm;
   const toY = (yMm: number) => (yMm - worldViewRect.y) * pxPerMm;
-  // Basisfaktor für Strichstärken & Schriften relativ zur Bildbreite (skaliert sauber von Vorschau bis 300-DPI-A3)
-  const uiUnit = canvas.width / 1000;
+  // Reale Papier-Millimeter -> Canvas-Pixel (identische physische Schrift-/Strichgrößen auf A4 & A3!)
+  const effectivePaperW =
+    mapBoxWidthPaperMm && mapBoxWidthPaperMm > 20
+      ? mapBoxWidthPaperMm
+      : options.paperFormat === 'a3'
+        ? 400
+        : 277;
+  const paperMm = (mmVal: number) => mmVal * (canvas.width / effectivePaperW);
+  // Dezenter Basisfaktor für Strichstärken (entspricht ~0.28 mm auf Papier, unabhängig von A4/A3)
+  const uiUnit = paperMm(0.28);
+  const typo = computeExportTypographyMetrics(
+    canvas.width,
+    effectivePaperW,
+    options.labelScale ?? 1,
+  );
 
   // 1. Optionales dezentes Meterraster
   if (options.includeGrid) {
@@ -713,16 +736,16 @@ export function renderPlanViewportToCanvas(
       }
       ctx.stroke();
 
-      if (poly.label && poly.label.trim()) {
+      if (typo.showLabels && poly.label && poly.label.trim()) {
         if (rot) ctx.rotate((-rot * Math.PI) / 180);
         ctx.setLineDash([]);
-        const fontSize = Math.max(9, uiUnit * 12);
-        ctx.font = `700 ${fontSize}px ${isBlueprint ? BLUEPRINT_FONT_CSS : '"Segoe UI", Roboto, sans-serif'}`;
+        const fontSize = typo.polygonPx;
+        ctx.font = `600 ${fontSize}px ${isBlueprint ? BLUEPRINT_FONT_CSS : '"Segoe UI", Roboto, sans-serif'}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.lineJoin = 'round';
-        ctx.lineWidth = Math.max(2, uiUnit * 2.8);
-        ctx.strokeStyle = isBlueprint ? 'rgba(15, 45, 92, 0.92)' : '#ffffff';
+        ctx.lineWidth = Math.max(1.2, fontSize * 0.2);
+        ctx.strokeStyle = isBlueprint ? 'rgba(15, 45, 92, 0.9)' : 'rgba(255, 255, 255, 0.85)';
         ctx.strokeText(poly.label, 0, 0);
         ctx.fillStyle = isBlueprint ? '#f0f9ff' : poly.labelColor || poly.stroke;
         ctx.fillText(poly.label, 0, 0);
@@ -786,15 +809,15 @@ export function renderPlanViewportToCanvas(
     }
     ctx.stroke();
 
-    if (poly.label && poly.label.trim()) {
+    if (typo.showLabels && poly.label && poly.label.trim()) {
       ctx.setLineDash([]);
-      const fontSize = Math.max(9, uiUnit * 12);
-      ctx.font = `700 ${fontSize}px ${isBlueprint ? BLUEPRINT_FONT_CSS : '"Segoe UI", Roboto, sans-serif'}`;
+      const fontSize = typo.polygonPx;
+      ctx.font = `600 ${fontSize}px ${isBlueprint ? BLUEPRINT_FONT_CSS : '"Segoe UI", Roboto, sans-serif'}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.lineJoin = 'round';
-      ctx.lineWidth = Math.max(2, uiUnit * 2.8);
-      ctx.strokeStyle = isBlueprint ? 'rgba(15, 45, 92, 0.92)' : '#ffffff';
+      ctx.lineWidth = Math.max(1.2, fontSize * 0.2);
+      ctx.strokeStyle = isBlueprint ? 'rgba(15, 45, 92, 0.9)' : 'rgba(255, 255, 255, 0.85)';
       ctx.strokeText(poly.label, toX(m.centerX), toY(m.centerY));
       ctx.fillStyle = isBlueprint ? '#f0f9ff' : poly.labelColor || poly.stroke;
       ctx.fillText(poly.label, toX(m.centerX), toY(m.centerY));
@@ -1006,7 +1029,7 @@ export function renderPlanViewportToCanvas(
     }
   }
 
-  // Hilfsfunktion: Kästchenloser Text mit feinem Halo
+  // Hilfsfunktion: Kästchenloser Text mit feinem, dezentem Halo
   const drawHaloText = (
     text: string,
     xPx: number,
@@ -1015,57 +1038,84 @@ export function renderPlanViewportToCanvas(
     color: string,
     fontFamily = 'system-ui, -apple-system, sans-serif',
     angleRad = 0,
+    fontWeight: number = 600,
   ) => {
     ctx.save();
     ctx.translate(xPx, yPx);
     if (angleRad) ctx.rotate(angleRad);
-    ctx.font = `700 ${fontPx}px ${isBlueprint ? BLUEPRINT_FONT_CSS : fontFamily}`;
+    ctx.font = `${fontWeight} ${fontPx}px ${isBlueprint ? BLUEPRINT_FONT_CSS : fontFamily}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
-    ctx.strokeStyle = isBlueprint ? 'rgba(15, 45, 92, 0.94)' : 'rgba(255, 255, 255, 0.92)';
-    ctx.lineWidth = Math.max(2, fontPx * 0.28);
+    ctx.strokeStyle = isBlueprint ? 'rgba(15, 45, 92, 0.9)' : 'rgba(255, 255, 255, 0.85)';
+    ctx.lineWidth = Math.max(1.2, fontPx * 0.2);
     ctx.strokeText(text, 0, 0);
     ctx.fillStyle = isBlueprint ? '#f0f9ff' : color;
     ctx.fillText(text, 0, 0);
     ctx.restore();
   };
 
-  // 6. Zonen-Beschriftungen (reiner Text + m²)
-  for (const z of visibleZones) {
-    const stats = computeSingleZoneStats(z, project.zones.cellSizeMm);
-    if (stats.areaSqm <= 0.01) continue;
-    const offset = z.labelOffset ?? { x: 0, y: 0 };
-    const lx = toX(stats.centroidXMm + offset.x);
-    const ly = toY(stats.centroidYMm + offset.y);
-    const titlePx = Math.max(10, uiUnit * 14);
-    const subPx = Math.max(8, uiUnit * 10.5);
-    drawHaloText(z.name, lx, ly - titlePx * 0.45, titlePx, '#1e293b');
-    drawHaloText(
-      `${stats.areaSqm.toFixed(1).replace('.', ',')} m²`,
-      lx,
-      ly + subPx * 0.65,
-      subPx,
-      '#334155',
-      'ui-monospace, Consolas, monospace',
-    );
+  // 6. Zonen-Beschriftungen (dezent nach DIN-Planbeschriftung, unabhängig von A4/A3)
+  if (typo.showLabels) {
+    for (const z of visibleZones) {
+      const stats = computeSingleZoneStats(z, project.zones.cellSizeMm);
+      if (stats.areaSqm <= 0.01) continue;
+      const offset = z.labelOffset ?? { x: 0, y: 0 };
+      const lx = toX(stats.centroidXMm + offset.x);
+      const ly = toY(stats.centroidYMm + offset.y);
+      const titlePx = typo.zoneTitlePx;
+      const subPx = typo.zoneAreaPx;
+      drawHaloText(z.name, lx, ly - titlePx * 0.48, titlePx, '#1e293b', undefined, 0, 600);
+      drawHaloText(
+        `${stats.areaSqm.toFixed(1).replace('.', ',')} m²`,
+        lx,
+        ly + subPx * 0.68,
+        subPx,
+        '#475569',
+        'ui-monospace, Consolas, monospace',
+        0,
+        500,
+      );
+    }
+
+    // 7. Arbeitsplatz-Beschriftungen (kästchenlos!) + Einzel-Item-Beschriftungen (nur wenn ungruppiert!)
+    for (const it of visibleItems) {
+      if (it.groupId || !it.label || !it.label.trim()) continue;
+      const labelText = it.label.trim();
+      let fontPx = typo.itemBasePx;
+      const tpl = resolveTemplate(it.templateId);
+      if (tpl) {
+        const effParts = getItemEffectiveParts(tpl, it);
+        const bodyParts = effParts.filter((p) => p.role === 'body');
+        const b = getWorldBoundsForParts(
+          bodyParts.length > 0 ? bodyParts : effParts,
+          it.x,
+          it.y,
+          it.rotation,
+        );
+        const itemWpx = (b.maxX - b.minX) * pxPerMm;
+        if (itemWpx > 4) {
+          ctx.save();
+          ctx.font = `500 ${fontPx}px ${isBlueprint ? BLUEPRINT_FONT_CSS : 'system-ui, -apple-system, sans-serif'}`;
+          const measured = ctx.measureText(labelText).width;
+          ctx.restore();
+          const maxLabelW = itemWpx * 0.94 * Math.max(1, typo.labelScale);
+          if (measured > maxLabelW && measured > 0) {
+            fontPx = Math.max(typo.itemMinPx, fontPx * (maxLabelW / measured));
+          }
+        }
+      }
+      drawHaloText(labelText, toX(it.x), toY(it.y), fontPx, '#1e293b', undefined, 0, 500);
+    }
+
+    for (const w of visibleWorkstations) {
+      const lx = toX(w.centerX + w.ws.labelOffset.x);
+      const ly = toY(w.centerY + w.ws.labelOffset.y);
+      drawHaloText(w.ws.name, lx, ly, typo.workstationPx, '#1e293b', undefined, 0, 600);
+    }
   }
 
-  // 7. Arbeitsplatz-Beschriftungen (kästchenlos!) + Einzel-Item-Beschriftungen (nur wenn ungruppiert!)
-  for (const it of visibleItems) {
-    if (it.groupId || !it.label || !it.label.trim()) continue;
-    const fontPx = Math.max(8.5, uiUnit * 10.5);
-    drawHaloText(it.label.trim(), toX(it.x), toY(it.y), fontPx, '#0f172a');
-  }
-
-  for (const w of visibleWorkstations) {
-    const lx = toX(w.centerX + w.ws.labelOffset.x);
-    const ly = toY(w.centerY + w.ws.labelOffset.y);
-    const fontPx = Math.max(9.5, uiUnit * 12);
-    drawHaloText(w.ws.name, lx, ly, fontPx, '#0f172a');
-  }
-
-  // 8. Technische Maßlinien für Handwerker (rein ebenengesteuert)
+  // 8. Technische Maßlinien für Handwerker (feine CAD-Strichstärken in realen Papier-mm)
   if (options.includeDimensions) {
     for (const d of project.dimensions) {
       if (!isLayerEffectivelyVisible(d.layerId, project.layers)) continue;
@@ -1082,8 +1132,8 @@ export function renderPlanViewportToCanvas(
       const nx = -uy;
       const ny = ux;
 
-      const tickHalf = Math.max(4, uiUnit * 6.5);
-      const slashHalf = Math.max(2.5, uiUnit * 4.2);
+      const tickHalf = typo.dimTickHalfPx;
+      const slashHalf = typo.dimSlashHalfPx;
       const sx = (ux + nx) * 0.7071 * slashHalf;
       const sy = (uy + ny) * 0.7071 * slashHalf;
 
@@ -1092,7 +1142,7 @@ export function renderPlanViewportToCanvas(
       ctx.save();
       ctx.globalAlpha = dimOpacity;
       ctx.strokeStyle = dimColor;
-      ctx.lineWidth = Math.max(1, uiUnit * 1.4);
+      ctx.lineWidth = typo.dimLineWidthPx;
       ctx.beginPath();
       ctx.moveTo(x1, y1);
       ctx.lineTo(x2, y2);
@@ -1104,7 +1154,7 @@ export function renderPlanViewportToCanvas(
       ctx.stroke();
 
       // 45°-Architektur-Schrägstriche
-      ctx.lineWidth = Math.max(1.3, uiUnit * 1.8);
+      ctx.lineWidth = typo.dimSlashWidthPx;
       ctx.beginPath();
       ctx.moveTo(x1 - sx, y1 - sy);
       ctx.lineTo(x1 + sx, y1 + sy);
@@ -1119,7 +1169,7 @@ export function renderPlanViewportToCanvas(
         angleRad += Math.PI;
         flipNormal = -1;
       }
-      const textOff = Math.max(8, uiUnit * 10);
+      const textOff = typo.dimTextOffsetPx;
       const tx = (x1 + x2) / 2 - nx * flipNormal * textOff;
       const ty = (y1 + y2) / 2 - ny * flipNormal * textOff;
       const labelTxt = d.label
@@ -1129,18 +1179,21 @@ export function renderPlanViewportToCanvas(
         labelTxt,
         tx,
         ty,
-        Math.max(9, uiUnit * 11.5),
+        typo.dimFontPx,
         dimColor,
         'ui-monospace, Consolas, monospace',
         angleRad,
+        500,
       );
     }
   }
 
-  // 9. Freie Beschriftungen, Kommentare & Sprechblasen (rein ebenengesteuert)
-  const visibleAnnotations = (project.annotations ?? [])
-    .filter((a) => isLayerEffectivelyVisible(a.layerId, project.layers))
-    .sort((a, b) => (layerZOrder.get(a.layerId) ?? 0) - (layerZOrder.get(b.layerId) ?? 0));
+  // 9. Freie Beschriftungen, Kommentare & Sprechblasen (rein ebenengesteuert; bei Beschriftungen=Aus ausgeblendet)
+  const visibleAnnotations = typo.showLabels
+    ? (project.annotations ?? [])
+        .filter((a) => isLayerEffectivelyVisible(a.layerId, project.layers))
+        .sort((a, b) => (layerZOrder.get(a.layerId) ?? 0) - (layerZOrder.get(b.layerId) ?? 0))
+    : [];
 
   for (const ann of visibleAnnotations) {
     const layerOp = getLayerEffectiveOpacity(ann.layerId, project.layers);
@@ -1313,6 +1366,7 @@ export function renderCompleteSheetToCanvas(
     Math.round(mm(geometry.mapBox.width)),
     Math.round(mm(geometry.mapBox.height)),
     options,
+    geometry.mapBox.width,
   );
   ctx.drawImage(mapCanvas, mm(geometry.mapBox.x), mm(geometry.mapBox.y));
 
@@ -1629,6 +1683,7 @@ export async function exportPlanToPdf(
     mapPxW,
     mapPxH,
     options,
+    geometry.mapBox.width,
   );
   const mapDataUrl = mapCanvas.toDataURL('image/png');
   pdf.addImage(

@@ -56,7 +56,7 @@ npm run build:singlefile # tsc -b && vite build --mode singlefile (Einzel-HTML d
 | Ebenen-Baum, Ampel-Sperre & Z-Order | `src/utils/layerTree.ts`, `src/components/LayerTreePanel.tsx` |
 | Standardbibliothek | `src/data/standardLibrary.json`, `src/data/defaultTemplates.ts` |
 | Changelog, Hilfe & Versions-Popup | `src/data/changelog.ts`, `src/components/ChangelogModal.tsx`, `src/components/HelpModal.tsx` |
-| PDF / PNG / CSV Export | `src/utils/planExport.ts`, `src/components/ExportModal.tsx` |
+| PDF / PNG / CSV Export | `src/utils/planExport.ts`, `src/utils/exportTypography.ts`, `src/components/ExportModal.tsx` |
 | Unit-Tests (Vitest) | `src/utils/__tests__/*.test.ts` |
 
 Ausführliche Architekturerklärungen stehen in [ARCHITECTURE.md](ARCHITECTURE.md).

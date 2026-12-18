@@ -17,6 +17,7 @@ import {
   exportPlanToPng,
   loadImageAsync,
   renderCompleteSheetToCanvas,
+  type ExportLabelScale,
   type ExportOptions,
   type ExportStyle,
   type PaperFormat,
@@ -25,6 +26,14 @@ import {
   type SheetGeometry,
 } from '../utils/planExport';
 import { formatLengthMm } from '../utils/units';
+
+const LABEL_SCALE_OPTIONS: { value: ExportLabelScale; label: string; title: string }[] = [
+  { value: 0, label: 'Aus', title: 'Alle Plan-Beschriftungen im Export ausblenden' },
+  { value: 0.75, label: '75 %', title: 'Sehr dezente Beschriftungen (75 %)' },
+  { value: 1, label: '100 %', title: 'Standard-Planbeschriftung (100 %)' },
+  { value: 1.25, label: '125 %', title: 'Etwas größere Beschriftungen (125 %)' },
+  { value: 1.5, label: '150 %', title: 'Große Beschriftungen für bessere Lesbarkeit (150 %)' },
+];
 
 const SCALE_OPTIONS: { value: ScaleMode; label: string }[] = [
   { value: 'fit', label: 'Automatisch einpassen' },
@@ -51,6 +60,7 @@ export const ExportModal: React.FC = () => {
   const [orientation, setOrientation] = useState<PaperOrientation>('landscape');
   const [scaleMode, setScaleMode] = useState<ScaleMode>('fit');
   const [exportStyle, setExportStyle] = useState<ExportStyle>('color');
+  const [labelScale, setLabelScale] = useState<ExportLabelScale>(1);
   const [cropMode, setCropMode] = useState<'all' | 'custom'>('all');
 
   const [includeFloorPlan, setIncludeFloorPlan] = useState(true);
@@ -107,6 +117,7 @@ export const ExportModal: React.FC = () => {
     orientation,
     scaleMode,
     exportStyle,
+    labelScale,
     cropMode: cropMode === 'custom' && exportCropRect ? 'custom' : 'all',
     cropRect: exportCropRect,
     includeFloorPlan,
@@ -159,6 +170,7 @@ export const ExportModal: React.FC = () => {
     orientation,
     scaleMode,
     exportStyle,
+    labelScale,
     cropMode,
     exportCropRect,
     includeFloorPlan,
@@ -540,6 +552,37 @@ export const ExportModal: React.FC = () => {
                   />
                   Dezentes Meterraster im Hintergrund
                 </label>
+              </div>
+
+              <div className="pt-2 mt-1.5 border-t border-slate-200 space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] text-slate-600">
+                  <span className="font-semibold text-slate-700">Beschriftungen</span>
+                  <span className="font-mono text-[10px] text-slate-500">
+                    {labelScale === 0 ? 'Ausgeblendet' : `${Math.round(labelScale * 100)} %`}
+                  </span>
+                </div>
+                <div className="grid grid-cols-5 gap-1">
+                  {LABEL_SCALE_OPTIONS.map((opt) => {
+                    const active = labelScale === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setLabelScale(opt.value)}
+                        title={opt.title}
+                        className={`py-1 rounded text-[11px] font-semibold border transition-colors ${
+                          active
+                            ? opt.value === 0
+                              ? 'bg-slate-700 text-white border-slate-800'
+                              : 'bg-indigo-700 text-white border-indigo-800'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           </div>
