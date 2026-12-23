@@ -49,8 +49,9 @@ npm run build:singlefile # tsc -b && vite build --mode singlefile (Einzel-HTML d
 | Aufgabe | Dateien |
 | :--- | :--- |
 | Datenmodell & Typen | `src/types/layout.ts`, `docs/FILE_FORMATS.md` |
-| State, Aktionen, Undo/Redo | `src/store/useLayoutStore.ts` |
+| State, Aktionen, Undo/Redo | `src/store/useLayoutStore.ts`, `src/store/slices/*.ts` |
 | Panel-Docking, Toolbox-API & 2. Monitor | `src/registry/panels.tsx`, `src/registry/defaultPanelLayouts.ts`, `src/store/useWorkspaceLayout.ts`, `src/components/PanelBox.tsx`, `src/components/ExternalPanelsWindow.tsx` |
+| Eigenschaften-Inspektor & Tastenkürzel | `src/components/InspectorPanel.tsx`, `src/components/inspector/*.tsx` |
 | Canvas, Drag/Rotate, Snap, Lineal | `src/components/CanvasStage.tsx`, `src/components/FreePolygonShape.tsx` |
 | Geometrie, Union & PowerToys-Raycasting | `src/utils/geometry.ts`, `src/utils/polygonUnion.ts`, `src/utils/rulerGeometry.ts` |
 | Grundriss-Import, S/W-Filter & ZSP-Import | `src/utils/floorPlanImport.ts`, `src/utils/floorPlanFilter.ts`, `src/utils/zspImport.ts`, `src/utils/projectFileLoader.ts` |
@@ -58,7 +59,7 @@ npm run build:singlefile # tsc -b && vite build --mode singlefile (Einzel-HTML d
 | Ebenen-Baum, Ampel-Sperre & Z-Order | `src/utils/layerTree.ts`, `src/components/LayerTreePanel.tsx` |
 | Standardbibliothek | `src/data/standardLibrary.json`, `src/data/defaultTemplates.ts` |
 | Changelog, Hilfe & Versions-Popup | `src/data/changelog.ts`, `src/components/ChangelogModal.tsx`, `src/components/HelpModal.tsx` |
-| PDF / PNG / CSV Export | `src/utils/planExport.ts`, `src/utils/exportTypography.ts`, `src/components/ExportModal.tsx` |
+| PDF / PNG / CSV Export | `src/utils/planExport.ts`, `src/utils/export/*.ts`, `src/utils/exportTypography.ts`, `src/components/ExportModal.tsx` |
 | Unit-Tests (Vitest) | `src/utils/__tests__/*.test.ts` |
 
 Ausführliche Architekturerklärungen stehen in [ARCHITECTURE.md](ARCHITECTURE.md).

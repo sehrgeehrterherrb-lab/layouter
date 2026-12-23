@@ -26,7 +26,8 @@ src/
 ├── types/
 │   └── layout.ts                    # Zentrales TypeScript-Datenmodell (Project, Layer, Item, ActiveTool, FloorPlanFilter ...)
 ├── store/
-│   ├── useLayoutStore.ts            # Zustand-Store für Projekt, Bibliothek, Auswahl, Ampel-Ebenen, Undo/Redo
+│   ├── useLayoutStore.ts            # Zustand-Store-Fassade (kombiniert alle Fach-Slices zu einem Store)
+│   ├── slices/                      # Fach-Slices (projectHistory, timeMachine, floorPlan, layer, library, selectionItem, clipboard, zone, annotation, photo, polygon, templateConversion, viewSettings) + helpers/types
 │   ├── useWorkspaceLayout.ts        # Zustand-Store für Panel-Docking, Floating-/External-Fenster & Spaltenbreiten
 │   └── useToastStore.ts             # Globale Benachrichtigungs-Toasts (Speichern, Import, Hinweise)
 ├── registry/
@@ -44,7 +45,8 @@ src/
 │   ├── LayerTreePanel.tsx           # Ebenen- & Variantenbaum mit Ampel-Sperre, Deckkraft-Regler, Grundriss-Import & S/W-Filter
 │   ├── LayerSelectOptions.tsx       # Hierarchische Ebenen-Dropdown-Optionen mit Varianten-Pfaden
 │   ├── LibrarySidebar.tsx           # 2-Namespace-Bibliothek (einklappbare Kategorien, Suche, `.layouter-bib` Import/Export)
-│   ├── InspectorPanel.tsx           # Eigenschaften-Inspektor (Item, Gruppe/Mehrfachauswahl, Form, Maß, Text) & Tastenkürzel
+│   ├── InspectorPanel.tsx           # Verteiler-Fassade für Eigenschaften-Inspektor & Tastenkürzel
+│   ├── inspector/                   # Auswahl-spezifische Inspektor-Komponenten (Item, Workstation, MultiItem, Dimension, Annotation, Polygon, MultiPolygon, Photo, Empty, Shortcuts, GroupTransformControls)
 │   ├── ShapesPanel.tsx              # Toolbox „Formen zeichnen“ (Rechteck, Kreis, Linie, Polygon, Union, Presets, Winkel-Snap)
 │   ├── ToolsPanel.tsx               # Toolbox „Maße & Beschriftungen“ (Maßlinien, Text/Box/Sprechblase)
 │   ├── ZonesPanel.tsx               # Toolbox „Bereiche / Zonen“ (Pinsel, Radiergummi, Vektor-Glättung, m²)
@@ -70,7 +72,8 @@ src/
     ├── polygonUnion.ts              # Geometrisches Verschmelzen (Union) ausgewählter Formen/Polygone
     ├── rulerGeometry.ts             # Vektor-Raycasting für das PowerToys-Lineal (Gangbreiten & 4-Wege-Objektabstände)
     ├── layerTree.ts                 # Baum-Sichtbarkeit, Ampel-Sperre, Deckkraft-Vererbung & Painter-Order (Z-Index)
-    ├── planExport.ts                # Maßstabsgetreuer PDF/PNG/CSV-Export (Farbe, S/W, Blaupause, Papier-mm-Typografie)
+    ├── planExport.ts                # Re-Export-Fassade für PDF/PNG/CSV-Export
+    ├── export/                      # Modulare Export-Pipeline (`types`, `palette`, `layout`, `assets`, `viewportRenderer`, `sheetRenderer`, `pdfExport`, `pngExport`, `csvExport`)
     ├── exportTypography.ts          # Reine DIN-Schrift- & Maßlinien-Metriken in Papier-mm (A4/A3-konsistent, skalierbar)
     ├── floorPlanImport.ts           # Offline-Import von PNG, JPG, SVG & PDF (via pdfjs-dist)
     ├── floorPlanFilter.ts           # Zerstörungsfreie Grundriss-Filter (Graustufen, S/W-Schwellwert) & Radiergummi-Renderer
