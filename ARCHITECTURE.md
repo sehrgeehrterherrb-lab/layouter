@@ -38,7 +38,8 @@ src/
 │   ├── defaultTemplates.ts          # Lädt & konvertiert `standardLibrary.json` in `EquipmentTemplate[]`
 │   └── changelog.ts                 # Versions-Historie & `APP_VERSION` (automatisch aus dem obersten Eintrag)
 ├── components/
-│   ├── CanvasStage.tsx              # Interaktive 2D-Konva-Zeichenfläche (5 Layer, Zero-Render Drag/Rotate/Lineal/Radiergummi)
+│   ├── CanvasStage.tsx              # Orchestrator der 2D-Konva-Zeichenfläche (Refs, Store-Selektoren, Wheel/Drop, 5-Layer-<Stage>)
+│   ├── canvas/                      # Modulare Canvas-Hooks (`useSnapGuides`, `useMultiDragSession`, `useRotationInteraction`, `useRulerInteraction`, `useZoneBrushInteraction`, `useDrawingInteractions`), 5 Konva-Layer (`BackgroundLayer`, `UnderlayShapesLayer`, `ItemsLayer`, `ForegroundLayer`, `OverlayLayer`), `rulerRenderer`, `CanvasBanners` & `types`
 │   ├── Toolbar.tsx                  # Kompakte Corporate-Ribbon-Leiste (Datei, Undo/Redo, Maus-Modi, Transform, Snap, Raster, Monitor-Popout)
 │   ├── PanelBox.tsx                 # Gemeinsamer Container für alle andock-, abdock- & auslagerbaren Toolboxes
 │   ├── ExternalPanelsWindow.tsx     # Multimonitor-Popout-Fenster (`window.open` + React-Portal + Stylesheet-Sync)

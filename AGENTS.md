@@ -19,7 +19,7 @@ npm run build:singlefile # tsc -b && vite build --mode singlefile (Einzel-HTML d
 1. **Alle Koordinaten & Maße intern in Millimetern (`mm`):**
    - Niemals Pixel als gespeicherte Fachwerte verwenden. Bildschirm-Abstände im Konva-Canvas immer über `/ scale` bzw. `* (1 / scale)` skalieren.
 2. **Zero-Render bei hochfrequenten Canvas-Events:**
-   - In `CanvasStage.tsx` dürfen `onMouseMove`, `onDragMove` (Multi-Drag, Einzel-/Gruppen-Rotation), Cursor-Koordinaten, Zonen-Pinselvorschau und das PowerToys-Lineal **keinen** React-`useState` pro Frame triggern.
+   - In `CanvasStage.tsx` und `src/components/canvas/*` dürfen `onMouseMove`, `onDragMove` (Multi-Drag, Einzel-/Gruppen-Rotation), Cursor-Koordinaten, Zonen-Pinselvorschau und das PowerToys-Lineal **keinen** React-`useState` pro Frame triggern.
    - Stattdessen Konva-Node-Refs (`itemNodeRefs`, `polyNodeRefs`, `wsBorderNodeRefs`, `wsLabelNodeRefs`, `pivotGroupRef`, `rulerShapeRef`, `zoneCursorRef`) bzw. DOM-Refs (`coordTextRef`) direkt aktualisieren + `.batchDraw()`, und erst in `onDragEnd` einmalig in `useLayoutStore` committen.
 3. **Grundrissbild & Foto-Assets nie in Undo/Redo oder Zeitreise duplizieren:**
    - In `src/store/useLayoutStore.ts` für History-Snapshots immer `cloneProjectForHistory(project)` verwenden (nicht rohes `structuredClone(project)`), damit `floorPlan.imageDataUrl` und `photoAssets` als unveränderliche String-Referenzen geteilt bleiben.
@@ -52,7 +52,7 @@ npm run build:singlefile # tsc -b && vite build --mode singlefile (Einzel-HTML d
 | State, Aktionen, Undo/Redo | `src/store/useLayoutStore.ts`, `src/store/slices/*.ts` |
 | Panel-Docking, Toolbox-API & 2. Monitor | `src/registry/panels.tsx`, `src/registry/defaultPanelLayouts.ts`, `src/store/useWorkspaceLayout.ts`, `src/components/PanelBox.tsx`, `src/components/ExternalPanelsWindow.tsx` |
 | Eigenschaften-Inspektor & Tastenkürzel | `src/components/InspectorPanel.tsx`, `src/components/inspector/*.tsx` |
-| Canvas, Drag/Rotate, Snap, Lineal | `src/components/CanvasStage.tsx`, `src/components/FreePolygonShape.tsx` |
+| Canvas, Drag/Rotate, Snap, Lineal | `src/components/CanvasStage.tsx`, `src/components/canvas/*`, `src/components/FreePolygonShape.tsx` |
 | Geometrie, Union & PowerToys-Raycasting | `src/utils/geometry.ts`, `src/utils/polygonUnion.ts`, `src/utils/rulerGeometry.ts` |
 | Grundriss-Import, S/W-Filter & ZSP-Import | `src/utils/floorPlanImport.ts`, `src/utils/floorPlanFilter.ts`, `src/utils/zspImport.ts`, `src/utils/projectFileLoader.ts` |
 | ZIP-Archiv, Zeitreise & Fotos auf Ebenen | `src/utils/projectArchive.ts`, `src/utils/timeMachine.ts`, `src/utils/photoUtils.ts`, `src/components/TimeMachineBar.tsx`, `src/components/PhotoShape.tsx`, `src/components/PhotoCropModal.tsx` |
