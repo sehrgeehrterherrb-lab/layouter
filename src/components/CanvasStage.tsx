@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import React, { useImperativeHandle, useMemo, useRef } from 'react';
 import { Stage } from 'react-konva';
 import Konva from 'konva';
 
@@ -6,39 +6,17 @@ import Konva from 'konva';
 Konva.dragButtons = [0];
 
 import { useLayoutStore } from '../store/useLayoutStore';
-import {
-  getFreeShapeMetrics,
-  getItemEffectiveParts,
-  getWorldBoundsForParts,
-} from '../utils/geometry';
 import { formatLengthMm } from '../utils/units';
-import {
-  ROOT_FLOORPLAN_LAYER_ID,
-  getLayerEffectiveOpacity,
-  getLayerZOrderMap,
-  isLayerEffectivelyLocked,
-  isLayerEffectivelyVisible,
-} from '../utils/layerTree';
-import {
-  computeSingleZoneStats,
-  renderRasterZoneToOffscreenCanvas,
-} from '../utils/zoneCanvas';
 import type { RulerAutoResult } from '../utils/rulerGeometry';
-import {
-  buildProcessedFloorPlanSource,
-  DEFAULT_FLOORPLAN_BW_THRESHOLD,
-} from '../utils/floorPlanFilter';
-import { computeAutoContentBoundsMm } from '../utils/planExport';
-import {
-  DEFAULT_SCALE,
-  MAX_SCALE,
-  MIN_SCALE,
-  type CanvasNodeRefs,
-  type CanvasStageHandle,
-  type DragRulerState,
-  type RulerMeasureState,
-  type WsBoundsEntry,
+import type {
+  CanvasNodeRefs,
+  CanvasStageHandle,
+  DragRulerState,
+  RulerMeasureState,
+  WsBoundsEntry,
 } from './canvas/types';
+import { useCanvasViewport } from './canvas/useCanvasViewport';
+import { useCanvasSceneData } from './canvas/useCanvasSceneData';
 import { useSnapGuides } from './canvas/useSnapGuides';
 import { useRulerInteraction } from './canvas/useRulerInteraction';
 import { useMultiDragSession } from './canvas/useMultiDragSession';
@@ -57,15 +35,6 @@ export type { CanvasStageHandle } from './canvas/types';
 export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<Konva.Stage>(null);
-
-  const [stageSize, setStageSize] = useState({ width: 800, height: 600 });
-  const [scale, setScale] = useState(DEFAULT_SCALE);
-  const [stagePos, setStagePos] = useState({ x: 120, y: 120 });
-
-  const [isSpaceDown, setIsSpaceDown] = useState(false);
-  const [isAltDown, setIsAltDown] = useState(false);
-  const [isPanning, setIsPanning] = useState(false);
-  const panStartRef = useRef<{ x: number; y: number; stageX: number; stageY: number } | null>(null);
 
   // Konva Layer- & Node-Refs für synchrone Zero-Render Multi-Drag / Live-Rotation / Lineal / Pinsel
   const bgLayerRef = useRef<Konva.Layer>(null);
@@ -92,6 +61,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   // Zero-Render Cursor-Koordinaten im DOM
   const coordContainerRef = useRef<HTMLDivElement | null>(null);
   const coordTextRef = useRef<HTMLSpanElement | null>(null);
+  const clearMarqueeRef = useRef<() => void>(() => {});
 
   const nodeRefs = useMemo<CanvasNodeRefs>(
     () => ({
@@ -119,8 +89,6 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     }),
     [],
   );
-
-  const [floorPlanImg, setFloorPlanImg] = useState<HTMLImageElement | null>(null);
 
   const liveProject = useLayoutStore((s) => s.project);
   const timeMachinePreviewProject = useLayoutStore((s) => s.timeMachinePreviewProject);
@@ -198,108 +166,62 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   const isExportCropTool = activeTool === 'export-area';
   const zonesOpacity = project.zones.opacity ?? 0.38;
 
-  const selectedSet = useMemo(() => new Set(selectedItemIds), [selectedItemIds]);
-  const selectedPolygonSet = useMemo(() => new Set(selectedPolygonIds), [selectedPolygonIds]);
-  const layerZOrder = useMemo(() => getLayerZOrderMap(project.layers), [project.layers]);
+  const viewport = useCanvasViewport({
+    containerRef,
+    stageRef,
+    floorPlanImageDataUrl: project.floorPlan.imageDataUrl,
+    isZoneTool,
+    zoneBrushRadiusCells,
+    setZoneBrushRadiusCells,
+    onWindowBlurExtra: () => clearMarqueeRef.current(),
+  });
 
-  // Sichtbare Zonen (rein über Ebenen-Sichtbarkeit gesteuert!)
-  const visibleZonesData = useMemo(() => {
-    return project.zones.definitions
-      .filter((z) => isLayerEffectivelyVisible(z.layerId, project.layers))
-      .sort((a, b) => (layerZOrder.get(a.layerId) ?? 0) - (layerZOrder.get(b.layerId) ?? 0))
-      .map((z) => {
-        const isSmoothed =
-          Boolean(z.smoothedPolygons && z.smoothedPolygons.length > 0) && (z.smoothLevel ?? 0) > 0;
-        const raster = !isSmoothed
-          ? renderRasterZoneToOffscreenCanvas(z, project.zones.cellSizeMm)
-          : null;
-        const stats = computeSingleZoneStats(z, project.zones.cellSizeMm);
-        const layerOpacity = getLayerEffectiveOpacity(z.layerId, project.layers);
-        const locked = isLayerEffectivelyLocked(z.layerId, project.layers);
-        return { zone: z, isSmoothed, raster, stats, layerOpacity, locked };
-      });
-  }, [layerZOrder, project.layers, project.zones.cellSizeMm, project.zones.definitions]);
-
-  const visibleItems = useMemo(
-    () =>
-      project.items
-        .filter((it) => isLayerEffectivelyVisible(it.layerId, project.layers))
-        .sort((a, b) => (layerZOrder.get(a.layerId) ?? 0) - (layerZOrder.get(b.layerId) ?? 0)),
-    [layerZOrder, project.items, project.layers],
+  useImperativeHandle(
+    ref,
+    () => ({
+      resetView: viewport.resetView,
+      getViewportCenterMm: viewport.getViewportCenterMm,
+    }),
+    [viewport.resetView, viewport.getViewportCenterMm],
   );
 
-  const visibleDimensions = useMemo(
-    () =>
-      project.dimensions
-        .filter((d) => isLayerEffectivelyVisible(d.layerId, project.layers))
-        .sort((a, b) => (layerZOrder.get(a.layerId) ?? 0) - (layerZOrder.get(b.layerId) ?? 0)),
-    [layerZOrder, project.dimensions, project.layers],
-  );
+  const scene = useCanvasSceneData({
+    project,
+    floorPlanImg: viewport.floorPlanImg,
+    selectedItemIds,
+    selectedPolygonIds,
+    editingGroupId,
+    activeZoneId,
+    showClearance,
+    scale: viewport.scale,
+    resolveTemplate,
+  });
 
-  const visibleAnnotations = useMemo(
-    () =>
-      (project.annotations ?? [])
-        .filter((a) => isLayerEffectivelyVisible(a.layerId, project.layers))
-        .sort((a, b) => (layerZOrder.get(a.layerId) ?? 0) - (layerZOrder.get(b.layerId) ?? 0)),
-    [layerZOrder, project.annotations, project.layers],
-  );
-
-  const visiblePhotos = useMemo(
-    () =>
-      (project.photos ?? [])
-        .filter((ph) => isLayerEffectivelyVisible(ph.layerId, project.layers))
-        .sort((a, b) => (layerZOrder.get(a.layerId) ?? 0) - (layerZOrder.get(b.layerId) ?? 0)),
-    [layerZOrder, project.photos, project.layers],
-  );
-
-  const visiblePolygons = useMemo(
-    () =>
-      (project.polygons ?? [])
-        .filter(
-          (p) =>
-            isLayerEffectivelyVisible(p.layerId, project.layers) &&
-            (p.role !== 'clearance' || showClearance),
-        )
-        .sort((a, b) => (layerZOrder.get(a.layerId) ?? 0) - (layerZOrder.get(b.layerId) ?? 0)),
-    [layerZOrder, project.layers, project.polygons, showClearance],
-  );
-
-  const floorplanPolygons = useMemo(
-    () => visiblePolygons.filter((p) => p.layerId === ROOT_FLOORPLAN_LAYER_ID),
-    [visiblePolygons],
-  );
-  const foregroundPolygons = useMemo(
-    () => visiblePolygons.filter((p) => p.layerId !== ROOT_FLOORPLAN_LAYER_ID),
-    [visiblePolygons],
-  );
-
-  // Gefiltertes & radiertes Grundriss-Bild (zerstörungsfrei gecacht für Canvas + Lineal)
-  const processedFloorPlanImg = useMemo(() => {
-    if (!floorPlanImg) return null;
-    const fpData = project.floorPlan;
-    return buildProcessedFloorPlanSource(floorPlanImg, {
-      mode: fpData.displayMode ?? 'color',
-      bwThreshold: fpData.bwThreshold ?? DEFAULT_FLOORPLAN_BW_THRESHOLD,
-      eraserOps: fpData.eraserOps,
+  // Basis-Positionen der Arbeitsplatz-Rahmen, -Labels & Dreh-Pivot aktuell halten (Zero-Render Multi-Drag/Rotate)
+  wsBoundsMapRef.current.clear();
+  for (const entry of scene.visibleWorkstations) {
+    wsBoundsMapRef.current.set(entry.ws.id, {
+      borderX: entry.bounds.minX - 120,
+      borderY: entry.bounds.minY - 120,
+      labelX: entry.bounds.centerX + entry.ws.labelOffset.x,
+      labelY: entry.bounds.centerY + entry.ws.labelOffset.y,
     });
-  }, [
-    floorPlanImg,
-    project.floorPlan.displayMode,
-    project.floorPlan.bwThreshold,
-    project.floorPlan.eraserOps,
-  ]);
+  }
+  pivotBaseRef.current = scene.multiSelectionPivot
+    ? { cx: scene.multiSelectionPivot.cx, cy: scene.multiSelectionPivot.cy }
+    : null;
 
   // Modulare Interaktions-Hooks (alle hochfrequenten Pfade 100 % Zero-Render)
   const snap = useSnapGuides({
-    scale,
+    scale: viewport.scale,
     snapEnabled,
-    isAltDown,
+    isAltDown: viewport.isAltDown,
     polygonAngleSnap,
     showClearance,
     gridSizeMm,
     projectItems: project.items,
-    visibleItems,
-    visiblePolygons,
+    visibleItems: scene.visibleItems,
+    visiblePolygons: scene.visiblePolygons,
     resolveTemplate,
   });
 
@@ -308,20 +230,20 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     isRulerTool,
     showLiveDragDistances,
     showClearance,
-    scale,
+    scale: viewport.scale,
     floorPlan: project.floorPlan,
-    processedFloorPlanImg,
+    processedFloorPlanImg: scene.processedFloorPlanImg,
     layers: project.layers,
-    visibleItems,
-    visiblePolygons,
+    visibleItems: scene.visibleItems,
+    visiblePolygons: scene.visiblePolygons,
     resolveTemplate,
     snapPointForDimension: snap.snapPointForDimension,
   });
 
   const multiDrag = useMultiDragSession({
     nodeRefs,
-    visibleItems,
-    visiblePolygons,
+    visibleItems: scene.visibleItems,
+    visiblePolygons: scene.visiblePolygons,
     resolveTemplate,
     showClearance,
     floorPlanEdgeMap: ruler.floorPlanEdgeMap,
@@ -335,8 +257,8 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
 
   const rotation = useRotationInteraction({
     nodeRefs,
-    scale,
-    stagePos,
+    scale: viewport.scale,
+    stagePos: viewport.stagePos,
     updateItem,
     rotateSelectionBy,
   });
@@ -359,12 +281,12 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     isDimensionTool,
     isPolygonTool,
     isShapeDrawTool,
-    scale,
+    scale: viewport.scale,
     floorPlan: project.floorPlan,
     layers: project.layers,
     workstations: project.workstations,
-    visibleItems,
-    visiblePolygons,
+    visibleItems: scene.visibleItems,
+    visiblePolygons: scene.visiblePolygons,
     editingGroupId,
     resolveTemplate,
     snapPointForDimension: snap.snapPointForDimension,
@@ -378,178 +300,14 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     selectItemsAndPolygons,
   });
 
-  const { clearMarquee } = drawing;
-
-  // Grundriss-Bild laden
-  useEffect(() => {
-    const url = project.floorPlan.imageDataUrl;
-    if (!url) {
-      setFloorPlanImg(null);
-      return;
-    }
-    const img = new Image();
-    img.onload = () => setFloorPlanImg(img);
-    img.src = url;
-  }, [project.floorPlan.imageDataUrl]);
-
-  // Container-Größe beobachten
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const obs = new ResizeObserver((entries) => {
-      const rect = entries[0]?.contentRect;
-      if (rect) {
-        setStageSize({
-          width: Math.max(200, Math.floor(rect.width)),
-          height: Math.max(200, Math.floor(rect.height)),
-        });
-      }
-    });
-    obs.observe(el);
-    return () => obs.disconnect();
-  }, []);
-
-  // Space & Alt Tasten
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const inInput =
-        target?.tagName === 'INPUT' ||
-        target?.tagName === 'TEXTAREA' ||
-        target?.tagName === 'SELECT';
-      if (e.code === 'Space' && !inInput) {
-        e.preventDefault();
-        setIsSpaceDown(true);
-      }
-      if (e.key === 'Alt') setIsAltDown(true);
-    };
-    const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === 'Space') setIsSpaceDown(false);
-      if (e.key === 'Alt') setIsAltDown(false);
-    };
-    const onBlur = () => {
-      setIsSpaceDown(false);
-      setIsAltDown(false);
-      setIsPanning(false);
-      clearMarquee();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
-    window.addEventListener('blur', onBlur);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
-      window.removeEventListener('blur', onBlur);
-    };
-  }, [clearMarquee]);
-
-  const resetView = useCallback(() => {
-    const state = useLayoutStore.getState();
-    const fp = state.project.floorPlan;
-    if (fp.imageWidthPx && fp.imageHeightPx && fp.pxPerMm) {
-      const wMm = fp.imageWidthPx / fp.pxPerMm;
-      const hMm = fp.imageHeightPx / fp.pxPerMm;
-      const fitScale = Math.min(
-        (stageSize.width - 80) / wMm,
-        (stageSize.height - 80) / hMm,
-      );
-      const clamped = Math.max(MIN_SCALE, Math.min(MAX_SCALE, fitScale));
-      setScale(clamped);
-      setStagePos({
-        x: (stageSize.width - wMm * clamped) / 2 - fp.offsetX * clamped,
-        y: (stageSize.height - hMm * clamped) / 2 - fp.offsetY * clamped,
-      });
-    } else {
-      const hasAnyContent =
-        state.project.items.length > 0 ||
-        (state.project.polygons?.length ?? 0) > 0 ||
-        state.project.dimensions.length > 0 ||
-        (state.project.annotations?.length ?? 0) > 0 ||
-        state.project.zones.definitions.length > 0;
-      if (!hasAnyContent) {
-        setScale(DEFAULT_SCALE);
-        setStagePos({
-          x: stageSize.width / 2 - 5000 * DEFAULT_SCALE,
-          y: stageSize.height / 2 - 3000 * DEFAULT_SCALE,
-        });
-        return;
-      }
-      const bounds = computeAutoContentBoundsMm(state.project, state.resolveTemplate, {
-        includeFloorPlan: true,
-        includeZones: true,
-        includeDimensions: true,
-      });
-      const fitScale = Math.min(
-        (stageSize.width - 80) / Math.max(1000, bounds.width),
-        (stageSize.height - 80) / Math.max(1000, bounds.height),
-      );
-      const clamped = Math.max(MIN_SCALE, Math.min(MAX_SCALE, fitScale));
-      setScale(clamped);
-      setStagePos({
-        x: (stageSize.width - bounds.width * clamped) / 2 - bounds.x * clamped,
-        y: (stageSize.height - bounds.height * clamped) / 2 - bounds.y * clamped,
-      });
-    }
-  }, [stageSize.height, stageSize.width]);
-
-  const getViewportCenterMm = useCallback(() => {
-    return {
-      x: Math.round((stageSize.width / 2 - stagePos.x) / scale),
-      y: Math.round((stageSize.height / 2 - stagePos.y) / scale),
-    };
-  }, [scale, stagePos.x, stagePos.y, stageSize.height, stageSize.width]);
-
-  useImperativeHandle(ref, () => ({ resetView, getViewportCenterMm }), [
-    resetView,
-    getViewportCenterMm,
-  ]);
-
-  const handleWheel = (e: Konva.KonvaEventObject<WheelEvent>) => {
-    e.evt.preventDefault();
-
-    // Shift + Mausrad ändert im Zonen-Modus die Pinselgröße!
-    if (isZoneTool && e.evt.shiftKey) {
-      const delta = e.evt.deltaY > 0 ? -1 : 1;
-      setZoneBrushRadiusCells(zoneBrushRadiusCells + delta);
-      return;
-    }
-
-    const stage = stageRef.current;
-    if (!stage) return;
-    const pointer = stage.getPointerPosition();
-    if (!pointer) return;
-
-    const scaleBy = 1.12;
-    const direction = e.evt.deltaY > 0 ? -1 : 1;
-    const nextScale = Math.max(
-      MIN_SCALE,
-      Math.min(MAX_SCALE, direction > 0 ? scale * scaleBy : scale / scaleBy),
-    );
-
-    const mousePointTo = {
-      x: (pointer.x - stagePos.x) / scale,
-      y: (pointer.y - stagePos.y) / scale,
-    };
-
-    setScale(nextScale);
-    setStagePos({
-      x: pointer.x - mousePointTo.x * nextScale,
-      y: pointer.y - mousePointTo.y * nextScale,
-    });
-  };
+  clearMarqueeRef.current = drawing.clearMarquee;
 
   const handleStageMouseDown = (e: Konva.KonvaEventObject<MouseEvent>) => {
     const isMiddle = e.evt.button === 1;
-    const isPanLeft = (isSpaceDown || isPanTool) && e.evt.button === 0;
+    const isPanLeft = (viewport.isSpaceDown || isPanTool) && e.evt.button === 0;
     if (isMiddle || isPanLeft) {
       e.evt.preventDefault();
-      setIsPanning(true);
-      panStartRef.current = {
-        x: e.evt.clientX,
-        y: e.evt.clientY,
-        stageX: stagePos.x,
-        stageY: stagePos.y,
-      };
+      viewport.startPan(e.evt.clientX, e.evt.clientY);
       return;
     }
 
@@ -557,44 +315,37 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     if (!stage) return;
     const pointer = stage.getPointerPosition();
     if (!pointer) return;
-    const xMm = (pointer.x - stagePos.x) / scale;
-    const yMm = (pointer.y - stagePos.y) / scale;
+    const xMm = (pointer.x - viewport.stagePos.x) / viewport.scale;
+    const yMm = (pointer.y - viewport.stagePos.y) / viewport.scale;
 
     if (isRulerTool && e.evt.button === 0) {
       ruler.handleRulerMouseDown(xMm, yMm);
       return;
     }
-
     if (isZoneTool && (e.evt.button === 0 || e.evt.button === 2)) {
       zoneBrush.handleZoneMouseDown(xMm, yMm, e.evt.button);
       return;
     }
-
     if (isExportCropTool && e.evt.button === 0) {
       drawing.startExportCrop(xMm, yMm);
       return;
     }
-
     if (isDimensionTool && e.evt.button === 0) {
       drawing.handleDimensionClick(xMm, yMm, e.evt.shiftKey);
       return;
     }
-
     if (isShapeDrawTool && e.evt.button === 0) {
       drawing.startShapeDraw(xMm, yMm);
       return;
     }
-
     if (isPolygonTool && e.evt.button === 0) {
       drawing.handlePolygonClick(xMm, yMm, e.evt.detail, e.evt.shiftKey);
       return;
     }
-
     if (activeTool === 'calibrate' && e.evt.button === 0) {
       drawing.handleCalibrationClick(xMm, yMm);
       return;
     }
-
     if (isFloorPlanEraseTool && e.evt.button === 0) {
       zoneBrush.handleFloorPlanEraseMouseDown(xMm, yMm);
       return;
@@ -606,9 +357,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       e.target.name() === 'zones-overlay';
 
     if (clickedEmpty && e.evt.button === 0 && activeTool === 'select') {
-      if (editingGroupId) {
-        exitGroupEdit();
-      }
+      if (editingGroupId) exitGroupEdit();
       if (!e.evt.shiftKey) {
         selectItems([]);
         selectDimension(null);
@@ -621,22 +370,14 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
   };
 
   const handleStageMouseMove = (e: Konva.KonvaEventObject<MouseEvent>) => {
-    const stage = stageRef.current;
-    if (isPanning && panStartRef.current) {
-      const dx = e.evt.clientX - panStartRef.current.x;
-      const dy = e.evt.clientY - panStartRef.current.y;
-      setStagePos({
-        x: panStartRef.current.stageX + dx,
-        y: panStartRef.current.stageY + dy,
-      });
-      return;
-    }
+    if (viewport.movePan(e.evt.clientX, e.evt.clientY)) return;
 
+    const stage = stageRef.current;
     if (!stage) return;
     const pointer = stage.getPointerPosition();
     if (!pointer) return;
-    const xMm = (pointer.x - stagePos.x) / scale;
-    const yMm = (pointer.y - stagePos.y) / scale;
+    const xMm = (pointer.x - viewport.stagePos.x) / viewport.scale;
+    const yMm = (pointer.y - viewport.stagePos.y) / viewport.scale;
 
     // Zero-Render Update der Koordinatenanzeige im DOM
     if (coordTextRef.current) {
@@ -646,27 +387,20 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       coordContainerRef.current.style.display = '';
     }
 
-    // Zero-Render Update für das PowerToys-Lineal
-    if (isRulerTool && !isSpaceDown && !isPanning) {
+    if (isRulerTool && !viewport.isSpaceDown && !viewport.isPanning) {
       ruler.handleRulerMouseMove(xMm, yMm, e.evt.shiftKey);
       return;
     }
 
-    // Zero-Render Update für Grundriss-Radiergummi (Rechteck & Pinsel)
-    if (isFloorPlanEraseTool && !isSpaceDown && !isPanning) {
-      if (zoneBrush.handleFloorPlanEraseMouseMove(xMm, yMm)) {
-        return;
-      }
+    if (isFloorPlanEraseTool && !viewport.isSpaceDown && !viewport.isPanning) {
+      if (zoneBrush.handleFloorPlanEraseMouseMove(xMm, yMm)) return;
     }
 
-    // Zero-Render Update der Zonen-Pinsel-Vorschau direkt auf dem Konva-Node
-    if (isZoneTool && !isSpaceDown && !isPanning) {
+    if (isZoneTool && !viewport.isSpaceDown && !viewport.isPanning) {
       zoneBrush.updateZoneCursor(xMm, yMm);
     }
 
-    if (zoneBrush.handleZoneStrokeMouseMove(xMm, yMm)) {
-      return;
-    }
+    if (zoneBrush.handleZoneStrokeMouseMove(xMm, yMm)) return;
 
     drawing.handleDrawingMouseMove(xMm, yMm, e.evt.shiftKey);
   };
@@ -677,12 +411,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     if (drawing.handleShapeOrCropMouseUp()) return;
 
     zoneBrush.finishZoneStroke();
-
-    if (isPanning) {
-      setIsPanning(false);
-      panStartRef.current = null;
-    }
-
+    viewport.stopPan();
     drawing.finishMarquee();
   };
 
@@ -691,11 +420,9 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     if (!templateId || !containerRef.current) return;
     e.preventDefault();
     const rect = containerRef.current.getBoundingClientRect();
-    const clientX = e.clientX - rect.left;
-    const clientY = e.clientY - rect.top;
-    let xMm = (clientX - stagePos.x) / scale;
-    let yMm = (clientY - stagePos.y) / scale;
-    if (snapEnabled && !isAltDown) {
+    let xMm = (e.clientX - rect.left - viewport.stagePos.x) / viewport.scale;
+    let yMm = (e.clientY - rect.top - viewport.stagePos.y) / viewport.scale;
+    if (snapEnabled && !viewport.isAltDown) {
       xMm = Math.round(xMm / gridSizeMm) * gridSizeMm;
       yMm = Math.round(yMm / gridSizeMm) * gridSizeMm;
     }
@@ -703,191 +430,6 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
       placeItem(templateId, xMm, yMm);
     });
   };
-
-  // Geometrie aller sichtbaren Arbeitsplatz-Gruppen berechnen (ebenfalls nach Z-Reihenfolge sortiert)
-  const visibleWorkstations = useMemo(() => {
-    return project.workstations
-      .filter((ws) => isLayerEffectivelyVisible(ws.layerId, project.layers))
-      .sort((a, b) => (layerZOrder.get(a.layerId) ?? 0) - (layerZOrder.get(b.layerId) ?? 0))
-      .map((ws) => {
-        const wsItems = visibleItems.filter((it) => ws.itemIds.includes(it.id));
-        if (wsItems.length === 0) return null;
-
-        let minX = Infinity;
-        let minY = Infinity;
-        let maxX = -Infinity;
-        let maxY = -Infinity;
-
-        for (const it of wsItems) {
-          const tpl = resolveTemplate(it.templateId);
-          if (!tpl) continue;
-          const effParts = getItemEffectiveParts(tpl, it);
-          const body = effParts.filter((p) => p.role === 'body');
-          const b = getWorldBoundsForParts(
-            body.length > 0 ? body : effParts,
-            it.x,
-            it.y,
-            it.rotation,
-          );
-          minX = Math.min(minX, b.minX);
-          minY = Math.min(minY, b.minY);
-          maxX = Math.max(maxX, b.maxX);
-          maxY = Math.max(maxY, b.maxY);
-        }
-
-        if (!Number.isFinite(minX)) return null;
-
-        const isFullySelected = wsItems.every((it) => selectedSet.has(it.id));
-        const isEditing = editingGroupId === ws.id;
-        const locked = isLayerEffectivelyLocked(ws.layerId, project.layers);
-
-        return {
-          ws,
-          bounds: {
-            minX,
-            minY,
-            maxX,
-            maxY,
-            width: maxX - minX,
-            height: maxY - minY,
-            centerX: (minX + maxX) / 2,
-            centerY: (minY + maxY) / 2,
-          },
-          isFullySelected,
-          isEditing,
-          locked,
-        };
-      })
-      .filter((x): x is NonNullable<typeof x> => x !== null);
-  }, [
-    editingGroupId,
-    layerZOrder,
-    project.layers,
-    project.workstations,
-    resolveTemplate,
-    selectedSet,
-    visibleItems,
-  ]);
-
-  // Basis-Positionen der Arbeitsplatz-Rahmen & -Labels aktuell halten (für Zero-Render Multi-Drag/Rotate)
-  wsBoundsMapRef.current.clear();
-  for (const entry of visibleWorkstations) {
-    wsBoundsMapRef.current.set(entry.ws.id, {
-      borderX: entry.bounds.minX - 120,
-      borderY: entry.bounds.minY - 120,
-      labelX: entry.bounds.centerX + entry.ws.labelOffset.x,
-      labelY: entry.bounds.centerY + entry.ws.labelOffset.y,
-    });
-  }
-
-  // Gemeinsamer Dreh-Griff für Mehrfachauswahl / Arbeitsplatz (>= 2 Objekte/Formen ausgewählt)
-  const multiSelectionPivot = useMemo(() => {
-    const selItems = visibleItems.filter(
-      (it) => selectedSet.has(it.id) && !isLayerEffectivelyLocked(it.layerId, project.layers),
-    );
-    const selPolys = visiblePolygons.filter(
-      (p) => selectedPolygonSet.has(p.id) && !isLayerEffectivelyLocked(p.layerId, project.layers),
-    );
-    if (selItems.length + selPolys.length < 2) return null;
-
-    let minY = Infinity;
-    let sumX = 0;
-    let sumY = 0;
-    let count = 0;
-
-    for (const it of selItems) {
-      sumX += it.x;
-      sumY += it.y;
-      count++;
-      const tpl = resolveTemplate(it.templateId);
-      if (tpl) {
-        const effParts = getItemEffectiveParts(tpl, it);
-        const body = effParts.filter((p) => p.role === 'body');
-        const b = getWorldBoundsForParts(
-          body.length > 0 ? body : effParts,
-          it.x,
-          it.y,
-          it.rotation,
-        );
-        minY = Math.min(minY, b.minY);
-      }
-    }
-
-    for (const poly of selPolys) {
-      const m = getFreeShapeMetrics(poly);
-      sumX += (m.minX + m.maxX) / 2;
-      sumY += (m.minY + m.maxY) / 2;
-      count++;
-      minY = Math.min(minY, m.minY);
-    }
-
-    if (count < 2 || !Number.isFinite(minY)) return null;
-    const cx = sumX / count;
-    const cy = sumY / count;
-    const handleY = minY - 30 / scale;
-    return {
-      cx,
-      cy,
-      handleY,
-      handleOffsetY: handleY - cy,
-    };
-  }, [
-    project.layers,
-    resolveTemplate,
-    scale,
-    selectedPolygonSet,
-    selectedSet,
-    visibleItems,
-    visiblePolygons,
-  ]);
-
-  pivotBaseRef.current = multiSelectionPivot
-    ? { cx: multiSelectionPivot.cx, cy: multiSelectionPivot.cy }
-    : null;
-
-  // Maßstabsbalken
-  const scaleBar = useMemo(() => {
-    const candidatesMm = [500, 1000, 2000, 5000, 10000, 20000, 50000];
-    let chosen = candidatesMm[0];
-    for (const c of candidatesMm) {
-      const px = c * scale;
-      if (px >= 60 && px <= 160) {
-        chosen = c;
-        break;
-      }
-      if (px < 60) chosen = c;
-    }
-    return {
-      mm: chosen,
-      widthPx: Math.max(40, Math.round(chosen * scale)),
-      label: formatLengthMm(chosen, chosen >= 1000 ? 'm' : 'cm'),
-    };
-  }, [scale]);
-
-  const fp = project.floorPlan;
-  const fpVisible = isLayerEffectivelyVisible(ROOT_FLOORPLAN_LAYER_ID, project.layers);
-  const fpLocked = isLayerEffectivelyLocked(ROOT_FLOORPLAN_LAYER_ID, project.layers) || fp.locked;
-  const fpWidthMm = fp.imageWidthPx && fp.pxPerMm ? fp.imageWidthPx / fp.pxPerMm : 0;
-  const fpHeightMm = fp.imageHeightPx && fp.pxPerMm ? fp.imageHeightPx / fp.pxPerMm : 0;
-
-  const editingGroup = editingGroupId
-    ? project.workstations.find((w) => w.id === editingGroupId) ?? null
-    : null;
-
-  const activeZoneDef = activeZoneId
-    ? project.zones.definitions.find((z) => z.id === activeZoneId) ?? null
-    : null;
-
-  const getPointerWorldMm = useCallback(() => {
-    const stage = stageRef.current;
-    if (!stage) return null;
-    const pointer = stage.getPointerPosition();
-    if (!pointer) return null;
-    return {
-      x: (pointer.x - stagePos.x) / scale,
-      y: (pointer.y - stagePos.y) / scale,
-    };
-  }, [scale, stagePos.x, stagePos.y]);
 
   const layersListening =
     !isPanTool &&
@@ -898,9 +440,9 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
     !isShapeDrawTool &&
     !isExportCropTool;
 
-  const cursorClass = isPanning
+  const cursorClass = viewport.isPanning
     ? 'cursor-grabbing'
-    : isSpaceDown || isPanTool
+    : viewport.isSpaceDown || isPanTool
       ? 'cursor-grab'
       : activeTool === 'calibrate' ||
           isRulerTool ||
@@ -946,30 +488,30 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         isPolygonTool={isPolygonTool}
         isDimensionTool={isDimensionTool}
         isZoneTool={isZoneTool}
-        fpVisible={fpVisible}
-        hasFloorPlanImg={Boolean(floorPlanImg)}
-        hasFloorPlanPxPerMm={Boolean(fp.pxPerMm)}
+        fpVisible={scene.fpVisible}
+        hasFloorPlanImg={Boolean(viewport.floorPlanImg)}
+        hasFloorPlanPxPerMm={Boolean(scene.fp.pxPerMm)}
         rulerFloorPlanMode={ruler.rulerFloorPlanMode}
         onChangeRulerFloorPlanMode={ruler.changeRulerFloorPlanMode}
         polyDraftCount={drawing.polyDraftPoints.length}
         hasDimDraftStart={Boolean(drawing.dimDraftStart)}
-        activeZoneDef={activeZoneDef}
+        activeZoneDef={scene.activeZoneDef}
         calibrationPointCount={calibrationPoints.length}
-        editingGroup={editingGroup}
+        editingGroup={scene.editingGroup}
         onExitGroupEdit={exitGroupEdit}
-        isAltDown={isAltDown}
+        isAltDown={viewport.isAltDown}
         snapEnabled={snapEnabled}
       />
 
       <Stage
         ref={stageRef}
-        width={stageSize.width}
-        height={stageSize.height}
-        x={stagePos.x}
-        y={stagePos.y}
-        scaleX={scale}
-        scaleY={scale}
-        onWheel={handleWheel}
+        width={viewport.stageSize.width}
+        height={viewport.stageSize.height}
+        x={viewport.stagePos.x}
+        y={viewport.stagePos.y}
+        scaleX={viewport.scale}
+        scaleY={viewport.scale}
+        onWheel={viewport.handleWheel}
         onMouseDown={handleStageMouseDown}
         onMouseMove={handleStageMouseMove}
         onMouseUp={handleStageMouseUp}
@@ -980,37 +522,37 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         }}
       >
         <BackgroundLayer
-          fp={fp}
-          fpVisible={fpVisible}
-          fpLocked={fpLocked}
-          fpWidthMm={fpWidthMm}
-          fpHeightMm={fpHeightMm}
-          processedFloorPlanImg={processedFloorPlanImg}
+          fp={scene.fp}
+          fpVisible={scene.fpVisible}
+          fpLocked={scene.fpLocked}
+          fpWidthMm={scene.fpWidthMm}
+          fpHeightMm={scene.fpHeightMm}
+          processedFloorPlanImg={scene.processedFloorPlanImg}
           isTimeMachinePreview={isTimeMachinePreview}
           activeTool={activeTool}
-          isSpaceDown={isSpaceDown}
-          isPanning={isPanning}
+          isSpaceDown={viewport.isSpaceDown}
+          isPanning={viewport.isPanning}
           updateFloorPlanSettings={updateFloorPlanSettings}
           showGrid={showGrid}
           gridOpacity={gridOpacity}
           gridLineStepMm={gridLineStepMm}
-          scale={scale}
-          stagePos={stagePos}
-          stageSize={stageSize}
-          visibleZonesData={visibleZonesData}
+          scale={viewport.scale}
+          stagePos={viewport.stagePos}
+          stageSize={viewport.stageSize}
+          visibleZonesData={scene.visibleZonesData}
           zonesOpacity={zonesOpacity}
         />
 
         <UnderlayShapesLayer
           nodeRefs={nodeRefs}
           listening={layersListening}
-          scale={scale}
+          scale={viewport.scale}
           activeTool={activeTool}
-          isSpaceDown={isSpaceDown}
+          isSpaceDown={viewport.isSpaceDown}
           layers={project.layers}
-          floorplanPolygons={floorplanPolygons}
-          visibleWorkstations={visibleWorkstations}
-          selectedPolygonSet={selectedPolygonSet}
+          floorplanPolygons={scene.floorplanPolygons}
+          visibleWorkstations={scene.visibleWorkstations}
+          selectedPolygonSet={scene.selectedPolygonSet}
           selectedPolygonIds={selectedPolygonIds}
           selectedItemIds={selectedItemIds}
           selectPolygon={selectPolygon}
@@ -1024,22 +566,22 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
           updatePolygonVertex={updatePolygonVertex}
           insertPolygonVertex={insertPolygonVertex}
           removePolygonVertex={removePolygonVertex}
-          getPointerWorldMm={getPointerWorldMm}
+          getPointerWorldMm={viewport.getPointerWorldMm}
         />
 
         <ItemsLayer
           nodeRefs={nodeRefs}
           dragSessionRef={multiDrag.dragSessionRef}
           listening={layersListening}
-          scale={scale}
+          scale={viewport.scale}
           activeTool={activeTool}
-          isSpaceDown={isSpaceDown}
+          isSpaceDown={viewport.isSpaceDown}
           isTimeMachinePreview={isTimeMachinePreview}
           showClearance={showClearance}
           editingGroupId={editingGroupId}
           layers={project.layers}
-          visibleItems={visibleItems}
-          selectedSet={selectedSet}
+          visibleItems={scene.visibleItems}
+          selectedSet={scene.selectedSet}
           selectedItemIds={selectedItemIds}
           resolveTemplate={resolveTemplate}
           selectItems={selectItems}
@@ -1059,25 +601,25 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
         <ForegroundLayer
           nodeRefs={nodeRefs}
           listening={layersListening}
-          scale={scale}
+          scale={viewport.scale}
           activeTool={activeTool}
-          isSpaceDown={isSpaceDown}
+          isSpaceDown={viewport.isSpaceDown}
           isTimeMachinePreview={isTimeMachinePreview}
           layers={project.layers}
           photoAssets={project.photoAssets}
-          foregroundPolygons={foregroundPolygons}
-          visibleZonesData={visibleZonesData}
-          visibleWorkstations={visibleWorkstations}
-          visibleDimensions={visibleDimensions}
-          visibleAnnotations={visibleAnnotations}
-          visiblePhotos={visiblePhotos}
-          selectedPolygonSet={selectedPolygonSet}
+          foregroundPolygons={scene.foregroundPolygons}
+          visibleZonesData={scene.visibleZonesData}
+          visibleWorkstations={scene.visibleWorkstations}
+          visibleDimensions={scene.visibleDimensions}
+          visibleAnnotations={scene.visibleAnnotations}
+          visiblePhotos={scene.visiblePhotos}
+          selectedPolygonSet={scene.selectedPolygonSet}
           selectedPolygonIds={selectedPolygonIds}
           selectedItemIds={selectedItemIds}
           selectedDimensionId={selectedDimensionId}
           selectedAnnotationId={selectedAnnotationId}
           selectedPhotoId={selectedPhotoId}
-          multiSelectionPivot={multiSelectionPivot}
+          multiSelectionPivot={scene.multiSelectionPivot}
           selectPolygon={selectPolygon}
           togglePolygonSelection={togglePolygonSelection}
           selectWorkstation={selectWorkstation}
@@ -1099,7 +641,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
           startMultiDragSession={multiDrag.startMultiDragSession}
           applyMultiDragDelta={multiDrag.applyMultiDragDelta}
           finishMultiDragSession={multiDrag.finishMultiDragSession}
-          getPointerWorldMm={getPointerWorldMm}
+          getPointerWorldMm={viewport.getPointerWorldMm}
           onMultiRotateStart={rotation.handleMultiRotateStart}
           onMultiRotateMove={rotation.handleMultiRotateMove}
           onMultiRotateEnd={rotation.handleMultiRotateEnd}
@@ -1107,12 +649,12 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
 
         <OverlayLayer
           nodeRefs={nodeRefs}
-          scale={scale}
-          stagePos={stagePos}
-          stageSize={stageSize}
+          scale={viewport.scale}
+          stagePos={viewport.stagePos}
+          stageSize={viewport.stageSize}
           activeTool={activeTool}
-          isSpaceDown={isSpaceDown}
-          isPanning={isPanning}
+          isSpaceDown={viewport.isSpaceDown}
+          isPanning={viewport.isPanning}
           isRulerTool={isRulerTool}
           showLiveDragDistances={showLiveDragDistances}
           isFloorPlanEraseTool={isFloorPlanEraseTool}
@@ -1123,7 +665,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
           floorPlanEraserSizeMm={floorPlanEraserSizeMm}
           zoneBrushRadiusCells={zoneBrushRadiusCells}
           zoneCellSizeMm={project.zones.cellSizeMm}
-          activeZoneDef={activeZoneDef}
+          activeZoneDef={scene.activeZoneDef}
           snapGuides={snap.snapGuides}
           marquee={drawing.marquee}
           calibrationPoints={calibrationPoints}
@@ -1138,7 +680,7 @@ export const CanvasStage = React.forwardRef<CanvasStageHandle>((_, ref) => {
 
       <CanvasHudFooter
         isTimeMachinePreview={isTimeMachinePreview}
-        scaleBar={scaleBar}
+        scaleBar={scene.scaleBar}
         coordContainerRef={coordContainerRef}
         coordTextRef={coordTextRef}
       />
